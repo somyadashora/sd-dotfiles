@@ -53,6 +53,14 @@ for __smoke_p in prompt-sd prompt-tc prompt-minimal; do
     esac
   done
 done
+# prompt-tc names the shell that draws it.
+if [ -n "${ZSH_VERSION:-}" ]; then __smoke_sh=zsh; else __smoke_sh=bash; fi
+prompt-tc >/dev/null
+__smoke_prompt
+case "$__smoke_ps" in
+  *"${__tc_SH:-?}  $__smoke_sh "*) __smoke_say 0 "prompt-tc names the shell ($__smoke_sh)" ;;
+  *) __smoke_say 1 "prompt-tc names the shell ($__smoke_sh; got: $__smoke_ps)" ;;
+esac
 # Switching a scheme also re-themes bat (and, when fzf.sh is loaded, fzf).
 prompt-sd tokyonight >/dev/null
 __smoke_if "a scheme switch exports BAT_THEME (${BAT_THEME:-unset})" test -n "${BAT_THEME:-}"
@@ -83,5 +91,5 @@ case "$__smoke_out" in *pager-ok*) __smoke_say 0 "core.pager runs (delta or its 
   *) __smoke_say 1 "core.pager runs (got: $__smoke_out)" ;; esac
 
 cd "$HOME" || true
-unset __smoke_p __smoke_s __smoke_a __smoke_out __smoke_n __smoke_ps __smoke_dir
+unset __smoke_p __smoke_s __smoke_a __smoke_out __smoke_n __smoke_ps __smoke_dir __smoke_sh
 echo "probe done"

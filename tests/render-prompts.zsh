@@ -16,6 +16,9 @@ HOST=testhost
 unset HOSTNAME CODESPACE_NAME
 HISTFILE="$SD_FIX/zsh_history"
 source "$DOTFILES_DIR/zsh/.zshrc" >/dev/null 2>&1
+# prompt-tc names the shell drawing it — the one intended difference between
+# the two renders. tests/smoke-probe.sh checks each shell shows its own name.
+__sd_tok_shell=SHELL
 
 # Make the async git cache settle, as the bash side does.
 for d in clean dirty evil; do

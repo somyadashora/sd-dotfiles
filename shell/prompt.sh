@@ -10,6 +10,8 @@
 #
 #    __sd_tok_user/char/time/hist/nl  prompt escapes: \u \$ \t \! \n in bash,
 #                                     %n %(!.#.$) %* %! <newline> in zsh
+#    __sd_tok_shell                   the shell's own name (bash / zsh): the
+#                                     one thing the prompts may draw differently
 #    __sd_c_* __tc_* __sd_c_reset     colors, wrapped by __sd/__tc_wrap_colors
 #    __sd_prompt_escape               makes a string literal in the prompt
 #                                     (bash: \ $ ` — zsh: %)
@@ -489,9 +491,9 @@ __tc_build_prompt() {
     fi
   fi
 
-  # ── line 1: user@host + directory ─────────────────────────────────────────
+  # ── line 1: user@host + shell + directory ─────────────────────────────────
   #
-  #   (  user@host ▶   ~/path )
+  #   (  user@host   zsh ▶   ~/path )
   #   ^— rounded left cap      ^— rounded right cap
 
   # Same host trick as prompt-sd: strip codespaces' random name suffix;
@@ -499,9 +501,11 @@ __tc_build_prompt() {
   __sd_prompt_host short
   local cs_host=$__sd_prompt_host_value
 
-  # Rounded left cap + Seg 1: user icon + user@host [mauve user · gray @ ·
-  # blue host, all on the crust pill]
-  local p="${__tc_R}${__tc_fg_s0}${__tc_CAP_L}${__tc_bg_s0}${__tc_fg_mauve}${__tc_B}${__tc_USR}  ${__sd_tok_user}${__tc_fg_gray}@${__tc_fg_blue}${cs_host} "
+  # Rounded left cap + Seg 1: user icon + user@host + terminal icon + the
+  # shell's name [mauve user · gray @ · blue host · peach shell, all on the
+  # crust pill] — which shell this is, since bash and zsh look alike here.
+  local p="${__tc_R}${__tc_fg_s0}${__tc_CAP_L}${__tc_bg_s0}${__tc_fg_mauve}${__tc_B}${__tc_USR}  ${__sd_tok_user}${__tc_fg_gray}@${__tc_fg_blue}${cs_host}"
+  p+="  ${__tc_fg_peach}${__tc_SH}  ${__sd_tok_shell} "
 
   # Inner arrow (crust → mantle) + Seg 2: folder icon + path [dim green]
   p+="${__tc_bg_s1}${__tc_fg_s0}${__tc_ARR}${__tc_fg_green}${__tc_B} ${__tc_DIR}  ${pth} "
