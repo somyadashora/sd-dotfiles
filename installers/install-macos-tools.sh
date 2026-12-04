@@ -596,6 +596,18 @@ install_slang_server() {
   ok "Installed slang-server ${version}."
 }
 
+# herdr_has_plugin ID — is ID in `herdr plugin list`? The list is read whole
+# and THEN matched: under pipefail, `herdr plugin list | grep -q ID` fails
+# whenever grep finds ID before herdr has written its last line (herdr dies
+# on the closed pipe), so whichever plugin is listed first read as missing on
+# every run — and was reinstalled each time.
+herdr_has_plugin() {
+  local list
+  list=$(sandbox_run 60 herdr plugin list 2>/dev/null) || true
+  case "$list" in *"$1"*) return 0 ;; esac
+  return 1
+}
+
 # The four plugins herdr/config.toml binds keys for, REF-PINNED — the same
 # list, tags and checks as install-linux-tools.sh (see the comment there:
 # `--yes` is load-bearing, and success is read from `herdr plugin list`, not
@@ -613,7 +625,7 @@ install_herdr_plugins() {
     'yuk1ty/herdr-spreader|v0.2.1|herdr-spreader'
   do
     IFS='|' read -r repo ref id <<< "$entry"
-    if [[ "$FORCE" != 1 ]] && sandbox_run 60 herdr plugin list 2>/dev/null | grep -Fq "$id"; then
+    if [[ "$FORCE" != 1 ]] && herdr_has_plugin "$id"; then
       ok "herdr plugin ${id} already installed."
       continue
     fi
@@ -621,7 +633,7 @@ install_herdr_plugins() {
     plugin_log="$log_dir/${id}.log"
     sandbox_run 1800 herdr plugin install "$repo" --ref "$ref" --yes \
       >"$plugin_log" 2>&1 || true
-    if sandbox_run 60 herdr plugin list 2>/dev/null | grep -Fq "$id"; then
+    if herdr_has_plugin "$id"; then
       ok "Installed herdr plugin ${id}."
     else
       missing="${missing} ${id}"

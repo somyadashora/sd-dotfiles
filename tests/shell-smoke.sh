@@ -30,9 +30,18 @@ trap cleanup EXIT
 fails=0
 pass() { printf 'ok    %s\n' "$*"; }
 fail() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
-# Stderr a shell started without a terminal always prints; anything else counts.
-noise='job control|terminal process group|tty pgrp|Inappropriate ioctl'
-show_err() { grep -vE "$noise" "$1" | sed 's/^/      | /' | head -n 20; }
+# What a shell started with NO terminal prints, which never reaches a real
+# one; anything else on stderr counts:
+#  - the job-control notices of bash and zsh
+#  - "can't change option: zle": fzf's zsh bindings restore every option when
+#    they finish loading, and zle cannot be switched on without a terminal
+#    (with one it is already on, so nothing changes and nothing is printed)
+#  - terminal control sequences, stripped first: bash 3.2's readline writes
+#    ESC[?1034h (the meta-key switch) to stderr each time it initializes
+noise='job control|terminal process group|tty pgrp|Inappropriate ioctl|can.t change option: zle'
+esc=$(printf '\033')
+real_err() { sed "s/${esc}\[[?0-9;]*[a-zA-Z]//g" "$1" | grep -vE "$noise" | grep -v '^[[:space:]]*$'; }
+show_err() { real_err "$1" | sed 's/^/      | /' | head -n 20; }
 
 case "$(uname -s)" in Darwin) os=macos ;; *) os=linux ;; esac
 
@@ -64,7 +73,7 @@ for want in nvim vim/.vimrc tmux/.tmux.conf tmux/scripts lazygit/config.yml \
   fi
 done
 
-rcs="$HOME/.bashrc $HOME/.zshrc"
+rcs="$HOME/.bashrc $HOME/.zshrc $HOME/.zshenv"
 [ "$os" = macos ] && rcs="$rcs $HOME/.bash_profile"
 for rc in $rcs; do
   n=$(grep -c '^# >>> sd-dotfiles >>>' "$rc" 2>/dev/null)
@@ -94,7 +103,7 @@ probe() {
   fi
   grep -E '^(ok|FAIL) ' "$out"
   fails=$((fails + $(grep -c '^FAIL ' "$out")))
-  if grep -vE "$noise" "$err" | grep -q .; then
+  if real_err "$err" | grep -q .; then
     fail "$label: stderr"; show_err "$err"
   fi
 }

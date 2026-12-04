@@ -25,6 +25,14 @@ for arg in ${1+"$@"}; do
 done
 [ "$(uname -s)" = Darwin ] || { echo "check-macos-install: macOS only" >&2; exit 2; }
 
+# A shell with no terminal (CI) prints a few things that never reach a real
+# one — tests/shell-smoke.sh explains each. Strip them before judging stderr.
+esc=$(printf '\033')
+real_err() {
+  sed "s/${esc}\[[?0-9;]*[a-zA-Z]//g" | grep -vE 'job control|terminal process group|tty pgrp|Inappropriate ioctl|can.t change option: zle' \
+    | grep -v '^[[:space:]]*$'
+}
+
 fails=0
 pass() { printf 'ok    %s\n' "$*"; }
 fail() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
@@ -110,15 +118,15 @@ else
   [ "${2:-0}" = 1 ] && pass "zsh loads zsh-syntax-highlighting" || fail "zsh loads zsh-syntax-highlighting"
   [ "${3:-0}" = 1 ] && pass "zsh loads abbrev-alias" || fail "zsh loads abbrev-alias"
   [ "${4:-0}" = 1 ] && pass "zsh loads fzf-git.sh" || fail "zsh loads fzf-git.sh"
-  if grep -vE 'job control|tty pgrp|terminal process group' "${TMPDIR:-/tmp}/sd-check.err" | grep -q .; then
-    fail "zsh startup wrote to stderr:"; sed 's/^/      | /' "${TMPDIR:-/tmp}/sd-check.err" | head -n 10
+  if real_err <"${TMPDIR:-/tmp}/sd-check.err" | grep -q .; then
+    fail "zsh startup wrote to stderr:"; real_err <"${TMPDIR:-/tmp}/sd-check.err" | sed 's/^/      | /' | head -n 10
   fi
   rm -f "${TMPDIR:-/tmp}/sd-check.err"
 fi
 # Homebrew's bash 5 gets the full bash setup (abbrev-alias needs 4.2+);
 # /bin/bash 3.2 gets the same minus that, so both must start cleanly.
 for b in "$HOMEBREW_PREFIX/bin/bash" /bin/bash; do
-  err=$(cd "$HOME" && "$b" -l -i -c 'type prompt-sd >/dev/null' </dev/null 2>&1 >/dev/null | grep -vE 'job control|terminal process group|Inappropriate ioctl')
+  err=$(cd "$HOME" && "$b" -l -i -c 'type prompt-sd >/dev/null' </dev/null 2>&1 >/dev/null | real_err)
   [ -z "$err" ] && pass "$b starts cleanly" || { fail "$b startup:"; printf '%s\n' "$err" | sed 's/^/      | /' | head -n 10; }
 done
 
@@ -138,15 +146,19 @@ done
 if [ "$NVIM" = 1 ]; then
   echo "== nvim (headless; first run installs every plugin, so it takes a while)"
   nvim --headless '+Lazy! sync' +qa >/dev/null 2>&1
-  out=$(nvim --headless \
-    -c 'lua local ok, err = pcall(require, "sqlite.defs"); io.stdout:write(tostring(vim.g.sqlite_clib_path), "|", ok and "loaded" or tostring(err), "\n")' \
-    -c 'qa!' 2>&1 | tail -n 1)
+  # Answers come back on a marked line: plugins still finishing their first
+  # start (treesitter parsers downloading, …) print into the same stream.
+  # nvim_out MARKER LUA — run LUA, which writes "MARKER=<answer>"; print <answer>.
+  nvim_out() {
+    nvim --headless -c "lua $2" -c 'qa!' 2>&1 | sed -n "s/^.*$1=//p" | tail -n 1
+  }
+  out=$(nvim_out SDCHECK_SQLITE 'local ok, err = pcall(require, "sqlite.defs"); io.stdout:write("\nSDCHECK_SQLITE=", tostring(vim.g.sqlite_clib_path), "|", ok and "loaded" or tostring(err):gsub("\n", " "), "\n")')
   case "$out" in
     *"|loaded") pass "sqlite.lua loads libsqlite3 (${out%|*})" ;;
-    *) fail "sqlite.lua: $out" ;;
+    *) fail "sqlite.lua: ${out:-no answer from nvim}" ;;
   esac
-  out=$(nvim --headless -c 'lua io.stdout:write(vim.g.clipboard and vim.g.clipboard.name or "native", "\n")' -c 'qa!' 2>&1 | tail -n 1)
-  [ "$out" = native ] && pass "nvim clipboard: native (pbcopy)" || fail "nvim clipboard provider: $out"
+  out=$(nvim_out SDCHECK_CLIP 'io.stdout:write("\nSDCHECK_CLIP=", vim.g.clipboard and vim.g.clipboard.name or "native", "\n")')
+  [ "$out" = native ] && pass "nvim clipboard: native (pbcopy)" || fail "nvim clipboard provider: ${out:-no answer from nvim}"
 fi
 
 shell_now=$(dscl . -read "/Users/$(id -un)" UserShell 2>/dev/null | awk '{print $2}')

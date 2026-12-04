@@ -104,6 +104,14 @@ source \"\$DOTFILES_DIR/bash/.bash_rc\""
     ensure_rc_block "$HOME/.zshrc" "zsh/.zshrc" \
 "export DOTFILES_DIR=\"$DOTFILES_DIR_RC\"
 source \"\$DOTFILES_DIR/zsh/.zshrc\""
+    # Ubuntu's /etc/zsh/zshrc runs a compinit of its own before ~/.zshrc
+    # unless ~/.zshenv says not to. zsh/.zshrc runs compinit itself (with -i,
+    # after putting Homebrew's completions on fpath), so the global one only
+    # doubles the startup cost — and, when any completion dir is group-
+    # writable, asks "Ignore insecure directories?" in every new shell.
+    # Everywhere else the variable means nothing.
+    ensure_rc_block "$HOME/.zshenv" "skip_global_compinit" \
+'skip_global_compinit=1  # zsh/.zshrc runs compinit itself (see install.sh)'
     # A bash LOGIN shell (what macOS terminals start) reads ~/.bash_profile and
     # never ~/.bashrc unless told to. Linux distros already ship that line in
     # ~/.profile, so only macOS gets it.
