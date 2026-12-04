@@ -1,7 +1,8 @@
 # sd-nvim · Somya Dashora's dotfiles
 
-> Personal **Neovim, tmux, bash and git** configuration — tuned for **VLSI /
-> SystemVerilog** development, but comfortable for general coding too.
+> Personal **Neovim, tmux, bash/zsh and git** configuration — tuned for **VLSI /
+> SystemVerilog** development, but comfortable for general coding too. Runs on
+> Linux, macOS and Termux; the Neovim config also on Windows.
 
 A single `install.sh` symlinks everything into place. Neovim greets you with a
 custom start screen (colours re-rolled on every launch) that doubles as an
@@ -39,17 +40,24 @@ onboarding cheat-card, and there's a full keymap cheatsheet a `<leader>fH` away.
 | `vim/`            | plugin-free `~/.vimrc` for large logs & run dirs (companion to nvim)  |
 | `tmux/`           | tmux config + status-bar scripts → `~/.tmux.conf`, `~/.config/tmux`   |
 | `herdr/`          | [herdr](https://github.com/herdrdev/herdr) agent multiplexer config   |
-| `bash/`           | aliases & two switchable prompt styles                                |
+| `shell/`          | what bash and zsh share: PATH/env, prompts, colour schemes, aliases   |
+| `bash/`           | bash's half: readline bindings, the three prompt commands             |
+| `zsh/`            | zsh's half: zle bindings, completion, autosuggestions/highlighting    |
+| `fzf/`            | fzf colours/layout/previews (shared) + each shell's Ctrl+R widget     |
 | `git/`            | git aliases + [delta](https://github.com/dandavison/delta) pager      |
+| `ghostty/`        | [Ghostty](https://ghostty.org) terminal config (macOS and Linux)      |
 | `ai/skills/`      | portable AI-agent skills (RTL coding/style contracts, code review)    |
-| `installers/`     | tool installers for Linux, Termux & Windows                           |
-| `install.sh`      | symlinks everything into your home directory                          |
+| `installers/`     | tool installers for Linux, macOS (Homebrew), Termux & Windows         |
+| `tests/`          | bash/zsh prompt parity, install smoke test, macOS install check       |
+| `install.sh`      | symlinks everything into your home directory, hooks up rc files + git |
 | `install.ps1`     | Windows: junctions/copies `nvim/` into `%LOCALAPPDATA%\nvim`          |
 
 ## Requirements
 
 - **Neovim ≥ 0.11** (uses the `vim.lsp.config()` API)
-- **tmux ≥ 3.2**, **git**, **bash**
+- **tmux ≥ 3.2**, **git**, and **zsh or bash** (both fully set up — same
+  prompts, schemes, aliases and fzf keys; macOS's stock `/bin/bash` 3.2 works,
+  minus the space-expanding abbreviations, which need bash ≥ 4.2)
 - A **[Nerd Font](https://www.nerdfonts.com/)** for the icons/glyphs
 - Optional: [`herdr`](https://github.com/herdrdev/herdr) (agent multiplexer;
   Linux/macOS only — no Android build)
@@ -62,19 +70,58 @@ onboarding cheat-card, and there's a full keymap cheatsheet a `<leader>fH` away.
 ```bash
 git clone <this-repo> ~/nvim-configs && cd ~/nvim-configs
 
-./install.sh                             # symlink nvim / tmux configs
+./install.sh                             # links + ~/.bashrc / ~/.zshrc / ~/.gitconfig
 bash installers/install-linux-tools.sh   # CLI tools on a standard Linux box
 bash installers/install-termux-tools.sh  # …or on Termux (Android)
+bash installers/install-macos-tools.sh   # …or on a Mac (Homebrew)
 ```
 
 `install.sh` backs up any real file it would overwrite to `*.backup`, and is
-idempotent (re-running just re-checks the symlinks). It creates:
+idempotent (a second run changes nothing). It links:
 
 ```
-nvim/           → ~/.config/nvim
-tmux/.tmux.conf → ~/.tmux.conf
-tmux/scripts/   → ~/.config/tmux/scripts
+nvim/               → ~/.config/nvim
+vim/.vimrc          → ~/.vimrc
+tmux/.tmux.conf     → ~/.tmux.conf
+tmux/scripts/       → ~/.config/tmux/scripts
+lazygit/config.yml  → lazygit's config dir (macOS: ~/Library/Application Support/lazygit)
+ghostty/config      → ~/.config/ghostty/config
+herdr/config.toml   → ~/.config/herdr/config.toml
+sublime/            → Sublime Text's Packages/User
 ```
+
+and appends a marked `# >>> sd-dotfiles >>>` block to `~/.bashrc` and
+`~/.zshrc` (plus `~/.bash_profile` on macOS, whose terminals start login
+shells, and `~/.zshenv`, which stops Ubuntu's global zshrc from running a
+second compinit), and includes the git alias + delta files from `~/.gitconfig`.
+`--no-shell-rc` / `--no-gitconfig` leave those files alone.
+
+### macOS
+
+```bash
+git clone <this-repo> ~/.somyadashora/sd-dotfiles && cd ~/.somyadashora/sd-dotfiles
+./install.sh                             # first: the tool installer reads ~/.tmux.conf
+bash installers/install-macos-tools.sh   # Homebrew + everything in installers/Brewfile
+tests/check-macos-install.sh --nvim      # optional: is it all really there?
+```
+
+The installer installs Homebrew if it is missing (it asks for your password
+once), then everything in [`installers/Brewfile`](installers/Brewfile) —
+Neovim, tmux, herdr, zsh plugins, the CLI tools, the Nerd Fonts and Ghostty —
+plus what Homebrew doesn't carry: tmux plugins, the `tmux-256color` terminfo
+(where the macOS release lacks it), bat themes, fzf-git, verible and
+slang-server. Re-run it
+any time; `--force` updates everything, `--skip-casks` leaves fonts and
+Ghostty alone. Every run appends a transcript to
+`~/.somyadashora/sd-tools/install-macos-tools.log`.
+
+Two things to do by hand, once:
+
+- **System Settings › Keyboard › Keyboard Shortcuts › Input Sources** — turn
+  off "Select the previous input source". It takes `Ctrl+Space`, which is the
+  tmux prefix here.
+- Open **Ghostty** (`ghostty/config` is already linked). zsh is the macOS
+  login shell and is fully set up; `chsh -s /bin/zsh` if yours was changed.
 
 ### Windows (Neovim only)
 
@@ -154,7 +201,8 @@ Run these once at a project root (aliased in `.bash_aliases`):
 
 ## tmux
 
-Prefix is `Ctrl+b`. The status bar shows the session and Bangalore
+Prefix is `Ctrl+Space`, with `Ctrl+b` as a second prefix (on macOS, free
+`Ctrl+Space` from the input-source shortcut first — see above). The status bar shows the session and Bangalore
 time + weather; `prefix + S` toggles a second row with CPU/RAM/disk and a San
 Jose clock. Custom scripts in `tmux/scripts/` feed those widgets.
 
@@ -219,24 +267,31 @@ multiplexer on Termux.
 
 ---
 
-## Bash & git
+## Shell (bash & zsh) & git
+
+bash and zsh get the same setup: three prompt styles, seven colour schemes
+that also re-theme bat, delta and fzf, the same aliases and cheatsheets, fzf
+on `Ctrl+T` / `Alt+C` / `Ctrl+R` (history from every shell, live). Everything
+they share lives once in `shell/` and `fzf/fzf.sh`; `bash/` and `zsh/` hold
+only what is tied to readline or zle. zsh adds fish-style autosuggestions and
+syntax highlighting when the plugins are installed (the Linux, macOS and
+Termux installers all install them).
 
 ```bash
-tmux-cs        # print the tmux keybinding cheatsheet
-herdr-cs       # print the herdr cheatsheet (keys + plugin usage)
-git-cs         # print the git aliases
-getdotfiles    # git pull --rebase on this repo
-prompt-default # / prompt-tc   — switch between the two prompt styles
-prompt-check   # verify Nerd Font glyphs render correctly
+prompt-sd [scheme]       # / prompt-tc / prompt-minimal — switch prompt style
+prompt-sd -h             #   schemes: default catppuccin monokai-pro tokyonight
+                         #            material kanagawa cyberdream
+nvim-zsh / nvim-bash     # vi editing mode with an I/N pill (emacs-zsh undoes)
+tmux-cs                  # print the tmux keybinding cheatsheet
+herdr-cs                 # print the herdr cheatsheet (keys + plugin usage)
+git-cs                   # print the git aliases
+getdotfiles              # git pull --rebase on this repo
+prompt-check             # verify Nerd Font glyphs render correctly
 ```
 
-Git aliases live in `git/git-aliases.gitconfig`; include them from `~/.gitconfig`:
-
-```ini
-[include]
-    path = /path/to/nvim-configs/git/git-aliases.gitconfig
-    path = /path/to/nvim-configs/git/delta.gitconfig
-```
+Git aliases live in `git/git-aliases.gitconfig` and the delta pager in
+`git/delta.gitconfig`; `install.sh` includes both from `~/.gitconfig`. The
+pager falls back to plain `less` where delta isn't installed.
 
 ---
 
@@ -254,12 +309,26 @@ vim/
   .vimrc                        # zero-plugin vim: big-file mode, log nav, tail
 tmux/
   .tmux.conf
-  scripts/                      # status-bar widgets
+  scripts/                      # status-bar widgets (Linux + macOS)
+shell/                          # bash ∩ zsh: env.sh prompt.sh theme.sh aliases.sh
+bash/  zsh/  fzf/               # each shell's own half, fzf config
+ghostty/config                  # terminal config
 herdr/
   config.toml                   # keys mirror tmux; cheatsheet block at the top
   spreader.yaml                 # workspace layout for the herdr-spreader plugin
-bash/  git/  ai/skills/  installers/
+git/  ai/skills/  installers/  tests/
 ```
+
+### Tests
+
+```bash
+tests/prompt-parity.sh           # every prompt × scheme × repo state: bash == zsh, byte for byte
+tests/shell-smoke.sh             # install.sh into a temp HOME, drive bash + zsh, tmux, scripts
+tests/check-macos-install.sh     # after the macOS installer: is everything there and working
+```
+
+CI runs the first two on Linux and macOS (the latter under Apple's
+`/bin/bash` 3.2 too) and the full macOS install on a clean runner.
 
 See [`CLAUDE.md`](CLAUDE.md) for a deeper architectural tour.
 
