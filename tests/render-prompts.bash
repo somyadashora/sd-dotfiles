@@ -23,6 +23,13 @@ source "$DOTFILES_DIR/bash/.bash_rc" >/dev/null 2>&1
 # prompt-tc names the shell drawing it — the one intended difference between
 # the two renders. tests/smoke-probe.sh checks each shell shows its own name.
 __sd_tok_shell=SHELL
+# prompt-maximus reads the machine once. Read it now, so the main loop below
+# compares what each shell COLLECTED (same machine, so it must match), with
+# only the shell's version pinned; COLUMNS too, which zsh defaults to 80
+# without a terminal and bash leaves unset.
+__max_collect
+__max_shell_ver=VER
+COLUMNS=200
 
 # Make the async git cache settle: one prompt in each repo starts the
 # background `git status`, then wait for its cache file to appear.
@@ -45,7 +52,7 @@ render() {  # $1 = exit status to simulate
   printf '%s\n' "$ps"
 }
 
-for prompt in sd tc minimal; do
+for prompt in sd tc minimal maximus; do
   for scheme in default catppuccin monokai-pro tokyonight material kanagawa cyberdream; do
     "prompt-$prompt" "$scheme" >/dev/null
     for d in clean dirty dirty/a/b/c/d/e plain evil; do
@@ -58,6 +65,21 @@ for prompt in sd tc minimal; do
     printf 'BAT_THEME=%s\n' "$BAT_THEME"
     printf 'FZF_DEFAULT_OPTS=%s\n' "$FZF_DEFAULT_OPTS"
   done
+done
+# prompt-maximus at narrowing widths, on a fixed machine so every field it
+# can leave out goes at a known width wherever this runs; MAXIMUS prints what
+# was collected above, field by field.
+printf 'MAXIMUS %s|%s|%s|%s|%s|%s|%s|%s\n' "$__max_os" "$__max_os_ver" "$__max_kernel" \
+  "$__max_arch" "$__max_cpu" "$__max_cores" "$__max_ram" "$__max_shell_ver"
+__max_os=Ubuntu __max_os_ver=24.04 __max_os_icon=$__tc_OS_UBUNTU __max_kernel='Linux 6.8.0'
+__max_arch=x86_64 __max_cpu='AMD EPYC 7763' __max_cores='64 cores' __max_ram='256 GB'
+prompt-maximus default >/dev/null
+cd "$HOME/dirty" || exit 1
+for COLUMNS in 80 68 53 50 47 40; do
+  printf '### prompt=maximus COLUMNS=%s\n' "$COLUMNS"
+  render 0
+  printf 'left out: kernel=%s osver=%s cpu=%s hist=%s\n' \
+    "$__max_no_kernel" "$__max_no_osver" "$__max_no_cpu" "$__max_no_hist"
 done
 # The evil fixture's branch name runs `touch ~/PWNED` if a prompt ever
 # executes it instead of printing it.

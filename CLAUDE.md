@@ -178,7 +178,7 @@ no xterm-ghostty terminfo).
 ## Tests and CI
 
 ```bash
-tests/prompt-parity.sh          # 210 prompt renders: bash == zsh byte for byte (needs bash >= 4.4)
+tests/prompt-parity.sh          # 286 prompt renders: bash == zsh byte for byte (needs bash >= 4.4)
 tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then interactive bash + zsh,
                                 # login and not, driven by tests/smoke-probe.sh; .tmux.conf; the
                                 # monitoring scripts' one-shot modes. SMOKE_BASH=/bin/bash for 3.2
@@ -949,7 +949,7 @@ written once, to the subset both run identically (no arrays; no `local path`,
 |---|---|
 | `shell/env.sh` | `SD_OS`, PATH (Homebrew on macOS, `~/.local/bin`, the repo's `bin/`), `RIPGREP_CONFIG_PATH`, `PAGER` — every shell, interactive or not; prints nothing |
 | `shell/theme.sh` | the seven palettes, and the helpers that make bat + fzf follow the active scheme |
-| `shell/prompt.sh` | the prompt engine: cached async git segment, compact path, the sd / tc / minimal layouts |
+| `shell/prompt.sh` | the prompt engine: cached async git segment, compact path, the sd / tc / minimal / maximus layouts |
 | `shell/aliases.sh` | every alias and cheatsheet command |
 | `fzf/fzf.sh` | fzf colours, layout, previews, the `FZF CHEATSHEET`, fzf-git.sh |
 
@@ -966,8 +966,9 @@ Homebrew's site-functions on fpath, zsh-abbrev-alias, and
 zsh-autosuggestions + zsh-syntax-highlighting (the latter **last** — it wraps
 every widget that exists when it loads), each found in sd-tools, Homebrew or
 the distro path, each optional. **Parity is tested, not hoped for**:
-`tests/prompt-parity.sh` renders all 210 prompt × scheme × repo-state
-combinations in both shells and requires byte-identical output — and fails if
+`tests/prompt-parity.sh` renders all 280 prompt × scheme × repo-state
+combinations, plus prompt-maximus at six widths, in both shells and requires
+byte-identical output — and fails if
 either one ever executes the fixture's malicious branch name
 (`$(touch PWNED)` / `%n` / backticks).
 
@@ -979,17 +980,18 @@ either one ever executes the fixture's malicious branch name
   `nvim-bash` / `emacs-bash`: per-shell vi editing mode (nvim as `$EDITOR`,
   live I/N mode pill at the start of the prompt's last line via readline's
   show-mode-in-prompt — the only mechanism that updates on Esc/i mid-edit)
-  and its undo. The active prompt is left as-is: the pill works on all three
+  and its undo. The active prompt is left as-is: the pill works on all four
   prompts, recolored to the active scheme's green/mauve roles —
   `__nvim_bash_rebind` reads the `__tc_fg_*` / `__sd_c_*` vars and
-  prompt-sd/prompt-tc/prompt-minimal call it after scheme switches (a no-op
+  the prompt commands call it after scheme switches (a no-op
   unless the shell is in vi mode). zsh's twin is `nvim-zsh` / `emacs-zsh` in
   `zsh/.zsh_aliases` — a `keymap-select` hook (`add-zle-hook-widget`)
   rebuilds and redraws the prompt, since zsh has no show-mode-in-prompt — and `nvim-bash` works there
   too, for the muscle memory
-- `bash/.bash_prompt` / `.bash_prompt_tc` / `.bash_prompt_minimal` (zsh: all
-  three in `zsh/.zsh_prompt`) — three prompt styles, switched with the `prompt-sd` / `prompt-tc` /
-  `prompt-minimal` shell functions. All take an optional color-scheme
+- `bash/.bash_prompt` / `.bash_prompt_tc` / `.bash_prompt_minimal` /
+  `.bash_prompt_maximus` (zsh: all four in `zsh/.zsh_prompt`) — four prompt
+  styles, switched with the `prompt-sd` / `prompt-tc` / `prompt-minimal` /
+  `prompt-maximus` shell functions. All take an optional color-scheme
   argument (`-h` lists them: default, catppuccin, monokai-pro, tokyonight,
   material, kanagawa, cyberdream — palettes mirroring the nvim colorschemes).
   Switching a scheme also re-themes the rest of the shell: a matching
@@ -1008,7 +1010,30 @@ either one ever executes the fixture's malicious branch name
   The minimal prompt (`user ~/path [branch|flags] ❯`, green/red ❯ by exit
   status) borrows everything from `shell/prompt.sh` — the `__sd_c_*` palette
   (schemes shared with prompt-sd), compact-path builder, and cached async git
-  segment — and supports the nvim-bash vi mode pill. They are functions, not aliases — bash-abbrev-alias's
+  segment — and supports the nvim-bash vi mode pill.
+  **prompt-maximus** is prompt-tc's capsules (palettes via `__tc_set_scheme`,
+  git via `__tc_git_segment`, ❯ via `__tc_prompt_char`) over three lines —
+  user@host · OS + version · kernel · shell + version / arch · CPU model ·
+  cores (`6P+6E` on Apple Silicon) · RAM / time · history · dir · git. The
+  machine cannot change while a shell is open, so `__max_collect` reads it
+  **once**, on the first prompt maximus draws, and every prompt after only
+  joins saved strings (~0.9 ms vs prompt-tc's ~0.6 ms in bash): Linux reads
+  `/etc/os-release`, `/proc/meminfo` and the first 40 lines of `/proc/cpuinfo`
+  with the shell's own `read` (lscpu only on Arm, which has no `model name`),
+  macOS asks `sw_vers` and `sysctl` — the Apple Silicon core split in a
+  `sysctl` call of its own, since an Intel Mac lacks those keys and a missing
+  key drops its output line. Every field is optional: an empty one leaves its
+  pill out. The shell's version comes from `$BASH_VERSION`/`$ZSH_VERSION`,
+  never `$SHELL`. In a narrow window (`__max_fit`, arithmetic on `$COLUMNS`)
+  each line gives up only what shortens it: line 1 the kernel, then the OS
+  version; line 2 the CPU model; line 3 the history number. Its width
+  estimate uses `$USER`, not `\u`/`%n`, so bash and zsh decide alike. The
+  OS logos are `__tc_OS_*` in `shell/theme.sh` (Ubuntu, Debian, Fedora,
+  CentOS, RHEL/Rocky/Alma, SUSE/SLES, Arch, Alpine, Mint, Gentoo, Manjaro,
+  NixOS, Raspbian, Apple, FreeBSD, Android/Termux, else Tux). The parity
+  renderers call `__max_collect` themselves and pin only the shell version,
+  so what each shell COLLECTED is compared too.
+  They are functions, not aliases — bash-abbrev-alias's
   space-key expansion would swallow arguments, and a function name that
   collides with a live alias alias-expands at parse time (hence `function`
   keyword + scrubbing of stale alias/abbrev/function names on source)

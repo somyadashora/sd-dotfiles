@@ -310,6 +310,33 @@ __tc_DIR=$''
 __tc_CLK=$''
 __tc_HIS=$''
 __tc_SH=$''
+# prompt-maximus adds (fa-*: Font Awesome 4, nf-linux-*: Font Logos — both in
+# every Nerd Font since v2, so no v3-only glyph can draw as a box):
+#   U+F2DB  fa-microchip (arch) · U+F013 fa-cog (kernel)
+#   U+F302 apple · U+F31A tux (any other Linux) · U+F31B ubuntu · U+F306 debian
+#   U+F30A fedora · U+F304 centos · U+F316 redhat (also Rocky / Alma) · U+F314
+#   opensuse (also SLES) · U+F303 arch · U+F300 alpine · U+F30E mint · U+F30D
+#   gentoo · U+F312 manjaro · U+F313 nixos · U+F315 raspberry pi · U+F30C
+#   freebsd · U+F17B fa-android (Termux)
+__tc_CHIP=$''
+__tc_COG=$''
+__tc_OS_APPLE=$''
+__tc_OS_TUX=$''
+__tc_OS_UBUNTU=$''
+__tc_OS_DEBIAN=$''
+__tc_OS_FEDORA=$''
+__tc_OS_CENTOS=$''
+__tc_OS_REDHAT=$''
+__tc_OS_SUSE=$''
+__tc_OS_ARCH=$''
+__tc_OS_ALPINE=$''
+__tc_OS_MINT=$''
+__tc_OS_GENTOO=$''
+__tc_OS_MANJARO=$''
+__tc_OS_NIXOS=$''
+__tc_OS_RPI=$''
+__tc_OS_FREEBSD=$''
+__tc_OS_ANDROID=$''
 
 # ── escaping the palettes for a prompt ───────────────────────────────────────
 # The shell's prompt file defines __sd_color_escape: given SGR parameters in

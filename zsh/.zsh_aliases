@@ -17,14 +17,14 @@ source "$DOTFILES_DIR/shell/aliases.sh"
 typeset -g __sd_vi_on=0
 
 # __sd_vi_pill_for <keymap>: set __sd_vi_pill for that keymap, in the active
-# prompt's accents (prompt-tc's green/mauve/pill-dark roles, else prompt-sd's
-# staged/user roles — prompt-minimal shares that palette), falling back to
-# catppuccin mocha. Both pills are 4 cells wide, so the prompt never shifts.
+# prompt's accents (the green/mauve/pill-dark roles of prompt-tc and
+# prompt-maximus, else prompt-sd's staged/user roles — prompt-minimal shares
+# that palette), falling back to catppuccin mocha. Both pills are 4 cells wide, so the prompt never shifts.
 # Returns 1 for keymaps that are not a vi mode change (menu selection, …).
 __sd_vi_pill_for() {
   (( __sd_vi_on )) || { __sd_vi_pill=''; return 0; }
   local ins cmd dark='38;2;17;17;27' sgr cursor letter
-  if [[ $__sd_prompt_active == tc ]]; then
+  if [[ $__sd_prompt_active == (tc|maximus) ]]; then
     ins=${__tc_sgr_fg_green:-38;2;166;227;161}
     cmd=${__tc_sgr_fg_mauve:-38;2;203;166;247}
     dark=${__tc_sgr_fg_s0:-$dark}
