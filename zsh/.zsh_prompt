@@ -1,12 +1,13 @@
-# Prompts for zsh — prompt-sd / prompt-tc / prompt-minimal, the zsh half.
+# Prompts for zsh — prompt-sd / prompt-tc / prompt-minimal / prompt-maximus,
+# the zsh half.
 #
 # What the prompts SHOW (cached async git segment, compact path, the sd / tc /
 # minimal layouts) and the seven color schemes live in shell/prompt.sh and
 # shell/theme.sh, shared with bash, so both shells draw byte-identical
 # prompts (tests/render-prompts.bash vs tests/render-prompts.zsh). This file
 # supplies only what is zsh's own: the prompt escapes, the precmd hook, and
-# the three commands. bash keeps one file per prompt for historical reasons;
-# here they are one file, since all three share the same hook.
+# the four commands. bash keeps one file per prompt for historical reasons;
+# here they are one file, since all four share the same hook.
 #
 # Tunables (set before sourcing, e.g. in ~/.zshrc):
 #   SD_GIT_PROMPT_CACHE_TTL   seconds cached git flags are trusted (15)
@@ -33,7 +34,7 @@ __sd_prompt_escape() { __sd_prompt_escaped_value=${1//\%/%%}; }
 __sd_set_scheme default
 __tc_set_scheme default
 
-# Which layout the hook draws: sd | tc | minimal (bash keeps this in
+# Which layout the hook draws: sd | tc | minimal | maximus (bash keeps this in
 # PROMPT_COMMAND; zsh has one hook and a variable).
 typeset -g __sd_prompt_active=sd
 typeset -g __sd_prompt_base=''
@@ -61,6 +62,7 @@ __sd_zsh_precmd() {
   case $__sd_prompt_active in
     tc)      __tc_build_prompt "$s" ;;
     minimal) __mini_build_prompt "$s" ;;
+    maximus) __max_build_prompt "$s" ;;
     *)       __sd_build_prompt "$s" ;;
   esac
   __sd_prompt_base=$__sd_prompt_value
@@ -76,10 +78,13 @@ add-zsh-hook -d precmd __sd_zsh_precmd
 precmd_functions=(__sd_zsh_precmd "${precmd_functions[@]}")
 
 # __sd_prompt_switch <command> <layout> <scheme-setter> <help> [scheme]
-# The shared body of prompt-sd / prompt-tc / prompt-minimal: same arguments,
+# The shared body of the four prompt commands: same arguments,
 # messages and exit codes as the bash commands.
 __sd_prompt_switch() {
-  local cmd=$1 layout=$2 setter=$3 help=$4
+  local cmd=$1 layout=$2 setter=$3 help=$4 see=$1
+  # The -h that lists the schemes: prompt-minimal shares prompt-sd's,
+  # prompt-maximus prompt-tc's.
+  see=${see/minimal/sd} see=${see/maximus/tc}
   case "${5:-}" in
     -h|--help)
       "$help"
@@ -88,7 +93,7 @@ __sd_prompt_switch() {
     "") ;;
     *)
       if ! "$setter" "$5"; then
-        echo "$cmd: unknown scheme '$5' (see: ${cmd/minimal/sd} -h)" >&2
+        echo "$cmd: unknown scheme '$5' (see: $see -h)" >&2
         return 1
       fi
       ;;
@@ -100,6 +105,8 @@ __sd_prompt_switch() {
 #   prompt-sd [scheme]       ● user@host:~/path [branch|flags] $
 #   prompt-tc [scheme]       the two-line TypeCraft capsules
 #   prompt-minimal [scheme]  user ~/path [branch|flags] ❯
+#   prompt-maximus [scheme]  prompt-tc's capsules over three lines, plus the
+#                            OS, kernel, shell, arch, CPU, cores and RAM
 #   prompt-sd -h             list available schemes
 function prompt-sd {
   __sd_prompt_switch prompt-sd sd __sd_set_scheme __sd_prompt_sd_help "$@" || return
@@ -114,4 +121,9 @@ function prompt-tc {
 function prompt-minimal {
   __sd_prompt_switch prompt-minimal minimal __sd_set_scheme __mini_prompt_minimal_help "$@" || return
   [[ ${1:-} == (-h|--help) ]] || echo "switched to minimal prompt (${__sd_scheme:-default} scheme)"
+}
+
+function prompt-maximus {
+  __sd_prompt_switch prompt-maximus maximus __tc_set_scheme __max_prompt_maximus_help "$@" || return
+  [[ ${1:-} == (-h|--help) ]] || echo "switched to maximus prompt (${__tc_scheme} scheme)"
 }

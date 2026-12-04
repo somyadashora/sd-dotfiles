@@ -71,7 +71,7 @@ jobs:
       - name: bash -n / zsh -n
         run: |
           for f in bash/.bash_rc bash/.bash_aliases bash/.bash_prompt bash/.bash_prompt_tc \
-              bash/.bash_prompt_minimal fzf/fzf.bash; do bash -n "$f"; done
+              bash/.bash_prompt_minimal bash/.bash_prompt_maximus fzf/fzf.bash; do bash -n "$f"; done
           for f in zsh/.zshrc zsh/.zsh_aliases zsh/.zsh_prompt fzf/fzf.zsh tests/render-prompts.zsh; do
             zsh -n "$f"
           done

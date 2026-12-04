@@ -467,6 +467,47 @@ __tc_colorize_flags() {
   done
 }
 
+# The git part of prompt-tc's capsules, shared with prompt-maximus. The pill
+# stays dark; clean/dirty shows in the TEXT color only: base accent pink =
+# clean, teal = dirty or still pending, with per-flag colors after the branch
+# name and the base color restored for the trailing pad. Sets __tc_has_git
+# (0/1), __tc_git_fg and __tc_git_label (icon + branch + flags).
+__tc_git_segment() {
+  local branch flags
+  __tc_has_git=0 __tc_git_fg="" __tc_git_label=""
+  __sd_git_find 2>/dev/null || return 0
+  __sd_git_head_name "$__sd_git_dir" 2>/dev/null
+  __sd_git_status_flags_cached "$__sd_git_repo_root" 2>/dev/null
+  __sd_prompt_escape "$__sd_git_head_value"
+  branch=$__sd_prompt_escaped_value
+  flags="$__sd_git_status_flags"
+  __tc_has_git=1
+  if [[ -n "$flags" && "$flags" != $'\xe2\x80\xa6' && "$flags" != "..." ]]; then
+    __tc_git_fg="$__tc_fg_teal"
+  else
+    __tc_git_fg="$__tc_fg_pink"
+  fi
+  __tc_git_label="${__tc_GIT} ${branch}"
+  if [[ -n "$flags" ]]; then
+    if [[ "$flags" == $'\xe2\x80\xa6' || "$flags" == "..." ]]; then
+      __tc_git_label+="  ${flags}"
+    else
+      __tc_colorize_flags "$flags"
+      __tc_git_label+="  ${__tc_flags_colored}${__tc_git_fg}"
+    fi
+  fi
+}
+
+# The ❯ after the last capsule: green after a command that succeeded, red
+# after one that failed. Into __tc_char.
+__tc_prompt_char() {
+  if (( ${1:-0} == 0 )); then
+    __tc_char="${__tc_fg_green}${__tc_B}❯${__tc_R} "
+  else
+    __tc_char="${__tc_fg_red}${__tc_B}❯${__tc_R} "
+  fi
+}
+
 __tc_build_prompt() {
   local last_status=${1:-0}
 
@@ -475,21 +516,7 @@ __tc_build_prompt() {
   local pth="$__sd_prompt_path_value"
 
   # ── git ───────────────────────────────────────────────────────────────────
-  # The pill stays dark; clean/dirty shows in the TEXT color only.
-  local has_git=0 branch="" flags="" git_fg=""
-  if __sd_git_find 2>/dev/null; then
-    __sd_git_head_name "$__sd_git_dir" 2>/dev/null
-    __sd_git_status_flags_cached "$__sd_git_repo_root" 2>/dev/null
-    __sd_prompt_escape "$__sd_git_head_value"
-    branch=$__sd_prompt_escaped_value
-    flags="$__sd_git_status_flags"
-    has_git=1
-    if [[ -n "$flags" && "$flags" != $'\xe2\x80\xa6' && "$flags" != "..." ]]; then
-      git_fg="$__tc_fg_teal"
-    else
-      git_fg="$__tc_fg_pink"
-    fi
-  fi
+  __tc_git_segment
 
   # ── line 1: user@host + shell + directory ─────────────────────────────────
   #
@@ -514,40 +541,290 @@ __tc_build_prompt() {
   # ── line 2: time + git status + prompt character ──────────────────────────
   #
   #   (  HH:MM ▶   branch flags ) ❯     (time capsule + ❯ when not in git)
-  local char
-  if (( last_status == 0 )); then
-    char="${__tc_fg_green}${__tc_B}❯${__tc_R} "
-  else
-    char="${__tc_fg_red}${__tc_B}❯${__tc_R} "
-  fi
+  __tc_prompt_char "$last_status"
 
   # Rounded left cap + time [gray on crust — HH:MM:SS] + history number [sky —
   # N as shown recalls that command with !N]
   local line2="${__tc_fg_s0}${__tc_CAP_L}${__tc_bg_s0}${__tc_fg_gray}${__tc_B}${__tc_CLK}  ${__sd_tok_time} ${__tc_fg_sky}${__tc_HIS} ${__sd_tok_hist} "
-  if (( has_git )); then
-    # Inner arrow (crust → mantle) + git seg; base accent in the text (dim
-    # pink = clean, dim teal = dirty/pending) with per-flag colors after the
-    # branch name, restoring the base color for the trailing pad.
-    local git_label="${__tc_GIT} ${branch}"
-    if [[ -n "$flags" ]]; then
-      if [[ "$flags" == $'\xe2\x80\xa6' || "$flags" == "..." ]]; then
-        git_label+="  ${flags}"
-      else
-        __tc_colorize_flags "$flags"
-        git_label+="  ${__tc_flags_colored}${git_fg}"
-      fi
-    fi
-    line2+="${__tc_bg_s1}${__tc_fg_s0}${__tc_ARR}${git_fg}${__tc_B} ${git_label} "
+  if (( __tc_has_git )); then
+    # Inner arrow (crust → mantle) + the git seg (__tc_git_segment)
+    line2+="${__tc_bg_s1}${__tc_fg_s0}${__tc_ARR}${__tc_git_fg}${__tc_B} ${__tc_git_label} "
     line2+="${__tc_R}${__tc_fg_s1}${__tc_CAP_R}${__tc_R} "
   else
     line2+="${__tc_R}${__tc_fg_s0}${__tc_CAP_R}${__tc_R} "
   fi
-  line2+="${char}"
+  line2+="${__tc_char}"
 
   __sd_prompt_value="${p}${__sd_tok_nl}${line2}"
 }
 
-# ── -h text of the three prompt commands (same wording in both shells) ───────
+# ── prompt-maximus: who + software / hardware / where ────────────────────────
+#
+#   (  user@host ▶  macOS 26.1 ▶  Darwin 25.1.0 ▶  zsh 5.9 )
+#   (  arm64 ▶ Apple M3 Pro ▶ 12 cores (6P+6E) ▶ 36 GB )
+#   (  HH:MM:SS  N ▶   ~/path ▶  branch flags ) ❯
+#
+# prompt-tc's capsules, palettes and git segment, plus the machine the shell
+# is on. Those facts cannot change while a shell is open, so __max_collect
+# reads them ONCE — the first time prompt-maximus draws — and every prompt
+# after that only joins saved strings: no command runs per prompt beyond
+# what prompt-tc runs. Linux reads /etc/os-release, /proc/meminfo and
+# /proc/cpuinfo with the shell's own `read`, plus `uname` and `getconf`;
+# macOS asks `uname`, `sw_vers` and `sysctl`. The other prompts never pay.
+
+# __max_short_cpu MODEL — the CPU's name without the noise, into
+# __max_cpu_value: "Intel(R) Xeon(R) Gold 6338 CPU @ 2.00GHz" → "Intel Xeon
+# Gold 6338", "AMD EPYC 7763 64-Core Processor" → "AMD EPYC 7763". Word by
+# word, so it needs neither arrays nor a sed. The marks are quoted because
+# zsh reads a bare (R) in a pattern as a group matching "R".
+__max_short_cpu() {
+  local s=$1 w out=""
+  s=${s//"(R)"/}; s=${s//"(r)"/}; s=${s//"(TM)"/}; s=${s//"(tm)"/}
+  s=${s%% @*}
+  while [[ -n "$s" ]]; do
+    w=${s%% *}
+    if [[ "$s" == *" "* ]]; then s=${s#* }; else s=""; fi
+    case "$w" in
+      ""|CPU|Processor|*-Core|*-core) ;;
+      *) out="${out:+$out }$w" ;;
+    esac
+  done
+  __max_cpu_value=$out
+}
+
+# __max_fmt_ram MIB — total memory as people say it, into __max_ram_value:
+# "36 GB", "1.5 TB". Binary units, as Activity Monitor and free(1) count.
+__max_fmt_ram() {
+  local mib=${1:-0} gib tenths
+  gib=$(( (mib + 512) / 1024 ))
+  if (( gib >= 1024 )); then
+    tenths=$(( (gib * 10 + 512) / 1024 ))
+    if (( tenths % 10 == 0 )); then
+      __max_ram_value="$(( tenths / 10 )) TB"
+    else
+      __max_ram_value="$(( tenths / 10 )).$(( tenths % 10 )) TB"
+    fi
+  else
+    __max_ram_value="$gib GB"
+  fi
+}
+
+# __max_os_release — Linux's own name for itself, from /etc/os-release:
+# __max_os (short: "Ubuntu", "SLES", "RHEL"), __max_os_ver, __max_os_icon.
+__max_os_release() {
+  local file l key val id="" name="" ver=""
+  for file in /etc/os-release /usr/lib/os-release; do
+    [[ -r "$file" ]] && break
+  done
+  if [[ -r "$file" ]]; then
+    while IFS= read -r l || [[ -n "$l" ]]; do
+      key=${l%%=*} val=${l#*=}
+      val=${val#\"} val=${val%\"} val=${val#\'} val=${val%\'}
+      case "$key" in
+        ID) id=$val ;;
+        NAME) name=$val ;;
+        VERSION_ID) ver=$val ;;
+      esac
+    done < "$file"
+  fi
+  __max_os_icon=$__tc_OS_TUX
+  case "$id" in
+    ubuntu)         name=Ubuntu  __max_os_icon=$__tc_OS_UBUNTU ;;
+    debian)         name=Debian  __max_os_icon=$__tc_OS_DEBIAN ;;
+    raspbian)       name=Raspbian __max_os_icon=$__tc_OS_RPI ;;
+    fedora)         name=Fedora  __max_os_icon=$__tc_OS_FEDORA ;;
+    centos)         name=CentOS  __max_os_icon=$__tc_OS_CENTOS ;;
+    rhel)           name=RHEL    __max_os_icon=$__tc_OS_REDHAT ;;
+    rocky)          name=Rocky   __max_os_icon=$__tc_OS_REDHAT ;;
+    almalinux)      name=Alma    __max_os_icon=$__tc_OS_REDHAT ;;
+    sles|sled|sle*) name=$(printf '%s' "$id" | tr '[:lower:]' '[:upper:]') __max_os_icon=$__tc_OS_SUSE ;;
+    opensuse*)      __max_os_icon=$__tc_OS_SUSE ;;
+    arch)           name=Arch    __max_os_icon=$__tc_OS_ARCH ;;
+    alpine)         name=Alpine  __max_os_icon=$__tc_OS_ALPINE ;;
+    linuxmint)      name=Mint    __max_os_icon=$__tc_OS_MINT ;;
+    gentoo)         name=Gentoo  __max_os_icon=$__tc_OS_GENTOO ;;
+    manjaro)        name=Manjaro __max_os_icon=$__tc_OS_MANJARO ;;
+    nixos)          name=NixOS   __max_os_icon=$__tc_OS_NIXOS ;;
+    *)              name=${name% GNU/Linux} name=${name% Linux} ;;
+  esac
+  __max_os=${name:-Linux} __max_os_ver=$ver
+}
+
+# __max_collect — read the machine once. Every field may come back empty on
+# a system that will not say (an unreadable /proc, a VM without a CPU name);
+# the builder leaves out what is empty instead of printing a blank pill.
+__max_collect() {
+  local kname="" krel="" karch="" l n=0 key val brand="" ncpu="" mem="" p0="" p1="" out v rest
+  read -r kname krel karch <<< "$(uname -srm 2>/dev/null)"
+  __max_os="" __max_os_ver="" __max_os_icon=$__tc_OS_TUX
+  __max_kernel="" __max_arch=$karch __max_cpu="" __max_cores="" __max_ram=""
+
+  if [[ "$kname" == Darwin ]]; then
+    __max_os=macOS __max_os_icon=$__tc_OS_APPLE
+    __max_os_ver=$(sw_vers -productVersion 2>/dev/null)
+    __max_kernel="Darwin $krel"
+    # The three keys every Mac has, then the Apple Silicon core split in a
+    # call of its own: a key an Intel Mac lacks drops its line, and must not
+    # shift the others.
+    out=$(sysctl -n hw.ncpu hw.memsize machdep.cpu.brand_string 2>/dev/null)
+    { IFS= read -r ncpu; IFS= read -r mem; IFS= read -r brand; } <<< "$out"
+    out=$(sysctl -n hw.perflevel0.physicalcpu hw.perflevel1.physicalcpu 2>/dev/null)
+    { IFS= read -r p0; IFS= read -r p1; } <<< "$out"
+    [[ "$mem" =~ ^[0-9]+$ ]] && __max_fmt_ram "$(( mem / 1048576 ))" && __max_ram=$__max_ram_value
+  else
+    if [[ "${SD_OS:-}" == termux || "${PREFIX:-}" == */com.termux/* ]]; then
+      __max_os=Android __max_os_icon=$__tc_OS_ANDROID
+      __max_os_ver=$(getprop ro.build.version.release 2>/dev/null)
+    elif [[ "$kname" == Linux ]]; then
+      __max_os_release
+    else
+      __max_os=$kname
+      [[ "$kname" == FreeBSD ]] && __max_os_icon=$__tc_OS_FREEBSD
+    fi
+    __max_kernel="${kname}${krel:+ ${krel%%-*}}"
+    ncpu=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null)
+    if [[ -r /proc/meminfo ]]; then
+      while read -r key val rest; do
+        [[ "$key" == MemTotal: ]] && break
+      done < /proc/meminfo
+      [[ "$val" =~ ^[0-9]+$ ]] && __max_fmt_ram "$(( val / 1024 ))" && __max_ram=$__max_ram_value
+    fi
+    # x86 names the CPU in its first few lines; stop there instead of
+    # reading one block per core (thousands of lines on a big server).
+    if [[ -r /proc/cpuinfo ]]; then
+      while IFS= read -r l && (( n < 40 )); do
+        n=$(( n + 1 ))
+        case "$l" in
+          "model name"*) brand=${l#*: }; break ;;
+        esac
+      done < /proc/cpuinfo
+    fi
+    # Arm Linux has no "model name": lscpu knows the core's name.
+    if [[ -z "$brand" ]] && command -v lscpu >/dev/null 2>&1; then
+      brand=$(LC_ALL=C lscpu 2>/dev/null | sed -n 's/^Model name:[[:space:]]*//p' | head -n 1)
+    fi
+  fi
+
+  if [[ "$ncpu" =~ ^[0-9]+$ ]]; then
+    __max_cores="$ncpu cores"
+    if [[ "$p0" =~ ^[0-9]+$ && "$p1" =~ ^[0-9]+$ ]] && (( p1 > 0 )); then
+      __max_cores+=" (${p0}P+${p1}E)"
+    fi
+  fi
+  if [[ -n "$brand" ]]; then
+    __max_short_cpu "$brand"
+    __sd_prompt_escape "$__max_cpu_value"; __max_cpu=$__sd_prompt_escaped_value
+  fi
+  # Prompt data, not prompt syntax: os-release is a file anyone could edit.
+  __sd_prompt_escape "$__max_os";     __max_os=$__sd_prompt_escaped_value
+  __sd_prompt_escape "$__max_os_ver"; __max_os_ver=$__sd_prompt_escaped_value
+  __sd_prompt_escape "$__max_kernel"; __max_kernel=$__sd_prompt_escaped_value
+  __sd_prompt_escape "$__max_arch";   __max_arch=$__sd_prompt_escaped_value
+
+  # "5.2.21(1)-release" / "5.9" → "5.2" / "5.9", from the shell's own variable.
+  v=${ZSH_VERSION:-${BASH_VERSION:-}}
+  rest=${v#*.}
+  __max_shell_ver="${v%%.*}.${rest%%[!0-9]*}"
+  __max_ready=1
+}
+
+# One capsule, segment by segment: the rounded caps at its ends, the sharp
+# arrow between segments, and the two pill shades taking turns so each
+# segment reads as a block of its own. __max_cap_open, then __max_seg TEXT
+# for each segment, then __max_cap_close; the capsule is in __max_line.
+__max_cap_open() {
+  __max_line="${__tc_R}${__tc_fg_s0}${__tc_CAP_L}${__tc_bg_s0}" __max_shade=0 __max_first=1
+}
+__max_seg() {
+  if (( __max_first )); then
+    __max_first=0
+  elif (( __max_shade == 0 )); then
+    __max_line+="${__tc_bg_s1}${__tc_fg_s0}${__tc_ARR} " __max_shade=1
+  else
+    __max_line+="${__tc_bg_s0}${__tc_fg_s1}${__tc_ARR} " __max_shade=0
+  fi
+  __max_line+="${__tc_B}$1"
+}
+__max_cap_close() {
+  if (( __max_shade == 0 )); then
+    __max_line+="${__tc_R}${__tc_fg_s0}${__tc_CAP_R}${__tc_R}"
+  else
+    __max_line+="${__tc_R}${__tc_fg_s1}${__tc_CAP_R}${__tc_R}"
+  fi
+}
+
+# __max_fit HOST PATH-TEXT — what to leave out so each line fits $COLUMNS.
+# Each line gives up only what shortens IT: line 1 the kernel, then the OS
+# version; line 2 the CPU model; line 3 the history number. Sets
+# __max_no_kernel / __max_no_osver / __max_no_cpu / __max_no_hist to 1 for
+# what goes. Widths are counted from the text (an icon is one cell, a
+# segment's arrow and padding a few more); no usable $COLUMNS means nothing
+# is left out. Arithmetic only.
+__max_fit() {
+  local cols=${COLUMNS:-0} w git=0
+  __max_no_kernel=0 __max_no_osver=0 __max_no_cpu=0 __max_no_hist=0
+  [[ "$cols" =~ ^[0-9]+$ ]] && (( cols > 0 )) || return 0
+  w=$(( 2 + ${#USER} + 1 + ${#1} + 4 + ${#__sd_tok_shell} + ${#__max_shell_ver} + 7 + ${#__max_os} + 6 ))
+  (( ${#__max_os_ver} )) && w=$(( w + 1 + ${#__max_os_ver} ))
+  (( ${#__max_kernel} )) && w=$(( w + ${#__max_kernel} + 6 ))
+  if (( w > cols && ${#__max_kernel} )); then
+    __max_no_kernel=1 w=$(( w - ${#__max_kernel} - 6 ))
+  fi
+  (( w > cols && ${#__max_os_ver} )) && __max_no_osver=1
+  w=$(( 2 + ${#__max_arch} + 4 + ${#__max_cores} + 3 + ${#__max_ram} + 3 ))
+  (( ${#__max_cpu} && w + ${#__max_cpu} + 3 > cols )) && __max_no_cpu=1
+  (( __tc_has_git )) && git=$(( ${#__sd_git_head_value} + ${#__sd_git_status_flags} + 8 ))
+  (( 2 + 12 + ${#2} + 6 + git + 2 + 8 > cols )) && __max_no_hist=1
+  return 0
+}
+
+__max_build_prompt() {
+  local last_status=${1:-0} os t lines
+  [[ -n "${__max_ready:-}" ]] || __max_collect
+
+  __sd_prompt_path_segment
+  __tc_git_segment
+  __tc_prompt_char "$last_status"
+  __sd_prompt_host short
+  __max_fit "$__sd_prompt_host_value" "$__sd_prompt_path_value"
+
+  # ── line 1: who + software ────────────────────────────────────────────────
+  # [mauve user · gray @ · blue host] [pink OS logo + name + version]
+  # [gray kernel] [peach shell + version]
+  __max_cap_open
+  __max_seg "${__tc_fg_mauve}${__tc_USR}  ${__sd_tok_user}${__tc_fg_gray}@${__tc_fg_blue}${__sd_prompt_host_value} "
+  os=$__max_os
+  (( __max_no_osver )) || [[ -z "$__max_os_ver" ]] || os+=" $__max_os_ver"
+  [[ -n "$os" ]] && __max_seg "${__tc_fg_pink}${__max_os_icon}  ${os} "
+  (( __max_no_kernel )) || [[ -z "$__max_kernel" ]] || __max_seg "${__tc_fg_gray}${__tc_COG}  ${__max_kernel} "
+  __max_seg "${__tc_fg_peach}${__tc_SH}  ${__sd_tok_shell} ${__max_shell_ver} "
+  __max_cap_close
+  lines=$__max_line
+
+  # ── line 2: hardware ──────────────────────────────────────────────────────
+  # [sky chip + arch] [mauve CPU model] [green cores] [peach RAM]
+  __max_cap_open
+  __max_seg "${__tc_fg_sky}${__tc_CHIP}  ${__max_arch} "
+  (( __max_no_cpu )) || [[ -z "$__max_cpu" ]] || __max_seg "${__tc_fg_mauve}${__max_cpu} "
+  [[ -n "$__max_cores" ]] && __max_seg "${__tc_fg_green}${__max_cores} "
+  [[ -n "$__max_ram" ]] && __max_seg "${__tc_fg_peach}${__max_ram} "
+  __max_cap_close
+  lines+="${__sd_tok_nl}${__max_line}"
+
+  # ── line 3: where — prompt-tc's time + git, with the directory between ───
+  __max_cap_open
+  t="${__tc_fg_gray}${__tc_CLK}  ${__sd_tok_time} "
+  (( __max_no_hist )) || t+="${__tc_fg_sky}${__tc_HIS} ${__sd_tok_hist} "
+  __max_seg "$t"
+  __max_seg "${__tc_fg_green}${__tc_DIR}  ${__sd_prompt_path_value} "
+  (( __tc_has_git )) && __max_seg "${__tc_git_fg}${__tc_git_label} "
+  __max_cap_close
+  lines+="${__sd_tok_nl}${__max_line} ${__tc_char}"
+
+  __sd_prompt_value=$lines
+}
+
+# ── -h text of the prompt commands (same wording in both shells) ─────────────
 __sd_prompt_sd_help() {
   printf 'Usage: prompt-sd [scheme]\n\nSchemes:\n'
   printf '  %-12s %s\n' \
@@ -581,4 +858,17 @@ __mini_prompt_minimal_help() {
   printf 'Minimal one-line prompt: user, directory, git info, ❯.\n'
   printf 'Shares prompt-sd'\''s color schemes — prompt-sd -h lists them.\n'
   printf 'Current scheme: %s\n' "${__sd_scheme:-default}"
+}
+
+__max_prompt_maximus_help() {
+  printf 'Usage: prompt-maximus [scheme]\n\n'
+  printf 'Three-line prompt: who and what software, what hardware, where.\n'
+  printf '  user@host · OS + version · kernel · shell + version\n'
+  printf '  arch · CPU model · cores · RAM\n'
+  printf '  time · history number · directory · git ❯\n'
+  printf 'In a narrow window each line gives up what makes it fit: the kernel, then\n'
+  printf 'the OS version; the CPU model; the history number. The machine is read\n'
+  printf 'once per shell.\n'
+  printf 'Shares prompt-tc'\''s color schemes — prompt-tc -h lists them.\n'
+  printf 'Current scheme: %s\n' "${__tc_scheme:-default}"
 }

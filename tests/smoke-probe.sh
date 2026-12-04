@@ -39,7 +39,7 @@ __smoke_if "RIPGREP_CONFIG_PATH points at rg/ripgreprc" test -f "${RIPGREP_CONFI
 __smoke_dir="$HOME/smoke-dir"
 mkdir -p "$__smoke_dir" && cd "$__smoke_dir" || __smoke_say 1 "cd into a test dir"
 
-for __smoke_p in prompt-sd prompt-tc prompt-minimal; do
+for __smoke_p in prompt-sd prompt-tc prompt-minimal prompt-maximus; do
   case "$(type "$__smoke_p" 2>/dev/null)" in
     *function*) __smoke_say 0 "$__smoke_p is a function" ;;
     *) __smoke_say 1 "$__smoke_p is a function"; continue ;;
@@ -60,6 +60,21 @@ __smoke_prompt
 case "$__smoke_ps" in
   *"${__tc_SH:-?}  $__smoke_sh "*) __smoke_say 0 "prompt-tc names the shell ($__smoke_sh)" ;;
   *) __smoke_say 1 "prompt-tc names the shell ($__smoke_sh; got: $__smoke_ps)" ;;
+esac
+# prompt-maximus found the machine it is on: on macOS that is sw_vers and
+# sysctl, on Linux /etc/os-release and /proc — and names the shell, with its
+# version, the way prompt-tc does.
+for __smoke_a in os:"${__max_os:-}" kernel:"${__max_kernel:-}" arch:"${__max_arch:-}" \
+    cores:"${__max_cores:-}" ram:"${__max_ram:-}" shell:"${__max_shell_ver:-}"; do
+  __smoke_if "prompt-maximus reads the ${__smoke_a%%:*} (${__smoke_a#*:})" test -n "${__smoke_a#*:}"
+done
+__smoke_note=${__max_cpu:-}
+__smoke_say 0 "prompt-maximus CPU model: ${__smoke_note:-(none given; the pill is left out)}"
+prompt-maximus >/dev/null
+__smoke_prompt
+case "$__smoke_ps" in
+  *"${__tc_SH:-?}  $__smoke_sh ${__max_shell_ver:-?} "*) __smoke_say 0 "prompt-maximus names the shell ($__smoke_sh ${__max_shell_ver:-})" ;;
+  *) __smoke_say 1 "prompt-maximus names the shell ($__smoke_sh; got: $__smoke_ps)" ;;
 esac
 # Switching a scheme also re-themes bat (and, when fzf.sh is loaded, fzf).
 prompt-sd tokyonight >/dev/null
@@ -91,5 +106,5 @@ case "$__smoke_out" in *pager-ok*) __smoke_say 0 "core.pager runs (delta or its 
   *) __smoke_say 1 "core.pager runs (got: $__smoke_out)" ;; esac
 
 cd "$HOME" || true
-unset __smoke_p __smoke_s __smoke_a __smoke_out __smoke_n __smoke_ps __smoke_dir __smoke_sh
+unset __smoke_p __smoke_s __smoke_a __smoke_out __smoke_n __smoke_ps __smoke_dir __smoke_sh __smoke_note
 echo "probe done"

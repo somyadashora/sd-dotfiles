@@ -29,7 +29,15 @@ FORCE=0
 SKIP_FONTS=0
 SKIP_RUSTUP=0
 SKIP_HERDR=0
+SKIP_TMUX=0
 NO_LOG=0
+# tmux: the host's own is kept when it is at least TMUX_MIN; below that (or
+# missing) TMUX_VERSION is built from source into $OPT_DIR — the release
+# Homebrew gives the Mac, so both ends run the same tmux. 3.2 is the oldest
+# that runs all of .tmux.conf: display-popup (prefix+T, prefix+?, the
+# getdotfiles and fzf popups) and the tmux-line-numbers plugin need it.
+TMUX_VERSION="${TMUX_VERSION:-3.6a}"
+TMUX_MIN="${TMUX_MIN:-3.2}"
 LOG_FILE="${LOG_FILE:-$OPT_DIR/install-linux-tools.log}"
 # The option loop below shifts the script's positional parameters, so `$@` is
 # empty by the time main runs. Snapshot the invocation for the log header here.
@@ -45,6 +53,7 @@ Options:
   --skip-rustup Do not bootstrap Rust/cargo via rustup when it is needed to
                 build the tree-sitter CLI from source.
   --skip-herdr  Do not install herdr or its plugins.
+  --skip-tmux   Do not build tmux, even when the host's tmux is too old.
   --no-log      Do not write a transcript of this run to LOG_FILE.
   -h, --help    Show this help.
 
@@ -55,10 +64,14 @@ Environment overrides:
   NVIM_GLIBC_MIN  Min host glibc for official neovim/neovim builds. Older hosts
                   fall back to neovim/neovim-releases. Default: 2.34
   LOG_FILE      Transcript of the run. Default: $OPT_DIR/install-linux-tools.log
+  TMUX_MIN      Oldest host tmux that is kept. Default: 3.2
+  TMUX_VERSION  tmux built when the host's is older or missing. Default: 3.6a
 
 Notes:
   - This script never uses sudo and never uses system package managers.
-  - git, tmux and zsh are checked but not built from source; install them
+  - tmux is built from source into OPT_DIR (needs cc and make) only when the
+    host's tmux is missing or older than TMUX_MIN; otherwise the host's stays.
+  - git and zsh are checked but not built from source; install them
     separately if your Linux host does not already provide them. zsh's plugins
     (abbrev-alias, autosuggestions, syntax-highlighting) are installed either
     way, so zsh works as soon as it is there.
@@ -71,6 +84,7 @@ while [[ $# -gt 0 ]]; do
     --skip-fonts) SKIP_FONTS=1 ;;
     --skip-rustup) SKIP_RUSTUP=1 ;;
     --skip-herdr) SKIP_HERDR=1 ;;
+    --skip-tmux) SKIP_TMUX=1 ;;
     --no-log) NO_LOG=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -916,8 +930,206 @@ install_meslo_font() {
   ok "Installed MesloLGS Nerd Font ${version}."
 }
 
+# tmux — the host's own is kept when it is new enough for .tmux.conf (TMUX_MIN);
+# an older one (RHEL 8 ships 2.7, which has no popups and no second status
+# line) or none at all gets TMUX_VERSION built from the release tarball into
+# $OPT_DIR/tmux-<version>, linked as $BIN_DIR/tmux, which shell/env.sh puts
+# ahead of /usr/bin. No sudo, no package manager: libevent is built static
+# beside it, and so is ncurses when the host has no curses headers to build
+# against. The release tarball ships its generated parser (cmd-parse.c), so
+# yacc is not needed — cc and make are. Tarballs are version- AND
+# checksum-pinned (bump TMUX_VERSION and its sha256 together). Build output
+# goes to $OPT_DIR/tmux-build.log and is tailed when a step fails.
+LIBEVENT_VERSION=2.1.12-stable
+LIBEVENT_SHA256=92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb
+NCURSES_VERSION=6.5
+tmux_sha256() {
+  case "$1" in
+    3.6a) echo b6d8d9c76585db8ef5fa00d4931902fa4b8cbe8166f528f44fc403961a3f3759 ;;
+  esac
+}
+
+# check_sha256 FILE SHA — true when FILE matches, or when there is no
+# sha256sum to ask (with a warning, as install_herdr does).
+check_sha256() {
+  [[ -n "$2" ]] || { warn "No pinned checksum for $(basename "$1"); not verified."; return 0; }
+  if ! have sha256sum; then
+    warn "sha256sum unavailable; $(basename "$1") not verified."
+    return 0
+  fi
+  printf '%s  %s\n' "$2" "$1" | sha256sum -c --status
+}
+
+# Can this host compile against its own curses? tmux needs curses.h, term.h
+# and setupterm() from libtinfo or libncurses — the -devel package, which a
+# locked-down host often lacks even though the library itself is there.
+host_has_curses_dev() {
+  local tmp=$1 lib
+  printf '#include <curses.h>\n#include <term.h>\nint main(void) { return setupterm((char *)0, 1, (int *)0); }\n' \
+    > "$tmp/curses-probe.c"
+  for lib in tinfo ncurses ncursesw curses; do
+    "$CC" "$tmp/curses-probe.c" -o "$tmp/curses-probe" "-l$lib" >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+
+# build_step LOG NAME CMD... — run CMD with its output in LOG; on failure say
+# which step, show the end of LOG, and fail.
+build_step() {
+  local build_log=$1 name=$2
+  shift 2
+  printf '\n===== %s: %s\n' "$name" "$*" >> "$build_log"
+  if ! "$@" >> "$build_log" 2>&1; then
+    warn "tmux build: ${name} failed; last lines of ${build_log}:"
+    tail -n 20 "$build_log" 2>/dev/null | sed 's/^/    /' >&2 || true
+    return 1
+  fi
+}
+
+install_tmux() {
+  local want=$TMUX_VERSION dest="$OPT_DIR/tmux-$TMUX_VERSION" link="$BIN_DIR/tmux"
+  local target="" current="" old="" keep tmp deps jobs build_log="$OPT_DIR/tmux-build.log"
+  local need_ncurses=0
+  if [[ "$SKIP_TMUX" == 1 ]]; then
+    warn "Skipping tmux (--skip-tmux)."
+    return 0
+  fi
+  [[ -L "$link" ]] && target=$(readlink "$link")
+  case "$target" in
+    "$OPT_DIR"/tmux-*)
+      # Ours already: keep it at the pinned version (--force rebuilds it).
+      if [[ "$FORCE" != 1 && "$target" == "$dest/bin/tmux" && -x "$target" ]]; then
+        ok "tmux is current (${want}, built into ${dest})."
+        return 0
+      fi
+      if [[ -x "$target" ]]; then
+        old=$target
+        current=$("$target" -V </dev/null 2>/dev/null | extract_version) || true
+      fi
+      log "Updating tmux: ${current:-unknown} -> ${want} (built into ${dest})"
+      ;;
+    *)
+      if [[ -e "$link" ]]; then
+        warn "${link} is not one this script built; leaving it ($(command_version tmux || echo unknown))."
+        return 0
+      fi
+      if have tmux; then
+        old=$(command -v tmux)
+        current=$(command_version tmux || true)
+      fi
+      if [[ -n "$current" ]] && version_ge "$current" "$TMUX_MIN"; then
+        ok "tmux available (${current}, the host's; >= ${TMUX_MIN} runs all of .tmux.conf)."
+        return 0
+      fi
+      log "tmux ${current:-is missing}${current:+ is older than ${TMUX_MIN}}; building tmux ${want} into ${dest}"
+      ;;
+  esac
+  keep="no tmux"
+  [[ -n "$current" ]] && keep="tmux ${current}"
+
+  CC=${CC:-}
+  if [[ -z "$CC" ]]; then
+    if have cc; then CC=cc; elif have gcc; then CC=gcc; fi
+  fi
+  if [[ -z "$CC" ]] || ! have make; then
+    warn "Building tmux needs a C compiler (cc/gcc) and make; keeping ${keep}."
+    return 0
+  fi
+  tmp=$(tmpdir)
+  deps="$tmp/deps"
+  jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+  (( jobs > 8 )) && jobs=8
+  host_has_curses_dev "$tmp" || need_ncurses=1
+
+  # Everything is fetched and verified before anything is built.
+  if ! download "https://github.com/tmux/tmux/releases/download/${want}/tmux-${want}.tar.gz" "$tmp/tmux.tar.gz" ||
+     ! download "https://github.com/libevent/libevent/releases/download/release-${LIBEVENT_VERSION}/libevent-${LIBEVENT_VERSION}.tar.gz" "$tmp/libevent.tar.gz"; then
+    warn "Could not download the tmux sources; keeping ${keep}."
+    rm -rf "$tmp"
+    return 1
+  fi
+  if ! check_sha256 "$tmp/tmux.tar.gz" "$(tmux_sha256 "$want")" ||
+     ! check_sha256 "$tmp/libevent.tar.gz" "$LIBEVENT_SHA256"; then
+    warn "A tmux source tarball did not match its pinned checksum; not building, keeping ${keep}."
+    rm -rf "$tmp"
+    return 1
+  fi
+  if (( need_ncurses )); then
+    # No curses headers: build ncurses' terminfo library too. It reads the
+    # HOST's terminfo database at run time (the dirs below, plus ~/.terminfo),
+    # so it knows the same terminals the host's own programs do.
+    log "No curses headers on this host; building ncurses ${NCURSES_VERSION} (static) as well"
+    if ! download "https://invisible-island.net/archives/ncurses/ncurses-${NCURSES_VERSION}.tar.gz" "$tmp/ncurses.tar.gz" &&
+       ! download "https://ftp.gnu.org/gnu/ncurses/ncurses-${NCURSES_VERSION}.tar.gz" "$tmp/ncurses.tar.gz"; then
+      warn "Could not download ncurses; keeping ${keep}."
+      rm -rf "$tmp"
+      return 1
+    fi
+    tar -xzf "$tmp/ncurses.tar.gz" -C "$tmp" || { rm -rf "$tmp"; return 1; }
+  fi
+  tar -xzf "$tmp/tmux.tar.gz" -C "$tmp" && tar -xzf "$tmp/libevent.tar.gz" -C "$tmp" \
+    || { rm -rf "$tmp"; return 1; }
+  : > "$build_log"
+
+  # Static, so the tmux binary depends on nothing beyond libc; openssl is the
+  # one part of libevent tmux never uses and the one most likely to be absent.
+  log "Building libevent ${LIBEVENT_VERSION} (static)"
+  ( cd "$tmp/libevent-${LIBEVENT_VERSION}" &&
+    build_step "$build_log" "libevent configure" ./configure --prefix="$deps" \
+      --disable-shared --enable-static --disable-openssl --disable-samples \
+      --disable-libevent-regress --disable-debug-mode CC="$CC" &&
+    build_step "$build_log" "libevent make" make -j"$jobs" &&
+    build_step "$build_log" "libevent install" make install ) || { rm -rf "$tmp"; return 1; }
+
+  if (( need_ncurses )); then
+    log "Building ncurses ${NCURSES_VERSION} (static)"
+    ( cd "$tmp/ncurses-${NCURSES_VERSION}" &&
+      build_step "$build_log" "ncurses configure" ./configure --prefix="$deps" \
+        --without-shared --with-normal --with-termlib --without-debug --without-ada \
+        --without-cxx --without-cxx-binding --without-manpages --without-progs \
+        --without-tests --enable-pc-files --with-pkg-config-libdir="$deps/lib/pkgconfig" \
+        --with-default-terminfo-dir=/usr/share/terminfo \
+        --with-terminfo-dirs=/etc/terminfo:/lib/terminfo:/usr/share/terminfo:/usr/lib/terminfo \
+        CC="$CC" &&
+      build_step "$build_log" "ncurses make" make -j"$jobs" libs &&
+      build_step "$build_log" "ncurses install" make install.libs install.includes ) \
+      || { rm -rf "$tmp"; return 1; }
+  else
+    log "Using the host's curses library"
+  fi
+
+  # pkg-config finds the static libevent (and ncurses) when it exists; the
+  # -I/-L pair is what tmux's configure falls back to when it does not. $deps
+  # holds only .a files and comes first, so a host libevent cannot win.
+  log "Building tmux ${want}"
+  rm -rf "$dest"
+  ( cd "$tmp/tmux-${want}" &&
+    build_step "$build_log" "tmux configure" ./configure --prefix="$dest" \
+      CC="$CC" PKG_CONFIG_PATH="$deps/lib/pkgconfig" \
+      CPPFLAGS="-I$deps/include -I$deps/include/ncurses" LDFLAGS="-L$deps/lib" &&
+    build_step "$build_log" "tmux make" make -j"$jobs" &&
+    build_step "$build_log" "tmux install" make install ) || { rm -rf "$tmp" "$dest"; return 1; }
+  rm -rf "$tmp"
+
+  if ! "$dest/bin/tmux" -V </dev/null 2>/dev/null | grep -Fq "$want"; then
+    warn "The tmux that was built does not run; keeping ${keep}."
+    rm -rf "$dest"
+    return 1
+  fi
+  link_binary "$dest/bin/tmux" tmux
+  ok "Installed tmux ${want} (${link} -> ${dest}/bin/tmux)."
+  # A server that is already running keeps its old version, and a new client
+  # cannot talk to an old server. Said, never done: the terminal this script
+  # runs in may itself be inside that server.
+  if [[ -n "$old" ]] && "$old" ls </dev/null >/dev/null 2>&1; then
+    warn "A tmux ${current} server is still running. To move to ${want}: save sessions (prefix + Ctrl-s),"
+    warn "  run '${old} kill-server', open a new shell, start tmux, then prefix + I to reinstall plugins."
+  fi
+  return 0
+}
+
 check_existing_only_tools() {
-  for tool in git tmux zsh; do
+  for tool in git zsh; do
     if have "$tool"; then
       ok "$tool available ($(command_version "$tool" || echo unknown))."
     else
@@ -962,6 +1174,7 @@ main() {
   run_step install_fzf_git
   run_step install_zsh_plugins
   run_step install_verible "$arch"
+  run_step install_tmux
   if [[ "$SKIP_HERDR" == 1 ]]; then
     warn "Skipping herdr and its plugins (--skip-herdr)."
   else

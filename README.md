@@ -41,7 +41,7 @@ onboarding cheat-card, and there's a full keymap cheatsheet a `<leader>fH` away.
 | `tmux/`           | tmux config + status-bar scripts → `~/.tmux.conf`, `~/.config/tmux`   |
 | `herdr/`          | [herdr](https://github.com/herdrdev/herdr) agent multiplexer config   |
 | `shell/`          | what bash and zsh share: PATH/env, prompts, colour schemes, aliases   |
-| `bash/`           | bash's half: readline bindings, the three prompt commands             |
+| `bash/`           | bash's half: readline bindings, the four prompt commands              |
 | `zsh/`            | zsh's half: zle bindings, completion, autosuggestions/highlighting    |
 | `fzf/`            | fzf colours/layout/previews (shared) + each shell's Ctrl+R widget     |
 | `git/`            | git aliases + [delta](https://github.com/dandavison/delta) pager      |
@@ -75,6 +75,9 @@ bash installers/install-linux-tools.sh   # CLI tools on a standard Linux box
 bash installers/install-termux-tools.sh  # …or on Termux (Android)
 bash installers/install-macos-tools.sh   # …or on a Mac (Homebrew)
 ```
+
+On Linux, a tmux older than 3.2 (or none) is replaced by tmux 3.6a built from
+source into `~/.somyadashora/sd-tools` — no sudo, needs `cc` and `make`.
 
 `install.sh` backs up any real file it would overwrite to `*.backup`, and is
 idempotent (a second run changes nothing). It links:
@@ -269,7 +272,7 @@ multiplexer on Termux.
 
 ## Shell (bash & zsh) & git
 
-bash and zsh get the same setup: three prompt styles, seven colour schemes
+bash and zsh get the same setup: four prompt styles, seven colour schemes
 that also re-theme bat, delta and fzf, the same aliases and cheatsheets, fzf
 on `Ctrl+T` / `Alt+C` / `Ctrl+R` (history from every shell, live). Everything
 they share lives once in `shell/` and `fzf/fzf.sh`; `bash/` and `zsh/` hold
@@ -278,9 +281,11 @@ syntax highlighting when the plugins are installed (the Linux, macOS and
 Termux installers all install them).
 
 ```bash
-prompt-sd [scheme]       # / prompt-tc / prompt-minimal — switch prompt style
+prompt-sd [scheme]       # / prompt-tc / prompt-minimal / prompt-maximus
 prompt-sd -h             #   schemes: default catppuccin monokai-pro tokyonight
                          #            material kanagawa cyberdream
+prompt-maximus           # prompt-tc plus the machine: OS, kernel, shell,
+                         #   arch, CPU, cores, RAM (read once per shell)
 nvim-zsh / nvim-bash     # vi editing mode with an I/N pill (emacs-zsh undoes)
 tmux-cs                  # print the tmux keybinding cheatsheet
 herdr-cs                 # print the herdr cheatsheet (keys + plugin usage)
