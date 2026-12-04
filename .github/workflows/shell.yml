@@ -1,0 +1,113 @@
+# The shell layer on Linux and on a real Mac: lint, bash/zsh prompt parity,
+# and tests/shell-smoke.sh (install.sh into a throwaway HOME, interactive
+# bash + zsh driven through every prompt and cheatsheet, ~/.tmux.conf, the
+# monitoring scripts' one-shot modes). Minutes, not the Zephyr build's, but
+# still filtered: an nvim-only or keyboard-only push has nothing to test here.
+#
+# The macOS job is the point. It runs install.sh and the smoke test under
+# /bin/bash — Apple's bash 3.2, which nothing on a Linux box can stand in for
+# — and the tmux scripts against BSD ps, vm_stat and sysctl for real.
+# The full tool install (Homebrew, Brewfile, plugins) is macos-install.yml.
+
+name: Shell (Linux + macOS)
+
+on:
+  push:
+    paths:
+      - 'bash/**'
+      - 'zsh/**'
+      - 'shell/**'
+      - 'fzf/**'
+      - 'git/**'
+      - 'rg/**'
+      - 'tmux/**'
+      - 'bin/**'
+      - 'vim/.vimrc'          # vim-cs reads it
+      - 'herdr/config.toml'   # herdr-cs reads it
+      - 'keyboard/keymap.txt' # sofle-cs prints it
+      - 'install.sh'
+      - 'installers/**'
+      - 'nvim/scripts/**'
+      - 'tests/**'
+      - '.github/workflows/shell.yml'
+  pull_request:
+    paths:
+      - 'bash/**'
+      - 'zsh/**'
+      - 'shell/**'
+      - 'fzf/**'
+      - 'git/**'
+      - 'rg/**'
+      - 'tmux/**'
+      - 'bin/**'
+      - 'vim/.vimrc'          # vim-cs reads it
+      - 'herdr/config.toml'   # herdr-cs reads it
+      - 'keyboard/keymap.txt' # sofle-cs prints it
+      - 'install.sh'
+      - 'installers/**'
+      - 'nvim/scripts/**'
+      - 'tests/**'
+      - '.github/workflows/shell.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck + zsh
+        run: sudo apt-get update -q && sudo apt-get install -y -q shellcheck zsh
+      - name: shellcheck (warnings and up)
+        run: |
+          # Every sh/bash script; zsh files are syntax-checked below instead.
+          files=$(grep -rlE '^#!.*\b(ba|da)?sh\b|^# shellcheck shell=' \
+            install.sh installers bin tmux/scripts tests nvim/scripts shell fzf \
+            | grep -vE '\.(zsh|ps1)$')
+          echo "$files"
+          shellcheck -S warning $files
+      - name: bash -n / zsh -n
+        run: |
+          for f in bash/.bash_rc bash/.bash_aliases bash/.bash_prompt bash/.bash_prompt_tc \
+              bash/.bash_prompt_minimal fzf/fzf.bash; do bash -n "$f"; done
+          for f in zsh/.zshrc zsh/.zsh_aliases zsh/.zsh_prompt fzf/fzf.zsh tests/render-prompts.zsh; do
+            zsh -n "$f"
+          done
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install zsh, tmux, fzf
+        run: sudo apt-get update -q && sudo apt-get install -y -q zsh tmux fzf
+      - name: Prompt parity (bash vs zsh, byte for byte)
+        run: tests/prompt-parity.sh
+      - name: Smoke test
+        run: tests/shell-smoke.sh
+
+  macos:
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Homebrew bash, tmux, fzf
+        run: brew install bash tmux fzf
+      - name: Versions
+        run: |
+          sw_vers; uname -m
+          /bin/bash --version | head -n 1
+          "$(brew --prefix)/bin/bash" --version | head -n 1
+          zsh --version; tmux -V; fzf --version
+      - name: Prompt parity (needs bash >= 4.4, so Homebrew's)
+        run: PATH="$(brew --prefix)/bin:$PATH" tests/prompt-parity.sh
+      - name: Smoke test under /bin/bash 3.2
+        run: SMOKE_BASH=/bin/bash /bin/bash tests/shell-smoke.sh
+      - name: Smoke test under Homebrew bash
+        run: SMOKE_BASH="$(brew --prefix)/bin/bash" "$(brew --prefix)/bin/bash" tests/shell-smoke.sh

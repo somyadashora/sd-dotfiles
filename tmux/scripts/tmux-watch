@@ -28,14 +28,23 @@
 # targets it re-computes the descendant list on every refresh instead.
 # Killing the watch window never touches the watched job.
 #
+# Runs on Linux (procps) and macOS (BSD ps), so every `ps` here sticks to what
+# both implement: -A / -p / -t / -U and one `-o key=` per column. (BSD and
+# POSIX read `-o pid=,comm=` as ONE column whose header is ",comm=".) Where
+# the two differ — no --forest or /proc on macOS — each pane picks its tool
+# by what the machine has.
+#
 # Usage:
 #   tmux-watch                    # watch last command fired in this pane
 #   tmux-watch 12345              # watch this pid
 #   tmux-watch vcs                # newest process of $USER named vcs
 #   tmux-watch -g                 # newest user process machine-wide
 set -u
+USER=${USER:-$(id -un)}   # tmux's run-shell environment can lack it
 
-SELF="$(readlink -f "$0")"
+# This script's own path, for the panes that call back into it. `pwd -P`
+# resolves the ~/.config/tmux/scripts symlink without GNU readlink -f.
+SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 
 die() {
   tmux display-message "tmux-watch: $*" 2>/dev/null
@@ -45,32 +54,93 @@ die() {
 
 # ── internal mode: --tree-pids PID → "pid,child,grandchild,…" ───────────────
 # (used by the tree/htop panes; recomputed per refresh in the tree pane)
+# One `ps -A` snapshot walked breadth-first in awk (BSD ps has no --ppid).
 tree_pids() {
-  local queue="$1" all="$1" kids
-  while [ -n "$queue" ]; do
-    kids=$(ps -o pid= --ppid "${queue// /,}" 2>/dev/null | tr -s ' \n' ' ')
-    kids="${kids# }"; kids="${kids% }"
-    queue="$kids"
-    [ -n "$kids" ] && all="$all $kids"
-  done
-  echo "${all// /,}"
+  ps -A -o pid= -o ppid= 2>/dev/null | awk -v root="$1" '
+    $1 != $2 { kids[$2] = kids[$2] " " $1 }
+    END {
+      out = root; queue = root
+      while (queue != "") {
+        n = split(queue, q, " "); queue = ""
+        for (i = 1; i <= n; i++) {
+          m = split(kids[q[i]], k, " ")
+          for (j = 1; j <= m; j++) { out = out "," k[j]; queue = queue " " k[j] }
+        }
+      }
+      print out
+    }'
+}
+
+# proc_name PID → the program's name. BSD ps prints comm as the executable's
+# full path, and a login shell as "-zsh"; both are trimmed to the bare name.
+# (Only a leading-/ path is trimmed: Linux names like "kworker/0:1" stay.)
+proc_name() {
+  ps -o comm= -p "$1" 2>/dev/null | awk '{ sub(/^ +/, ""); if ($0 ~ /^\//) sub(/.*\//, ""); sub(/^-/, ""); print; exit }'
+}
+
+# newest_pid [PPID] → newest process of $USER (or newest child of PPID) that
+# is not a shell or monitoring noise — watch/top/htop included, since a
+# previous watch window is still open while the target is looked up. Ranked
+# by etime, which both ps flavours print ([[dd-]hh:]mm:ss); ties in the same
+# second go to the higher pid.
+NOISE='^(bash|zsh|sh|fish|tmux(: .*)?|ps|awk|sshd|tmux-watch|watch|top|htop)$'  # "tmux: server" on Linux
+newest_pid() {
+  local ppid=${1:-}
+  if [ -n "$ppid" ]; then
+    ps -A -o etime= -o pid= -o ppid= -o comm= 2>/dev/null
+  else
+    ps -U "$USER" -o etime= -o pid= -o ppid= -o comm= 2>/dev/null
+  fi | awk -v want="$ppid" -v self="$$" -v noise="$NOISE" '
+    function secs(e,    d, a, n) {
+      d = 0
+      if (index(e, "-")) { split(e, a, "-"); d = a[1]; e = a[2] }
+      n = split(e, a, ":")
+      return ((d * 24 + (n > 2 ? a[1] : 0)) * 60 + a[n - 1]) * 60 + a[n]
+    }
+    {
+      if (want != "" && $3 != want) next
+      if ($2 == self) next
+      c = $0
+      for (i = 1; i <= 3; i++) sub(/^ *[^ ]+/, "", c)
+      sub(/^ +/, "", c); if (c ~ /^\//) sub(/.*\//, "", c); sub(/^-/, "", c)
+      if (c ~ noise) next
+      t = secs($1)
+      if (best == "" || t < bt || (t == bt && $2 + 0 > best + 0)) { best = $2; bt = t }
+    }
+    END { print best }'
 }
 
 # ── internal mode: --vitals PID → the bottom pane's refresh loop ────────────
 vitals() {
   local pid=$1 name
-  name=$(ps -o comm= -p "$pid" 2>/dev/null || echo "?")
+  name=$(proc_name "$pid"); name=${name:-?}
   while kill -0 "$pid" 2>/dev/null; do
-    local out
+    local out mem io cwd fds
+    if [ -d "/proc/$pid" ]; then
+      mem=$(grep -E '^(State|Threads|VmRSS|VmPeak)' "/proc/$pid/status" 2>/dev/null \
+        | awk '{printf "%-8s %s %s\n", $1, $2, $3}')
+      io=$(awk '/^(read_bytes|write_bytes)/ {printf "%-12s %.1f MB\n", $1, $2/1048576}' \
+        "/proc/$pid/io" 2>/dev/null)
+      cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null || echo '?')
+      fds=$(ls "/proc/$pid/fd" 2>/dev/null | wc -l)
+    else
+      # No /proc (macOS): memory and threads from ps (-M lists one row per
+      # thread), cwd and open files from lsof. Disk I/O per process needs
+      # root there, so that line is left out.
+      mem="Threads: $(ps -M -p "$pid" 2>/dev/null | awk 'NR > 1' | wc -l | tr -d ' ')
+$(ps -o rss= -p "$pid" 2>/dev/null | awk '{printf "VmRSS:   %s kB", $1}')"
+      io=""
+      cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)
+      cwd=${cwd:-?}
+      fds=$(lsof -p "$pid" 2>/dev/null | awk 'NR > 1' | wc -l | tr -d ' ')
+    fi
     out="── $name (pid $pid) ──────────────────────────────────
-$(ps -o etime=,pcpu=,pmem=,stat= -p "$pid" 2>/dev/null \
+$(ps -o etime= -o pcpu= -o pmem= -o stat= -p "$pid" 2>/dev/null \
     | awk '{printf "elapsed %s   cpu %s%%   mem %s%%   stat %s\n", $1, $2, $3, $4}')
-$(grep -E '^(State|Threads|VmRSS|VmPeak)' "/proc/$pid/status" 2>/dev/null \
-    | awk '{printf "%-8s %s %s\n", $1, $2, $3}')
-$(awk '/^(read_bytes|write_bytes)/ {printf "%-12s %.1f MB\n", $1, $2/1048576}' \
-    "/proc/$pid/io" 2>/dev/null)
-cwd:     $(readlink "/proc/$pid/cwd" 2>/dev/null || echo '?')
-fds:     $(ls "/proc/$pid/fd" 2>/dev/null | wc -l) open
+$mem
+$io
+cwd:     $cwd
+fds:     $fds open
 tree:    $(tree_pids "$pid" | awk -F, '{print NF}') process(es)"
     clear
     printf '%s\n' "$out"
@@ -111,34 +181,34 @@ if [ -n "$arg" ]; then
   esac
 elif [ "$global" = 1 ]; then
   # newest user process that isn't shell/tmux/monitoring noise
-  target=$(ps -u "$USER" --sort=-start_time -o pid=,comm= \
-    | awk '$2 !~ /^(bash|zsh|sh|tmux|ps|awk|sshd|tmux-watch|sleep 0)$/ {print $1; exit}')
+  target=$(newest_pid)
   [ -n "$target" ] || die "no candidate process found"
 else
   if [ -z "$pane_pid" ]; then
     pane_pid=$(tmux display -p '#{pane_pid}')
     pane_tty=$(tmux display -p '#{pane_tty}')
   fi
-  # 1) The FOREGROUND job on the pane's tty (stat contains '+'), i.e. whatever
-  #    is occupying the pane right now — the primary prefix+W case. First match
-  #    by start time = the pipeline's root (make, not its tee). The pane shell
-  #    itself is excluded (it's the '+' process when only a prompt is showing).
+  # 1) The FOREGROUND job on the pane's tty, i.e. whatever is occupying the
+  #    pane right now — the primary prefix+W case: the leader of the tty's
+  #    foreground process group (pid == tpgid), which for a pipeline is its
+  #    root (make, not its tee). The pane shell itself is excluded (it is the
+  #    foreground group when only a prompt is showing). Same rule as
+  #    tmux-pane-pid.
   if [ -n "$pane_tty" ]; then
-    target=$(ps -t "${pane_tty#/dev/}" -o pid=,stat= --sort=start_time 2>/dev/null \
-      | awk -v sh="$pane_pid" '$2 ~ /\+/ && $1 != sh { print $1; exit }')
+    target=$(ps -t "${pane_tty#/dev/}" -o pid= -o tpgid= 2>/dev/null \
+      | awk -v sh="$pane_pid" '$1 == $2 && $1 != sh { print $1; exit }')
   fi
   # 2) Backgrounded job: newest child of the pane shell. Skip bare shells —
   #    prompt helpers (e.g. the async git-status refresh in .bash_prompt) fork
-  #    bash children that would otherwise win — and skip ourselves ($$; via the
-  #    watchlast alias this script IS the shell's newest child).
+  #    shell children that would otherwise win — and skip ourselves ($$; via
+  #    the watchlast alias this script IS the shell's newest child).
   if [ -z "$target" ]; then
-    target=$(ps --ppid "$pane_pid" -o pid=,comm= --sort=start_time 2>/dev/null \
-      | awk -v self="$$" '$1 != self && $2 !~ /^(bash|zsh|sh|ps)$/ { p=$1 } END { print p }')
+    target=$(newest_pid "$pane_pid")
   fi
   [ -n "$target" ] || die "nothing running in this pane (job finished? try: tmux-watch -g)"
 fi
 
-name=$(ps -o comm= -p "$target" 2>/dev/null | tr -d ' ') || true
+name=$(proc_name "$target" | tr -d ' ') || true
 [ -n "$name" ] || die "pid $target vanished"
 
 # ── build the three pane commands ───────────────────────────────────────────
@@ -146,17 +216,30 @@ pids=$(tree_pids "$target")
 
 if command -v htop >/dev/null 2>&1; then
   cmd_cpu="htop -p $pids"
+elif [ "$(uname -s)" = Darwin ]; then
+  # BSD top takes one -pid per process
+  cmd_cpu="top $(echo "$pids" | tr ',' '\n' | head -n 20 | sed 's/^/-pid /' | tr '\n' ' ')"
 else
   cmd_cpu="top -p $(echo "$pids" | cut -d, -f1-20)" # top caps at 20 pids
 fi
 
 # Tree pane in the familiar watchtty format. With a known tty, scope by tty
 # (new children always appear); otherwise re-resolve the descendant list on
-# every refresh via our own --tree-pids mode.
-if [ -n "$pane_tty" ]; then
-  cmd_tree="watch -d -n 1 \"ps -f --forest --tty ${pane_tty#/dev/}\""
+# every refresh via our own --tree-pids mode. BSD ps (macOS) draws no forest:
+# there Homebrew's pstree shows the branch holding the target (-p PID), and
+# without it a flat ps listing of the same processes is the fallback.
+if ps -f --forest -p $$ >/dev/null 2>&1; then
+  if [ -n "$pane_tty" ]; then
+    cmd_tree="watch -d -n 1 \"ps -f --forest --tty ${pane_tty#/dev/}\""
+  else
+    cmd_tree="watch -d -n 1 \"ps -f --forest -p \\\$('$SELF' --tree-pids $target)\""
+  fi
+elif command -v pstree >/dev/null 2>&1; then
+  cmd_tree="watch -d -n 1 \"pstree -p $target\""
+elif [ -n "$pane_tty" ]; then
+  cmd_tree="watch -d -n 1 \"ps -f -t ${pane_tty#/dev/}\""
 else
-  cmd_tree="watch -d -n 1 \"ps -f --forest -p \\\$('$SELF' --tree-pids $target)\""
+  cmd_tree="watch -d -n 1 \"ps -f -p \\\$('$SELF' --tree-pids $target)\""
 fi
 
 cmd_vitals="'$SELF' --vitals $target"
@@ -165,7 +248,7 @@ cmd_vitals="'$SELF' --vitals $target"
 sess=$(tmux display -p '#{session_name}')
 tmux list-windows -t "$sess" -F '#{window_id} #{window_name}' 2>/dev/null \
   | awk '$2 ~ /^watch:/ {print $1}' \
-  | xargs -r -n1 tmux kill-window -t
+  | while read -r w; do tmux kill-window -t "$w"; done
 
 # Address panes by ID (not index) so this works with any pane-base-index.
 p0=$(tmux new-window -t "$sess" -P -F '#{pane_id}' -n "watch:$name" "$cmd_cpu")

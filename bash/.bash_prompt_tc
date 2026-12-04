@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2154  # shared state lives in shell/prompt.sh + shell/theme.sh
 if [[ $- == *i* ]]; then
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -19,284 +20,21 @@ if [[ $- == *i* ]]; then
 #    (  HH:MM:SS  N ▶   branch flags )  ❯
 #    N is the history number (recall with !N). Line 2 is just the
 #    time+history capsule + ❯ when outside a git repo.
+#
+#  The layout (__tc_build_prompt) and the palettes (__tc_set_scheme) are in
+#  shell/prompt.sh and shell/theme.sh, shared with zsh; .bash_prompt (sourced
+#  first by .bash_rc) loads them. This file is the bash hook + command.
 # ──────────────────────────────────────────────────────────────────────────────
 
-# Color roles (names come from the catppuccin-flavored default; other schemes
-# fill the same roles with their own hues):
-#   bg_s0/fg_s0  first pill  (user + time)      bg_s1/fg_s1  second pill (dir + git)
-#   mauve  user text + v behind      blue   host text
-#   green  dir + staged + ok ❯       pink   git clean text
-#   teal   git dirty base            sky    ^ ahead flag + history number
-#   peach  ? untracked flag          red    * modified + err ❯
-#   gray   time text + the @ in user@host
-#
-# NOTE: every comment MUST have a space before # — bash parses VAR='val'#word
-#       as setting VAR to 'val'# and then running `word` as a command.
-
-# Select a color scheme; returns 1 (leaving colors untouched) on unknown names.
-__tc_set_scheme() {
-  case "$1" in
-    default)
-      # Near-black mocha pills (crust/mantle) + pastel accents dimmed ~70%
-      # toward base so nothing glows. Color is a whisper.
-      __tc_bg_s0='\[\e[48;2;17;17;27m\]'         # crust  #11111b
-      __tc_bg_s1='\[\e[48;2;24;24;37m\]'         # mantle #181825
-      __tc_fg_s0='\[\e[38;2;17;17;27m\]'
-      __tc_fg_s1='\[\e[38;2;24;24;37m\]'
-      __tc_fg_mauve='\[\e[38;2;151;125;187m\]'   # dim mauve #977dbb
-      __tc_fg_blue='\[\e[38;2;105;135;189m\]'    # dim blue  #6987bd
-      __tc_fg_green='\[\e[38;2;125;168;126m\]'   # dim green #7da87e
-      __tc_fg_pink='\[\e[38;2;180;145;176m\]'    # dim pink  #b491b0
-      __tc_fg_teal='\[\e[38;2;113;167;163m\]'    # dim teal  #71a7a3
-      __tc_fg_sky='\[\e[38;2;105;163;178m\]'     # dim sky   #69a3b2
-      __tc_fg_peach='\[\e[38;2;184;134;108m\]'   # dim peach #b8866c
-      __tc_fg_red='\[\e[38;2;179;106;132m\]'     # dim red   #b36a84
-      __tc_fg_gray='\[\e[38;2;127;132;156m\]'    # overlay1  #7f849c
-      ;;
-    catppuccin)
-      # Full catppuccin mocha, as in nvim's catppuccin colorscheme: surface
-      # pills with the undimmed pastel accents. Brighter than default.
-      __tc_bg_s0='\[\e[48;2;49;50;68m\]'         # surface0 #313244
-      __tc_bg_s1='\[\e[48;2;69;71;90m\]'         # surface1 #45475a
-      __tc_fg_s0='\[\e[38;2;49;50;68m\]'
-      __tc_fg_s1='\[\e[38;2;69;71;90m\]'
-      __tc_fg_mauve='\[\e[38;2;203;166;247m\]'   # mauve #cba6f7
-      __tc_fg_blue='\[\e[38;2;137;180;250m\]'    # blue  #89b4fa
-      __tc_fg_green='\[\e[38;2;166;227;161m\]'   # green #a6e3a1
-      __tc_fg_pink='\[\e[38;2;245;194;231m\]'    # pink  #f5c2e7
-      __tc_fg_teal='\[\e[38;2;148;226;213m\]'    # teal  #94e2d5
-      __tc_fg_sky='\[\e[38;2;137;220;235m\]'     # sky   #89dceb
-      __tc_fg_peach='\[\e[38;2;250;179;135m\]'   # peach #fab387
-      __tc_fg_red='\[\e[38;2;243;139;168m\]'     # red   #f38ba8
-      __tc_fg_gray='\[\e[38;2;166;173;200m\]'    # subtext0 #a6adc8
-      ;;
-    monokai-pro)
-      # Monokai Pro (classic filter), as in nvim's monokai-pro colorscheme:
-      # charcoal pills, purple/blue identity, yellow clean, orange untracked.
-      __tc_bg_s0='\[\e[48;2;34;31;34m\]'         # #221f22
-      __tc_bg_s1='\[\e[48;2;45;42;46m\]'         # #2d2a2e
-      __tc_fg_s0='\[\e[38;2;34;31;34m\]'
-      __tc_fg_s1='\[\e[38;2;45;42;46m\]'
-      __tc_fg_mauve='\[\e[38;2;171;157;242m\]'   # purple #ab9df2 — user + v behind
-      __tc_fg_blue='\[\e[38;2;120;220;232m\]'    # blue   #78dce8 — host
-      __tc_fg_green='\[\e[38;2;169;220;118m\]'   # green  #a9dc76 — dir/staged/ok ❯
-      __tc_fg_pink='\[\e[38;2;255;216;102m\]'    # yellow #ffd866 — git clean
-      __tc_fg_teal='\[\e[38;2;98;167;176m\]'     # dim blue #62a7b0 — git dirty base
-                                                 # (blue dimmed 70% toward bg, so
-                                                 # branch ≠ bright host blue)
-      __tc_fg_sky='\[\e[38;2;255;216;102m\]'     # yellow #ffd866 — ^ ahead
-      __tc_fg_peach='\[\e[38;2;252;152;103m\]'   # orange #fc9867 — ? untracked
-      __tc_fg_red='\[\e[38;2;255;97;136m\]'      # red    #ff6188 — * modified/err ❯
-      __tc_fg_gray='\[\e[38;2;147;146;147m\]'    # gray   #939293 — time + @
-      ;;
-    tokyonight)
-      # Tokyonight (storm/night), as in nvim's tokyonight colorscheme: navy
-      # pills, the classic blue/cyan family, comment-blue-gray dirty base.
-      __tc_bg_s0='\[\e[48;2;22;22;30m\]'         # bg_dark #16161e
-      __tc_bg_s1='\[\e[48;2;36;40;59m\]'         # storm bg #24283b
-      __tc_fg_s0='\[\e[38;2;22;22;30m\]'
-      __tc_fg_s1='\[\e[38;2;36;40;59m\]'
-      __tc_fg_mauve='\[\e[38;2;187;154;247m\]'   # purple #bb9af7 — user + v behind
-      __tc_fg_blue='\[\e[38;2;122;162;247m\]'    # blue   #7aa2f7 — host
-      __tc_fg_green='\[\e[38;2;158;206;106m\]'   # green  #9ece6a — dir/staged/ok ❯
-      __tc_fg_pink='\[\e[38;2;115;218;202m\]'    # teal   #73daca — git clean
-      __tc_fg_teal='\[\e[38;2;86;95;137m\]'      # comment #565f89 — git dirty base
-      __tc_fg_sky='\[\e[38;2;125;207;255m\]'     # cyan   #7dcfff — ^ ahead
-      __tc_fg_peach='\[\e[38;2;255;158;100m\]'   # orange #ff9e64 — ? untracked
-      __tc_fg_red='\[\e[38;2;247;118;142m\]'     # red    #f7768e — * modified/err ❯
-      __tc_fg_gray='\[\e[38;2;115;122;162m\]'    # fg_gutter-ish #737aa2 — time + @
-      ;;
-    material)
-      # Material (deep ocean), as in nvim's material colorscheme: blue-black
-      # pills, the material accent set, dimmed material-teal dirty base.
-      __tc_bg_s0='\[\e[48;2;9;11;16m\]'          # darker #090b10
-      __tc_bg_s1='\[\e[48;2;26;28;37m\]'         # panel  #1a1c25
-      __tc_fg_s0='\[\e[38;2;9;11;16m\]'
-      __tc_fg_s1='\[\e[38;2;26;28;37m\]'
-      __tc_fg_mauve='\[\e[38;2;199;146;234m\]'   # purple #c792ea — user + v behind
-      __tc_fg_blue='\[\e[38;2;130;170;255m\]'    # blue   #82aaff — host
-      __tc_fg_green='\[\e[38;2;195;232;141m\]'   # green  #c3e88d — dir/staged/ok ❯
-      __tc_fg_pink='\[\e[38;2;137;221;255m\]'    # cyan   #89ddff — git clean
-      __tc_fg_teal='\[\e[38;2;94;147;145m\]'     # dim teal #5e9391 — git dirty base
-      __tc_fg_sky='\[\e[38;2;137;221;255m\]'     # cyan   #89ddff — ^ ahead
-      __tc_fg_peach='\[\e[38;2;247;140;108m\]'   # orange #f78c6c — ? untracked
-      __tc_fg_red='\[\e[38;2;240;113;120m\]'     # red    #f07178 — * modified/err ❯
-      __tc_fg_gray='\[\e[38;2;113;124;180m\]'    # gray   #717cb4 — time + @
-      ;;
-    kanagawa)
-      # Kanagawa (wave), as in nvim's kanagawa colorscheme: sumi-ink pills,
-      # muted zen accents — the calmest of the bright schemes.
-      __tc_bg_s0='\[\e[48;2;22;22;29m\]'         # sumiInk0 #16161d
-      __tc_bg_s1='\[\e[48;2;42;42;55m\]'         # sumiInk4 #2a2a37
-      __tc_fg_s0='\[\e[38;2;22;22;29m\]'
-      __tc_fg_s1='\[\e[38;2;42;42;55m\]'
-      __tc_fg_mauve='\[\e[38;2;149;127;184m\]'   # oniViolet #957fb8 — user + v behind
-      __tc_fg_blue='\[\e[38;2;127;180;202m\]'    # springBlue #7fb4ca — host
-      __tc_fg_green='\[\e[38;2;152;187;108m\]'   # springGreen #98bb6c — dir/staged/ok
-      __tc_fg_pink='\[\e[38;2;230;195;132m\]'    # carpYellow #e6c384 — git clean
-      __tc_fg_teal='\[\e[38;2;122;168;159m\]'    # waveAqua2 #7aa89f — git dirty base
-      __tc_fg_sky='\[\e[38;2;126;156;216m\]'     # crystalBlue #7e9cd8 — ^ ahead
-      __tc_fg_peach='\[\e[38;2;255;160;102m\]'   # surimiOrange #ffa066 — ? untracked
-      __tc_fg_red='\[\e[38;2;255;93;98m\]'       # peachRed #ff5d62 — * modified/err ❯
-      __tc_fg_gray='\[\e[38;2;114;113;105m\]'    # fujiGray #727169 — time + @
-      ;;
-    cyberdream)
-      # Cyberdream, as in nvim's cyberdream colorscheme: neon accents on
-      # near-black — the loud one, for when you want the prompt to glow.
-      __tc_bg_s0='\[\e[48;2;22;24;26m\]'         # bg #16181a
-      __tc_bg_s1='\[\e[48;2;30;33;36m\]'         # bg_alt #1e2124
-      __tc_fg_s0='\[\e[38;2;22;24;26m\]'
-      __tc_fg_s1='\[\e[38;2;30;33;36m\]'
-      __tc_fg_mauve='\[\e[38;2;189;94;255m\]'    # purple #bd5eff — user + v behind
-      __tc_fg_blue='\[\e[38;2;94;161;255m\]'     # blue   #5ea1ff — host
-      __tc_fg_green='\[\e[38;2;94;255;108m\]'    # green  #5eff6c — dir/staged/ok ❯
-      __tc_fg_pink='\[\e[38;2;255;94;160m\]'     # pink   #ff5ea0 — git clean
-      __tc_fg_teal='\[\e[38;2;72;176;186m\]'     # dim cyan #48b0ba — git dirty base
-      __tc_fg_sky='\[\e[38;2;94;241;255m\]'      # cyan   #5ef1ff — ^ ahead
-      __tc_fg_peach='\[\e[38;2;255;189;94m\]'    # orange #ffbd5e — ? untracked
-      __tc_fg_red='\[\e[38;2;255;110;94m\]'      # red    #ff6e5e — * modified/err ❯
-      __tc_fg_gray='\[\e[38;2;123;132;150m\]'    # grey   #7b8496 — time + @
-      ;;
-    *)
-      return 1
-      ;;
-  esac
-  __tc_scheme=$1
-  # Keep bat/delta syntax colors and the fzf chrome in step with the scheme
-  # (helpers live in .bash_prompt, which .bash_rc sources first; the guards
-  # make standalone sourcing safe — colors simply stay as they were).
-  declare -F __sd_apply_bat_theme >/dev/null && __sd_apply_bat_theme "$1"
-  declare -F __sd_apply_fzf_colors >/dev/null && __sd_apply_fzf_colors "$1"
-}
-
 __tc_set_scheme default
-
-__tc_R='\[\e[0m\]'        # reset all
-__tc_B='\[\e[1m\]'        # bold
-
-# Nerd Font glyphs — stored via $'\uNNNN' so they survive file encoding
-#   U+E0B6  rounded left cap  — opens each line's capsule
-#   U+E0B0  filled right arrow — inner segment separator
-#   U+E0B4  rounded right cap  — closes the capsule
-#   U+E0A0  git branch icon · U+F007 user · U+F07B folder · U+F017 clock
-#   U+F1DA  history (clock with back-arrow)
-__tc_ARR=$''
-__tc_CAP_R=$''
-__tc_GIT=$''
-__tc_CAP_L=$''
-__tc_USR=$''
-__tc_DIR=$''
-__tc_CLK=$''
-__tc_HIS=$''
-
-# Give every status flag its own color, mirroring the default prompt's scheme
-# in dim mocha: + staged green, * modified red, ? untracked peach, ^N ahead
-# sky, vN behind mauve (digits inherit their arrow's color). Result in
-# __tc_flags_colored; the caller restores its base color afterwards.
-__tc_colorize_flags() {
-  __tc_flags_colored=""
-  local flags=$1 i ch cur=""
-  for ((i = 0; i < ${#flags}; i++)); do
-    ch=${flags:i:1}
-    case "$ch" in
-      '+') cur=$__tc_fg_green ;;
-      '*') cur=$__tc_fg_red ;;
-      '?') cur=$__tc_fg_peach ;;
-      '^') cur=$__tc_fg_sky ;;
-      'v') cur=$__tc_fg_mauve ;;
-    esac
-    __tc_flags_colored+="${cur}${ch}"
-  done
-}
-
-__tc_build_ps1() {
-  local last_status=${1:-0}
-
-  # ── path ──────────────────────────────────────────────────────────────────
-  local path
-  if declare -f __sd_prompt_path_segment >/dev/null 2>&1; then
-    __sd_prompt_path_segment
-    path="$__sd_prompt_path_value"
-  else
-    path='\w'
-  fi
-
-  # ── git ───────────────────────────────────────────────────────────────────
-  # The pill stays dark; clean/dirty shows in the TEXT color only.
-  local has_git=0 branch="" flags="" git_fg=""
-  if declare -f __sd_git_find >/dev/null 2>&1 && __sd_git_find 2>/dev/null; then
-    __sd_git_head_name "$__sd_git_dir" 2>/dev/null
-    __sd_git_status_flags_cached "$__sd_git_repo_root" 2>/dev/null
-    branch="$__sd_git_head_value"
-    flags="$__sd_git_status_flags"
-    has_git=1
-    if [[ -n "$flags" && "$flags" != $'\xe2\x80\xa6' && "$flags" != "..." ]]; then
-      git_fg="$__tc_fg_teal"
-    else
-      git_fg="$__tc_fg_pink"
-    fi
-  fi
-
-  # ── line 1: user@host + directory ─────────────────────────────────────────
-  #
-  #   (  user@host ▶   ~/path )
-  #   ^— rounded left cap      ^— rounded right cap
-
-  # Same host trick as .bash_prompt: strip codespaces' random name suffix;
-  # otherwise plain short hostname.
-  local cs_host="${CODESPACE_NAME%-*}"
-  [[ -z "$cs_host" ]] && cs_host="${HOSTNAME%%.*}"
-
-  # Rounded left cap + Seg 1: user icon + user@host [mauve user · gray @ ·
-  # blue host, all on the crust pill]
-  local p="${__tc_R}${__tc_fg_s0}${__tc_CAP_L}${__tc_bg_s0}${__tc_fg_mauve}${__tc_B}${__tc_USR}  \\u${__tc_fg_gray}@${__tc_fg_blue}${cs_host} "
-
-  # Inner arrow (crust → mantle) + Seg 2: folder icon + path [dim green]
-  p+="${__tc_bg_s1}${__tc_fg_s0}${__tc_ARR}${__tc_fg_green}${__tc_B} ${__tc_DIR}  ${path} "
-  p+="${__tc_R}${__tc_fg_s1}${__tc_CAP_R}${__tc_R}"
-
-  # ── line 2: time + git status + prompt character ──────────────────────────
-  #
-  #   (  HH:MM ▶   branch flags ) ❯     (time capsule + ❯ when not in git)
-  local char
-  if (( last_status == 0 )); then
-    char="${__tc_fg_green}${__tc_B}❯${__tc_R} "
-  else
-    char="${__tc_fg_red}${__tc_B}❯${__tc_R} "
-  fi
-
-  # Rounded left cap + time [gray on crust — \t is bash's HH:MM:SS] + history
-  # number [sky — N as shown recalls that command with !N]
-  local line2="${__tc_fg_s0}${__tc_CAP_L}${__tc_bg_s0}${__tc_fg_gray}${__tc_B}${__tc_CLK}  \\t ${__tc_fg_sky}${__tc_HIS} \\! "
-  if (( has_git )); then
-    # Inner arrow (crust → mantle) + git seg; base accent in the text (dim
-    # pink = clean, dim teal = dirty/pending) with per-flag colors after the
-    # branch name, restoring the base color for the trailing pad.
-    local git_label="${__tc_GIT} ${branch}"
-    if [[ -n "$flags" ]]; then
-      if [[ "$flags" == $'\xe2\x80\xa6' || "$flags" == "..." ]]; then
-        git_label+="  ${flags}"
-      else
-        __tc_colorize_flags "$flags"
-        git_label+="  ${__tc_flags_colored}${git_fg}"
-      fi
-    fi
-    line2+="${__tc_bg_s1}${__tc_fg_s0}${__tc_ARR}${git_fg}${__tc_B} ${git_label} "
-    line2+="${__tc_R}${__tc_fg_s1}${__tc_CAP_R}${__tc_R} "
-  else
-    line2+="${__tc_R}${__tc_fg_s0}${__tc_CAP_R}${__tc_R} "
-  fi
-  line2+="${char}"
-
-  PS1="${p}\n${line2}"
-}
 
 __tc_prompt_command() {
   local s=$?
   # Per-prompt history flush — see the twin comment in .bash_prompt's
   # __sd_prompt_command (file-searching Ctrl+R needs it; up-arrow unaffected).
   builtin history -a
-  __tc_build_ps1 "$s"
+  __tc_build_prompt "$s"
+  PS1=$__sd_prompt_value
 }
 
 # Scrub any stale prompt-tc alias/abbreviation from a long-lived shell: the
@@ -319,17 +57,7 @@ unset '_abbrev_aliases[prompt-tc]' 2>/dev/null
 function prompt-tc {
   case "${1:-}" in
     -h|--help)
-      printf 'Usage: prompt-tc [scheme]\n\nSchemes:\n'
-      printf '  %-12s %s\n' \
-        "default"     "near-black pills · dimmed catppuccin-mocha pastels" \
-        "catppuccin"  "catppuccin mocha · surface pills, full pastel accents" \
-        "monokai-pro" "monokai pro classic · charcoal pills, monokai accents" \
-        "tokyonight"  "tokyonight storm · navy pills, blue/cyan family" \
-        "material"    "material deep-ocean · blue-black pills, material accents" \
-        "kanagawa"    "kanagawa wave · sumi-ink pills, muted zen accents" \
-        "cyberdream"  "cyberdream · neon accents on near-black (the loud one)"
-      printf '\nCurrent scheme: %s. prompt-sd switches back to the plain prompt.\n' \
-        "${__tc_scheme:-default}"
+      __tc_prompt_tc_help
       return 0
       ;;
     "") ;;

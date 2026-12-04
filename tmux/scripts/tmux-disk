@@ -1,2 +1,11 @@
 #!/bin/sh
-df -h "${1:-/}" | awk 'NR==2{print $5}'
+# Use% of the filesystem holding $1 (default: where your files live). On
+# macOS that is NOT / — the root is the sealed, read-only system volume,
+# which reads a few percent full forever; the user's data is on
+# /System/Volumes/Data. -P keeps a long device name from wrapping the line.
+dir=$1
+if [ -z "$dir" ]; then
+  dir=/
+  [ -d /System/Volumes/Data ] && dir=/System/Volumes/Data
+fi
+df -P -h "$dir" | awk 'NR==2{print $5}'

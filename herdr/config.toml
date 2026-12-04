@@ -311,12 +311,14 @@ description = "lazygit"
 width = "90%"
 height = "90%"
 
-# tmux: prefix+g d f. readlink -f on the config symlink lands in the repo, so
-# this works wherever the dotfiles are checked out.
+# tmux: prefix+g d f. readlink on the config symlink lands in the repo, so
+# this works wherever the dotfiles are checked out. Plain readlink, not -f:
+# install.sh makes a direct, absolute link, and macOS's readlink only learned
+# -f in 12.3.
 [[keys.command]]
 key = "prefix+alt+d"
 type = "popup"
-command = '''cd "$(dirname "$(dirname "$(readlink -f "$HOME/.config/herdr/config.toml")")")" && git pull --rebase --autostash; printf '\npress enter to close '; read -r _'''
+command = '''cd "$(dirname "$(dirname "$(readlink "$HOME/.config/herdr/config.toml")")")" && git pull --rebase --autostash; printf '\npress enter to close '; read -r _'''
 description = "getdotfiles"
 width = "80%"
 height = "60%"

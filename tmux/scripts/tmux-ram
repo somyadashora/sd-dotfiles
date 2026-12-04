@@ -1,2 +1,27 @@
 #!/bin/sh
-free -h | awk '/^Mem/{print $3"/"$2}'
+# Used/total RAM, `free -h` style (5.4Gi/16Gi).
+if command -v free >/dev/null 2>&1; then
+  free -h | awk '/^Mem/{print $3"/"$2}'
+  exit 0
+fi
+# macOS: no free. "Used" is what Activity Monitor calls Memory Used — app
+# memory (pageable internal pages minus purgeable) + wired + compressed —
+# the same sum neofetch/fastfetch report. File cache is not counted, as on
+# Linux, where free's "used" leaves out buff/cache.
+command -v vm_stat >/dev/null 2>&1 || exit 0
+total=$(sysctl -n hw.memsize 2>/dev/null)
+internal=$(sysctl -n vm.page_pageable_internal_count 2>/dev/null)
+purgeable=$(sysctl -n vm.page_purgeable_count 2>/dev/null)
+vm_stat | awk -v total="$total" -v internal="${internal:-0}" -v purgeable="${purgeable:-0}" '
+  /page size of/ { for (i = 1; i <= NF; i++) if ($i == "of") pagesize = $(i + 1) }
+  /^Pages wired down:/ { wired = $NF + 0 }
+  /^Pages occupied by compressor:/ { compressed = $NF + 0 }
+  function human(b) {
+    if (b >= 1024 ^ 3) { v = b / 1024 ^ 3; u = "Gi" } else { v = b / 1024 ^ 2; u = "Mi" }
+    return (v < 10) ? sprintf("%.1f%s", v, u) : sprintf("%.0f%s", v, u)
+  }
+  END {
+    if (!pagesize || !total) exit
+    used = (internal - purgeable + wired + compressed) * pagesize
+    print human(used) "/" human(total)
+  }'

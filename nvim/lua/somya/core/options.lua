@@ -71,12 +71,15 @@ opt.numberwidth = 3 -- narrower number column in small files; auto-grows past 99
 opt.backspace = "indent,eol,start" -- allow backspace on indent, end of line or insert mode start position
 
 -- Clipboard provider selection:
---   1. xclip / xsel / wl-copy present  → skip: nvim auto-detects them natively
+--   1. pbcopy (macOS) / xclip / xsel / wl-copy present
+--                                       → skip: nvim auto-detects them natively
 --   2. none of the above, but python3.6 + nvim-clip script exist
 --                                       → use custom tkinter daemon (ETX/SLES setup)
 --   3. neither                          → skip: nvim falls back to tmux or nothing
+-- pbcopy is in the list so a Mac that happens to have python3.6 on PATH never
+-- swaps the system clipboard for an X11 daemon with no X server to talk to.
 local function has(cmd) return vim.fn.executable(cmd) == 1 end
-local has_native = has('xclip') or has('xsel') or has('wl-copy')
+local has_native = has('pbcopy') or has('xclip') or has('xsel') or has('wl-copy')
 if not has_native then
   local clip = vim.fn.stdpath('config') .. '/scripts/nvim-clip'
   if vim.fn.filereadable(clip) == 1 and has('python3.6') then

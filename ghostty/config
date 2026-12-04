@@ -1,0 +1,67 @@
+# ──────────────────────────────────────────────────────────────────────────────
+#  Ghostty — the macOS terminal for these dotfiles (the same file works on
+#  Linux). install.sh links it to ~/.config/ghostty/config, which Ghostty reads
+#  on both. Reload with Cmd+Shift+, (Linux: Ctrl+Shift+,);
+#  `ghostty +show-config --default --docs` documents every option.
+#
+#  One macOS setting lives outside this file and matters: System Settings ›
+#  Keyboard › Keyboard Shortcuts › Input Sources — "Select the previous input
+#  source" is Ctrl+Space by default, which is tmux's prefix here. Turn it off
+#  (or rebind it), or Ctrl+Space never reaches the terminal.
+# ──────────────────────────────────────────────────────────────────────────────
+
+# Font: the Nerd Font the installers ship (the macOS Brewfile's
+# font-meslo-lg-nerd-font, the Linux installer's MesloLGS). It has a real
+# italic face, so italics are drawn, not faked and clipped (see :ItalicsToggle
+# in nvim). The second line is the older family name of the same font; Ghostty
+# skips whichever is missing, and its built-in Nerd Font symbols cover the
+# prompt glyphs even if neither is installed.
+font-family = MesloLGS Nerd Font
+font-family = MesloLGS NF
+font-size = 14
+
+# Option is Alt. Alt+hjkl moves between tmux panes and nvim splits, Alt+C is
+# fzf's cd picker, Alt+. inserts the last argument — none of that works while
+# Option types characters (ø, ˙, …) instead. Costs typing those characters.
+macos-option-as-alt = true
+
+# Catppuccin Mocha — the palette the prompts, tmux, fzf, lazygit and herdr
+# already use, with the repo's mauve as the cursor. Spelled out rather than
+# `theme = …`, because built-in theme names changed between Ghostty versions.
+background = #1e1e2e
+foreground = #cdd6f4
+cursor-color = #cba6f7
+cursor-text = #1e1e2e
+selection-background = #585b70
+selection-foreground = #cdd6f4
+palette = 0=#45475a
+palette = 1=#f38ba8
+palette = 2=#a6e3a1
+palette = 3=#f9e2af
+palette = 4=#89b4fa
+palette = 5=#f5c2e7
+palette = 6=#94e2d5
+palette = 7=#bac2de
+palette = 8=#585b70
+palette = 9=#f38ba8
+palette = 10=#a6e3a1
+palette = 11=#f9e2af
+palette = 12=#89b4fa
+palette = 13=#f5c2e7
+palette = 14=#94e2d5
+palette = 15=#a6adc8
+
+# Breathing room from the window edge (tmux-pad does the same inside tmux).
+window-padding-x = 8
+window-padding-y = 4
+window-padding-balance = true
+
+# Shell integration (prompt marks, jump-to-prompt, sudo, titles) — minus two
+# features: `cursor`, because nvim-zsh / nvim-bash set the cursor shape per vi
+# mode and Ghostty's would fight it; and the default TERM over ssh is
+# replaced by `ssh-env`, which sends TERM=xterm-256color, because the Linux
+# boxes this repo is used against have no xterm-ghostty terminfo and
+# programs there would refuse to start (Ghostty 1.2+).
+shell-integration-features = no-cursor,ssh-env
+
+mouse-hide-while-typing = true

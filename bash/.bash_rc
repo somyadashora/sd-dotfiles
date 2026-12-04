@@ -5,29 +5,58 @@
 
 # The above should be the last lines before jumping into this file
 # copying for usage in new env
+# (install.sh adds an equivalent marked block to ~/.bashrc for you.)
 
+# DOTFILES_DIR normally comes from the ~/.bashrc lines above; derived from this
+# file's own location when it does not, so a clone anywhere still works.
+if [[ -z ${DOTFILES_DIR:-} ]]; then
+  DOTFILES_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+fi
+export DOTFILES_DIR
+
+# PATH (Homebrew on macOS, ~/.local/bin, this repo's bin/), RIPGREP_CONFIG_PATH,
+# PAGER — shared with zsh.
+source "$DOTFILES_DIR/shell/env.sh"
 
 # Setup fzf
 # ---------
-if [[ ! "$PATH" == ${HOME}/.fzf/bin* ]]; then
-  PATH="${PATH:+${PATH}:}${HOME}/.fzf/bin"
-  eval "$(fzf --bash)"
+# A ~/.fzf git checkout keeps its binary there; package installs are on PATH.
+__sd_path_append "$HOME/.fzf/bin"
+# Key bindings (Ctrl+T / Alt+C; Ctrl+R is replaced below) + ** completion.
+# `fzf --bash` needs fzf 0.48+; older fzf ships the same scripts as files, at
+# a path that depends on who packaged it.
+if [[ $- == *i* ]] && command -v fzf >/dev/null 2>&1; then
+  if __sd_fzf_init=$(fzf --bash 2>/dev/null); then
+    eval "$__sd_fzf_init"
+  else
+    for __sd_fzf_dir in "$HOME/.fzf/shell" /usr/share/doc/fzf/examples \
+        /usr/share/fzf "${PREFIX:-/usr}/share/fzf" \
+        "${HOMEBREW_PREFIX:-/opt/homebrew}/opt/fzf/shell"; do
+      if [[ -f $__sd_fzf_dir/key-bindings.bash ]]; then
+        source "$__sd_fzf_dir/key-bindings.bash"
+        [[ -f $__sd_fzf_dir/completion.bash ]] && source "$__sd_fzf_dir/completion.bash"
+        break
+      fi
+    done
+  fi
+  unset __sd_fzf_init __sd_fzf_dir
 fi
 
-# fzf colors/layout/previews (catppuccin mocha, mauve accent) + cheatsheet
+# fzf colors/layout/previews (catppuccin mocha, mauve accent) + cheatsheet,
+# and the history-file Ctrl+R widget
 source "$DOTFILES_DIR/fzf/fzf.bash"
 
-# ripgrep defaults (smart-case, -tsv type, catppuccin colors) — rg has no
-# default config location, it only reads this env var
-export RIPGREP_CONFIG_PATH="$DOTFILES_DIR/rg/ripgreprc"
-
-# bash-abbrev-alias (interactive only — bind calls warn in non-interactive shells)
+# bash-abbrev-alias (interactive only — bind calls warn in non-interactive shells).
+# Needs bash 4.2+ (`typeset -Ag`, and READLINE_LINE in its `bind -x` space
+# key): under macOS's /bin/bash 3.2 it would take over the space bar and type
+# nothing. Skipped there, so the abbrev-alias entries in shell/aliases.sh fall
+# back to plain aliases (it checks for the abbrev-alias function).
 _abbrev_alias_script="${HOME}/.somyadashora/sd-tools/abbrev-alias/abbrev-alias.plugin.bash"
-[[ $- == *i* && -f "$_abbrev_alias_script" ]] && source "$_abbrev_alias_script"
+if [[ $- == *i* && -f "$_abbrev_alias_script" ]] \
+    && (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 2) )); then
+  source "$_abbrev_alias_script"
+fi
 unset _abbrev_alias_script
-
-# Pager
-export PAGER=delta
 
 # History: shells append to $HISTFILE (never truncate each other), and the
 # prompt functions run `history -a` per prompt, so every command is in the
@@ -49,7 +78,3 @@ source "$DOTFILES_DIR/bash/.bash_prompt_minimal"
 # only exist in interactive shells — the prompt files guard on $-). Change the
 # scheme here, or per-shell with `prompt-sd <scheme>` / `prompt-tc <scheme>`.
 [[ $- == *i* ]] && prompt-sd kanagawa >/dev/null
-
-
-
-

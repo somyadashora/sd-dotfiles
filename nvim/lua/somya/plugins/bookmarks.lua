@@ -18,7 +18,9 @@
 --
 -- Storage: a per-machine SQLite DB at stdpath("data")/bookmarks.sqlite.db (never
 -- pushed) — same per-machine philosophy as the telekasten vault. Needs sqlite.lua
--- + the system libsqlite3 at runtime.
+-- + the system libsqlite3 at runtime. On macOS, sqlite.lua's own guess is a
+-- single Homebrew path per arch (and `sqlite3`, not `sqlite`, on Intel), so
+-- `init` below points it at whichever library this Mac really has.
 
 local MAUVE = "#cba6f7"   -- catppuccin Mauve — the repo's neon purple
 local LINE_BG = "#2a1d3d" -- dark mauve line background (repo toggleterm "purple" bg)
@@ -92,6 +94,30 @@ local function show_bookmark_desc(node)
   })
 end
 
+-- macOS: pick the libsqlite3 sqlite.lua loads. Its built-in guess is ONE path
+-- ($HOMEBREW_PREFIX/opt/sqlite/… on arm64, /usr/local/opt/sqlite3/… on Intel)
+-- and it ffi.load()s it without checking, so a Mac without that exact keg
+-- fails to load the plugin at all. Homebrew's sqlite (installers/Brewfile) is
+-- preferred; the fallback is the system library, which since Big Sur lives
+-- only in the dyld shared cache — no file on disk, so it is not existence-
+-- checked, but dlopen() still resolves it. An explicit vim.g.sqlite_clib_path
+-- or $LIBSQLITE (sqlite.lua's own overrides) wins over all of this. Linux and
+-- Termux are left to sqlite.lua, whose Linux search already works there.
+local function sqlite_clib_for_macos()
+  if vim.g.sqlite_clib_path or vim.env.LIBSQLITE then return end
+  if vim.uv.os_uname().sysname ~= "Darwin" then return end
+  local lib = "/opt/sqlite/lib/libsqlite3.dylib"
+  -- `or ""`: a nil first element would end ipairs before it checked anything
+  local prefixes = { vim.env.HOMEBREW_PREFIX or "", "/opt/homebrew", "/usr/local" }
+  for _, prefix in ipairs(prefixes) do
+    if prefix ~= "" and vim.uv.fs_stat(prefix .. lib) then
+      vim.g.sqlite_clib_path = prefix .. lib
+      return
+    end
+  end
+  vim.g.sqlite_clib_path = "/usr/lib/libsqlite3.dylib"
+end
+
 return {
   "LintaoAmons/bookmarks.nvim",
   version = "^4.0.0", -- stay on v4 — back up the SQLite DB before a major upgrade
@@ -109,6 +135,8 @@ return {
     "<leader>mt", "<leader>ml", "<leader>mn", "<leader>ms", "<leader>mi",
     "<leader>m]", "<leader>m[", "<leader>m?",
   },
+  -- init runs at startup, before sqlite.lua can be loaded by anything.
+  init = sqlite_clib_for_macos,
   config = function()
     require("bookmarks").setup({
       -- Repo uses telescope, not snacks, as the picker everywhere else.

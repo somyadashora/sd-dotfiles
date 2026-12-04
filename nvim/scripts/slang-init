@@ -67,8 +67,9 @@ else
   {
     # include dirs: the RTL dir plus every dir containing a .svh header
     echo "-I $dir"
-    find "$dir" \( "${prune[@]}" \) -prune -o -type f -name '*.svh' -printf '%h\n' \
-      | sort -u | grep -vx "$dir" | sed 's/^/-I /' || true
+    # (-print + sed, not -printf '%h': -printf is GNU find only, not BSD/macOS)
+    find "$dir" \( "${prune[@]}" \) -prune -o -type f -name '*.svh' -print \
+      | sed 's|/[^/]*$||' | sort -u | grep -vx "$dir" | sed 's/^/-I /' || true
     [[ -n "$top" ]] && echo "--top $top"
     echo
     # compile units: .sv / .v (headers come in via -I, so not listed)

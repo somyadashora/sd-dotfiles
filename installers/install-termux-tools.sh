@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/sh
+# shellcheck shell=dash source-path=SCRIPTDIR
 
 # Termux-only installer for this dotfiles/Neovim setup.
 # Uses Termux packages and never uses sudo.
@@ -17,6 +18,7 @@ fi
 
 set -eu
 
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 FONT_DIR="${FONT_DIR:-$HOME/.termux}"
 NERD_FONT_VERSION_FILE="${FONT_DIR}/.meslo-nerd-font-version"
 OPT_DIR="${OPT_DIR:-$HOME/.somyadashora/sd-tools}"
@@ -147,6 +149,7 @@ install_packages() {
     fzf \
     ripgrep \
     tmux \
+    zsh \
     git \
     git-delta \
     fd \
@@ -226,6 +229,7 @@ Useful checks:
   rg --version | head -n 1
   fd --version
   tmux -V
+  zsh --version
   git --version
   tree-sitter --version
   lua-language-server --version
@@ -270,6 +274,16 @@ install_fzf_git() {
   ok "Installed fzf-git.sh (${sha7})."
 }
 
+# zsh-abbrev-alias, zsh-autosuggestions and zsh-syntax-highlighting, from the
+# library the three installers share (the pins live there, once).
+install_zsh_plugins() {
+  lib="$SCRIPT_DIR/lib/zsh-plugins.sh"
+  [ -f "$lib" ] || die "Missing ${lib} (run this script from the repo checkout)."
+  # shellcheck source=lib/zsh-plugins.sh
+  . "$lib"
+  sd_install_zsh_plugins --all
+}
+
 install_tpm() {
   local tpm_dir="$HOME/.tmux/plugins/tpm"
 
@@ -306,6 +320,7 @@ main() {
   run_step install_packages
   run_step install_refs_python_deps
   run_step install_fzf_git
+  run_step install_zsh_plugins
   run_step install_tpm
   run_step install_meslo_font
   show_status

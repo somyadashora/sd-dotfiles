@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 
 # Linux-only, no-sudo installer for this dotfiles/Neovim setup.
 # Installs portable tools into ~/.local/opt/sd-tools and symlinks into ~/.local/bin.
@@ -15,6 +16,7 @@ fi
 
 set -euo pipefail
 
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 OPT_DIR="${OPT_DIR:-$HOME/.somyadashora/sd-tools}"
 FONT_DIR="${FONT_DIR:-$HOME/.local/share/fonts/MesloNerdFonts}"
@@ -56,8 +58,10 @@ Environment overrides:
 
 Notes:
   - This script never uses sudo and never uses system package managers.
-  - git and tmux are checked but not built from source; install them separately
-    if your Linux host does not already provide them.
+  - git, tmux and zsh are checked but not built from source; install them
+    separately if your Linux host does not already provide them. zsh's plugins
+    (abbrev-alias, autosuggestions, syntax-highlighting) are installed either
+    way, so zsh works as soon as it is there.
 USAGE
 }
 
@@ -634,7 +638,10 @@ install_bat_themes() {
   # theme's other #2A2A37 use (invisibles) is meant to stay dim.
   if [[ -f "$themes_dir/Kanagawa.tmTheme" ]] \
       && grep -A1 '<key>gutterForeground</key>' "$themes_dir/Kanagawa.tmTheme" | grep -q '#2A2A37'; then
-    sed -i '/<key>gutterForeground<\/key>/{n;s/#2A2A37/#54546D/;}' "$themes_dir/Kanagawa.tmTheme"
+    # -i.bak + rm, not a bare -i: BSD sed (macOS) reads the next word as the
+    # backup suffix, so the GNU spelling breaks there; this form works on both.
+    sed -i.sd-bak '/<key>gutterForeground<\/key>/{n;s/#2A2A37/#54546D/;}' "$themes_dir/Kanagawa.tmTheme" \
+      && rm -f "$themes_dir/Kanagawa.tmTheme.sd-bak"
     changed=1
   fi
   if [[ "$changed" == 1 ]]; then
@@ -677,6 +684,16 @@ install_fzf_git() {
   curl -fsSL -o "$dest" "$url" || { warn "Download failed for fzf-git.sh; skipping."; return 0; }
   printf '%s\n' "$sha" > "$marker"
   ok "Installed fzf-git.sh (${sha:0:7})."
+}
+
+# zsh-abbrev-alias, zsh-autosuggestions and zsh-syntax-highlighting, from the
+# library the three installers share (the pins live there, once).
+install_zsh_plugins() {
+  local lib="$SCRIPT_DIR/lib/zsh-plugins.sh"
+  [[ -f "$lib" ]] || die "Missing ${lib} (run this script from the repo checkout)."
+  # shellcheck source=lib/zsh-plugins.sh
+  source "$lib"
+  sd_install_zsh_plugins --all
 }
 
 # herdr publishes its own release manifest at herdr.dev/latest.json — the same
@@ -773,6 +790,18 @@ install_herdr() {
   ok "Installed herdr ${version}."
 }
 
+# herdr_has_plugin ID — is ID in `herdr plugin list`? The list is read whole
+# and THEN matched: under pipefail, `herdr plugin list | grep -q ID` fails
+# whenever grep finds ID before herdr has written its last line (herdr dies
+# on the closed pipe), so whichever plugin is listed first read as missing on
+# every run — and was reinstalled each time.
+herdr_has_plugin() {
+  local list
+  list=$(sandbox_run 60 herdr plugin list 2>/dev/null) || true
+  case "$list" in *"$1"*) return 0 ;; esac
+  return 1
+}
+
 # The four plugins herdr/config.toml binds keys for. Installed the TPM way —
 # herdr manages the checkouts under ~/.config/herdr/plugins, nothing is vendored
 # here. herdr-nvim and reviewr download a prebuilt binary; navigator and
@@ -802,7 +831,7 @@ install_herdr_plugins() {
     'yuk1ty/herdr-spreader|v0.2.1|herdr-spreader'
   do
     IFS='|' read -r repo ref id <<<"$entry"
-    if [[ "$FORCE" != 1 ]] && sandbox_run 60 herdr plugin list 2>/dev/null | grep -Fq "$id"; then
+    if [[ "$FORCE" != 1 ]] && herdr_has_plugin "$id"; then
       ok "herdr plugin ${id} already installed."
       continue
     fi
@@ -813,7 +842,7 @@ install_herdr_plugins() {
     plugin_log="$log_dir/${id}.log"
     sandbox_run 1800 herdr plugin install "$repo" --ref "$ref" --yes \
       >"$plugin_log" 2>&1 || true
-    if sandbox_run 60 herdr plugin list 2>/dev/null | grep -Fq "$id"; then
+    if herdr_has_plugin "$id"; then
       ok "Installed herdr plugin ${id}."
     else
       missing+=("$id")
@@ -888,7 +917,7 @@ install_meslo_font() {
 }
 
 check_existing_only_tools() {
-  for tool in git tmux; do
+  for tool in git tmux zsh; do
     if have "$tool"; then
       ok "$tool available ($(command_version "$tool" || echo unknown))."
     else
@@ -931,6 +960,7 @@ main() {
   run_step install_bat_themes
   run_step install_abbrev_alias
   run_step install_fzf_git
+  run_step install_zsh_plugins
   run_step install_verible "$arch"
   if [[ "$SKIP_HERDR" == 1 ]]; then
     warn "Skipping herdr and its plugins (--skip-herdr)."
@@ -968,6 +998,7 @@ Useful checks:
   herdr plugin list          # navigator / herdr-nvim / reviewr / spreader
   # bash-abbrev-alias: source \$HOME/.somyadashora/sd-tools/abbrev-alias/abbrev-alias.plugin.bash
   # fzf-git.sh: sourced by fzf/fzf.bash from \$HOME/.somyadashora/sd-tools/fzf-git/fzf-git.sh (Ctrl-G pickers)
+  # zsh plugins (abbrev-alias, autosuggestions, syntax-highlighting): sourced by zsh/.zshrc from \$HOME/.somyadashora/sd-tools
   bat --list-themes | grep -E 'Catppuccin|tokyonight|Kanagawa|cyberdream|palenight'  # prompt-scheme bat themes
   tmux -V
   git --version

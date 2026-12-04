@@ -1,0 +1,32 @@
+#!/bin/sh
+# tmux-copy — copy stdin to the system clipboard with whatever this machine has.
+# Used by copy mode's y / Enter and the prefix+b buffer picker in .tmux.conf.
+#
+# Order mirrors nvim's own provider choice (core/options.lua):
+#   pbcopy              macOS
+#   wl-copy             Wayland
+#   xclip / xsel        X11 (only with a $DISPLAY — without one they just fail)
+#   nvim-clip           the python3.6 tkinter daemon for ETX/SLES boxes that
+#                       have none of the above
+# Each candidate gets the text from a temp file, so a tool that is installed
+# but cannot reach a display does not eat the selection — the next one tries.
+# Nothing found is not an error: tmux already holds the text in its own paste
+# buffer (prefix+b / prefix+=), and with set-clipboard it has sent it to the
+# outer terminal over OSC 52 as well. Always exits 0.
+tmp=$(mktemp "${TMPDIR:-/tmp}/tmux-copy.XXXXXX") || { cat >/dev/null; exit 0; }
+trap 'rm -f "$tmp"' EXIT
+cat > "$tmp"
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# pbcopy picks its encoding from the locale; tmux's run-shell environment can
+# lack one, which turns every non-ASCII character into mojibake.
+if have pbcopy && LANG=${LANG:-en_US.UTF-8} pbcopy < "$tmp" 2>/dev/null; then exit 0; fi
+if [ -n "${WAYLAND_DISPLAY:-}" ] && have wl-copy && wl-copy < "$tmp" 2>/dev/null; then exit 0; fi
+if [ -n "${DISPLAY:-}" ]; then
+  if have xclip && xclip -selection clipboard < "$tmp" 2>/dev/null; then exit 0; fi
+  if have xsel && xsel --clipboard --input < "$tmp" 2>/dev/null; then exit 0; fi
+fi
+clip="$HOME/.config/nvim/scripts/nvim-clip"
+if have python3.6 && [ -f "$clip" ] && python3.6 "$clip" copy < "$tmp" 2>/dev/null; then exit 0; fi
+exit 0

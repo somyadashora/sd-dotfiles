@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# watch-ps — a live one-process dashboard in the CURRENT terminal (no tmux
+# needed, unlike watchlast/watchsys). Shows what the process is doing plus its
+# CPU, RAM, disk I/O and other vitals in plain words, then its process tree,
+# refreshed each second by `watch -d` so whatever changed is highlighted.
+#
+#   watch-ps 12345    # that pid
+#   watch-ps nvim     # newest process of yours named nvim
+#   watch-ps          # newest interesting (non-shell) process you own
+#
+# A script on PATH (bin/, via shell/env.sh) rather than a shell function: the
+# old function was handed to watch's subshell with bash's `export -f`, which
+# zsh has no equivalent of. watch now just re-runs this file with --frame.
+#
+# Portable: Linux reads the live numbers from /proc; macOS (no /proc) gets the
+# same rows from ps / lsof, minus the per-process disk I/O it doesn't expose.
+# bash 3.2-clean, so Apple's /bin/bash can run it too.
+set -u
+
+SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# descendants PID -> "PID,child,grandchild,…" (BFS). pgrep -P takes a
+# comma-separated parent list on both procps (Linux) and BSD (macOS).
+descendants() {
+    local queue="$1" all="$1" kids
+    while [ -n "$queue" ]; do
+        kids=$(pgrep -P "${queue// /,}" 2>/dev/null | tr -s ' \n' ' ')
+        kids="${kids# }"; kids="${kids% }"
+        queue="$kids"
+        [ -n "$kids" ] && all="$all $kids"
+    done
+    echo "${all// /,}"
+}
+
+# tree PID — the process tree under PID. psmisc's pstree where it exists
+# (Linux); otherwise an awk walk over `ps -A`, which works everywhere (macOS's
+# Homebrew pstree is a different program with different flags).
+tree() {
+    local pid=$1
+    if have pstree && pstree -V 2>&1 | grep -qi psmisc; then
+        pstree -ap "$pid" 2>/dev/null | head -n 40
+        return
+    fi
+    ps -A -o pid= -o ppid= -o args= 2>/dev/null | awk -v root="$pid" '
+        { p = $1; pp = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); cmd[p] = $0; kids[pp] = kids[pp] " " p }
+        function walk(p, depth,    n, a, i, pad) {
+            pad = ""; for (i = 1; i < depth; i++) pad = pad "   "
+            printf "%s%s%s %s\n", pad, (depth ? " └─ " : ""), p, cmd[p]
+            n = split(kids[p], a, " ")
+            for (i = 1; i <= n; i++) walk(a[i], depth + 1)
+        }
+        END { if (root in cmd) walk(root, 0) }' | head -n 40
+}
+
+cores() {
+    nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo '?'
+}
+
+# frame PID -> one screenful.
+frame() {
+    local pid="$1"
+    if ! kill -0 "$pid" 2>/dev/null; then
+        printf '  process %s is not running (it exited)\n' "$pid"
+        return 0
+    fi
+    local ncores user st pcpu pmem rss etime ni name nlwp
+    ncores=$(cores)
+    # comm can (rarely) contain spaces, so read it LAST into $name. `nice` is
+    # the keyword both ps implementations accept (procps also says `ni`).
+    read -r user st pcpu pmem rss etime ni name < <(
+        ps -o user= -o stat= -o pcpu= -o pmem= -o rss= -o etime= -o nice= -o comm= -p "$pid" 2>/dev/null)
+    case "$name" in /*) name=${name##*/} ;; esac   # BSD ps prints comm as a full path
+    nlwp=$(ps -o nlwp= -p "$pid" 2>/dev/null | tr -d ' ')
+    if [ -z "$nlwp" ]; then   # BSD: one row per thread with -M, plus a header
+        nlwp=$(ps -M -p "$pid" 2>/dev/null | awk 'NR > 1' | wc -l | tr -d ' ')
+    fi
+
+    # State letter -> plain words (see ps(1) PROCESS STATE CODES). macOS spells
+    # uninterruptible wait U where Linux says D.
+    local state
+    case "${st:0:1}" in
+        R) state="running (using the CPU now)" ;;
+        S) state="sleeping (idle, waiting for work)" ;;
+        D|U) state="stuck (uninterruptible — usually waiting on disk/IO)" ;;
+        I) state="idle" ;;
+        T) state="stopped (suspended)" ;;
+        t) state="stopped (paused by a debugger)" ;;
+        Z) state="zombie (finished, waiting to be reaped)" ;;
+        X) state="dead" ;;
+        *) state="${st:-?}" ;;
+    esac
+    case "$st" in *+*) state="$state · in the foreground" ;; esac
+
+    # Live CPU%: on Linux ps %cpu is a lifetime average (misleading for
+    # long-lived apps like nvim), so sample utime+stime from /proc across a
+    # short window instead. Where /proc is absent ps %cpu is used as-is — BSD
+    # ps already reports a recent, decaying average.
+    local cpu_now="$pcpu"
+    if [ -r "/proc/$pid/stat" ]; then
+        local hz t1 t2
+        hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
+        t1=$(awk '{print $14+$15}' "/proc/$pid/stat" 2>/dev/null)
+        sleep 0.2
+        t2=$(awk '{print $14+$15}' "/proc/$pid/stat" 2>/dev/null)
+        if [ -n "$t1" ] && [ -n "$t2" ]; then
+            cpu_now=$(awk -v d="$((t2 - t1))" -v hz="$hz" 'BEGIN{printf "%.0f", (d/hz)/0.2*100}')
+        fi
+    fi
+
+    local rss_mb cmdline rbytes="" wbytes="" fds="" cwd=""
+    rss_mb=$(awk -v k="${rss:-0}" 'BEGIN{printf "%.0f", k/1024}')
+    if [ -r "/proc/$pid/cmdline" ]; then
+        cmdline=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null); cmdline="${cmdline% }"
+        rbytes=$(awk '/^read_bytes/  {printf "%.1f", $2/1048576}' "/proc/$pid/io" 2>/dev/null)
+        wbytes=$(awk '/^write_bytes/ {printf "%.1f", $2/1048576}' "/proc/$pid/io" 2>/dev/null)
+        fds=$(ls "/proc/$pid/fd" 2>/dev/null | wc -l | tr -d ' ')
+        cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null)
+    else
+        cmdline=$(ps -o args= -p "$pid" 2>/dev/null)
+        if have lsof; then
+            fds=$(lsof -p "$pid" 2>/dev/null | awk 'NR > 1' | wc -l | tr -d ' ')
+            cwd=$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)
+        fi
+    fi
+    [ -n "$cmdline" ] || cmdline="$name"
+
+    printf '  %s  (pid %s, owner %s)   updated %s\n' "${name:-?}" "$pid" "${user:-?}" "$(date +%H:%M:%S)"
+    printf '  ────────────────────────────────────────────────────────────\n'
+    printf '  doing:   %s\n' "$state"
+    printf '  CPU:     %s%% of one core   (this machine has %s cores)\n' "${cpu_now:-?}" "$ncores"
+    printf '  RAM:     %s MB held         (%s%% of this machine'\''s memory)\n' "${rss_mb:-?}" "${pmem:-?}"
+    printf '  running: %s (h:m:s / d-h:m:s)   niceness %s (lower = higher priority)\n' "${etime:-?}" "${ni:-?}"
+    printf '  threads: %s worker thread(s)   ·   %s open file(s)/socket(s)\n' "${nlwp:-?}" "${fds:-?}"
+    [ -n "$rbytes$wbytes" ] && \
+    printf '  disk:    read %s MB · written %s MB  (since it started)\n' "${rbytes:-0}" "${wbytes:-0}"
+    [ -n "$cwd" ] && printf '  in dir:  %s\n' "$cwd"
+    printf '  command: %s\n' "$cmdline"
+    printf '\n  process tree\n  ────────────────────────────────────────────────────────────\n'
+    tree "$pid"
+}
+
+# newest_own: pid of the newest interesting (non-shell) process you own.
+# procps (Linux) sorts by exact start time; BSD ps (macOS) has no --sort, so
+# there the rows are ranked by `etime` — which both print — with ties (same
+# second) going to the higher pid. -U (real user) is the user filter on both;
+# BSD's -u means something else entirely. Every `ps -o` in this file names one
+# column per -o: BSD ps (and POSIX) read `-o pid=,comm=` as ONE column whose
+# header is ",comm=".
+SKIP='^-?(bash|zsh|sh|fish|tmux|ps|awk|sshd|login|watch|sleep|watch-ps)$'
+newest_own() {
+    if ps -U "$USER" --sort=-start_time -o pid= >/dev/null 2>&1; then
+        ps -U "$USER" --sort=-start_time -o pid= -o comm= 2>/dev/null \
+            | awk -v skip="$SKIP" '$2 !~ skip {print $1; exit}'
+        return
+    fi
+    ps -U "$USER" -o etime= -o pid= -o comm= 2>/dev/null | awk -v skip="$SKIP" '
+        function secs(e,    d, a, n) {
+            d = 0
+            if (index(e, "-")) { split(e, a, "-"); d = a[1]; e = a[2] }
+            n = split(e, a, ":")
+            return ((d * 24 + (n > 2 ? a[1] : 0)) * 60 + a[n - 1]) * 60 + a[n]
+        }
+        {
+            c = $3; if (c ~ /^\//) sub(/.*\//, "", c)
+            if (c ~ skip) next
+            t = secs($1)
+            if (best == "" || t < bt || (t == bt && $2 + 0 > best + 0)) { best = $2; bt = t }
+        }
+        END { print best }'
+}
+
+case "${1:-}" in
+    --frame) frame "$2"; exit 0 ;;
+    -h|--help) echo "usage: watch-ps [pid|name]   (no arg = newest process you own)"; exit 0 ;;
+esac
+
+target="${1:-}"
+case "$target" in
+    '')
+        target=$(newest_own)
+        [ -n "$target" ] || { echo "watch-ps: no candidate process found" >&2; exit 1; } ;;
+    *[!0-9]*)
+        target=$(pgrep -n -U "$USER" -x "$target" 2>/dev/null || pgrep -n -U "$USER" "$target" 2>/dev/null)
+        [ -n "$target" ] || { echo "watch-ps: no process of $USER matches '$1'" >&2; exit 1; } ;;
+    *)
+        kill -0 "$target" 2>/dev/null || { echo "watch-ps: pid $target is not running" >&2; exit 1; } ;;
+esac
+
+if have watch; then
+    exec watch -d -n 1 "'$SELF' --frame $target"
+fi
+# No watch(1): plain clear+sleep loop (same info, no change-highlighting).
+while kill -0 "$target" 2>/dev/null; do clear; frame "$target"; sleep 1; done
+frame "$target"

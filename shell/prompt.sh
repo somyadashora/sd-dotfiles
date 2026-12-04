@@ -1,0 +1,580 @@
+# shellcheck shell=bash disable=SC2154  # roles + tokens are set by the sourcing shell
+# ──────────────────────────────────────────────────────────────────────────────
+#  Prompt engine — shared by bash and zsh
+#
+#  Sourced by bash/.bash_prompt and zsh/.zsh_prompt (interactive shells only),
+#  after shell/theme.sh. Everything that decides WHAT the three prompts show
+#  lives here, once: the cheap git segment, the compact path, and the sd / tc /
+#  minimal layouts. What differs between the shells is supplied by their own
+#  prompt file before any of this runs:
+#
+#    __sd_tok_user/char/time/hist/nl  prompt escapes: \u \$ \t \! \n in bash,
+#                                     %n %(!.#.$) %* %! <newline> in zsh
+#    __sd_c_* __tc_* __sd_c_reset     colors, wrapped by __sd/__tc_wrap_colors
+#    __sd_prompt_escape               makes a string literal in the prompt
+#                                     (bash: \ $ ` — zsh: %)
+#
+#  The builders leave their result in __sd_prompt_value; the shell's hook
+#  copies it into PS1 / PROMPT. Written to the bash ∩ zsh subset: no arrays,
+#  no `local path`/`status`/`prompt` (zsh specials), ${v:$i:1} offsets.
+#
+#  Keep this prompt cheap for very large repos:
+#    - find the repo by walking parent directories instead of `git rev-parse`
+#    - read `.git/HEAD` directly instead of `git symbolic-ref`
+#    - refresh expensive `git status` data asynchronously into a small cache
+# ──────────────────────────────────────────────────────────────────────────────
+
+# Current unix time into __sd_epoch_value without forking where the shell can
+# avoid it: $EPOCHSECONDS (bash 5, zsh with zsh/datetime loaded), then bash
+# 4.2's printf %(…)T, then date(1).
+__sd_epoch() {
+  if [[ -n ${EPOCHSECONDS+x} ]]; then
+    __sd_epoch_value=$EPOCHSECONDS
+  else
+    printf -v __sd_epoch_value '%(%s)T' -1 2>/dev/null || __sd_epoch_value=$(date +%s)
+  fi
+}
+
+# How long cached git status flags are trusted before a background refresh.
+: "${SD_GIT_PROMPT_CACHE_TTL:=15}"
+
+# Controls the expensive untracked-file part of `git status`.
+# Set `export SD_GIT_PROMPT_UNTRACKED=no` before sourcing this file for
+# maximum speed in very large repos.
+: "${SD_GIT_PROMPT_UNTRACKED:=normal}"
+
+# Controls compact path display for deep directories.  Edit these values
+# and re-source the rc file to change the prompt immediately.
+# Example with top=2 and bottom=4:
+#   ~/dir1/dir2/dir3/.../dir8/dir9 -> ~/dir1/dir2/--/dir6/dir7/dir8/dir9
+# Example with top=0 and bottom=3:
+#   ~/dir1/dir2/dir3/.../dir8/dir9 -> ~/--/dir7/dir8/dir9
+SD_PROMPT_PATH_TOP_DIRS=2
+SD_PROMPT_PATH_BOTTOM_DIRS=2
+
+# Small bit of shell state used to avoid recomputing paths every prompt.
+__sd_git_prompt_last_root=""
+__sd_git_prompt_cache_file=""
+__sd_git_prompt_segment_value=""
+__sd_git_repo_root=""
+__sd_git_dir=""
+__sd_git_head_value=""
+__sd_git_status_flags=""
+__sd_prompt_path_value=""
+__sd_prompt_escaped_value=""
+
+__sd_git_find() {
+  # Locate the current git work tree without invoking git.  This avoids the
+  # cost of `git rev-parse --is-inside-work-tree` on every prompt.
+  __sd_git_repo_root=""
+  __sd_git_dir=""
+
+  local dir="$PWD" git_entry git_dir
+  while :; do
+    if [[ -d "$dir/.git" ]]; then
+      __sd_git_repo_root="$dir"
+      __sd_git_dir="$dir/.git"
+      return 0
+    fi
+
+    if [[ -f "$dir/.git" ]]; then
+      # Worktrees/submodules use a `.git` file that points at the real git dir.
+      IFS= read -r git_entry < "$dir/.git" || return 1
+      git_entry=${git_entry#gitdir: }
+      if [[ "$git_entry" == /* ]]; then
+        git_dir="$git_entry"
+      else
+        git_dir="$dir/$git_entry"
+      fi
+      git_dir=$(cd -P -- "$git_dir" 2>/dev/null && pwd) || return 1
+      __sd_git_repo_root="$dir"
+      __sd_git_dir="$git_dir"
+      return 0
+    fi
+
+    [[ "$dir" == "/" ]] && return 1
+    dir=${dir%/*}
+    [[ -z "$dir" ]] && dir="/"
+  done
+}
+
+__sd_git_head_name() {
+  # Read the branch/detached-HEAD name directly from `.git/HEAD` instead of
+  # running `git symbolic-ref` or `git rev-parse` in the foreground.
+  __sd_git_head_value=""
+
+  local git_dir=$1 head ref
+  [[ -r "$git_dir/HEAD" ]] || return 1
+  IFS= read -r head < "$git_dir/HEAD" || return 1
+
+  case "$head" in
+    "ref: refs/heads/"*)
+      __sd_git_head_value=${head#ref: refs/heads/}
+      ;;
+    "ref: refs/"*)
+      ref=${head#ref: refs/}
+      __sd_git_head_value=$ref
+      ;;
+    "")
+      return 1
+      ;;
+    *)
+      __sd_git_head_value=${head:0:7}
+      ;;
+  esac
+}
+
+__sd_git_cache_file_for_root() {
+  # Keep one tiny cache file per repo root.  The cksum key makes cache names
+  # stable and avoids unsafe path characters in filenames.
+  local repo_root=$1 cache_dir key
+
+  if [[ "$repo_root" == "$__sd_git_prompt_last_root" && -n "$__sd_git_prompt_cache_file" ]]; then
+    return 0
+  fi
+
+  cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/bash-git-prompt"
+  mkdir -p "$cache_dir" 2>/dev/null || return 1
+
+  if command -v cksum >/dev/null 2>&1; then
+    key=$(printf '%s' "$repo_root" | cksum)
+    key=${key%% *}
+  else
+    key=${repo_root//\//_}
+    key=${key// /_}
+  fi
+
+  __sd_git_prompt_last_root=$repo_root
+  __sd_git_prompt_cache_file="$cache_dir/${USER:-user}.${key}.status"
+}
+
+__sd_git_parse_status() {
+  # Parse porcelain-v2 status once in the background and reduce it to compact
+  # prompt flags: + staged, * modified, ? untracked, ^ ahead, v behind.
+  local status_line=$1 line ahead behind staged modified untracked x y flags=""
+
+  while IFS= read -r line; do
+    case "$line" in
+      "# branch.ab "*)
+        line=${line#"# branch.ab "}
+        ahead=${line%% *}
+        behind=${line#* }
+        ahead=${ahead#+}
+        behind=${behind#-}
+        ;;
+      [12]*|u*)
+        x=${line:2:1}
+        y=${line:3:1}
+        [[ "$x" != "." ]] && staged=1
+        [[ "$y" != "." ]] && modified=1
+        ;;
+      "? "*)
+        untracked=1
+        ;;
+    esac
+  done <<< "$status_line"
+
+  [[ -n "$staged" ]] && flags+="+"
+  [[ -n "$modified" ]] && flags+="*"
+  [[ -n "$untracked" ]] && flags+="?"
+  [[ "$ahead" != "0" && -n "$ahead" ]] && flags+="^${ahead}"
+  [[ "$behind" != "0" && -n "$behind" ]] && flags+="v${behind}"
+
+  printf '%s' "$flags"
+}
+
+__sd_git_refresh_status_async() {
+  # Run the only expensive operation (`git status`) in the background.  The
+  # prompt never waits for this; it keeps showing the previous cached result.
+  local repo_root=$1 cache_file=$2 now=$3
+
+  (
+    local lock tmp untracked_mode status_line flags
+    lock="${cache_file}.lock"
+
+    (
+      if mkdir "$lock" 2>/dev/null; then
+        # `mkdir` is used as a cheap lock so repeated prompts do not launch a
+        # pile of concurrent `git status` processes for the same repository.
+        trap 'rmdir "$lock"' EXIT
+
+        case "${SD_GIT_PROMPT_UNTRACKED:-normal}" in
+          no|normal|all) untracked_mode=${SD_GIT_PROMPT_UNTRACKED:-normal} ;;
+          *) untracked_mode=normal ;;
+        esac
+
+        status_line=$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_root" status --porcelain=2 --branch --untracked-files="$untracked_mode" 2>/dev/null) || exit
+        flags=$(__sd_git_parse_status "$status_line")
+        __sd_epoch; now=$__sd_epoch_value
+
+        # Write to a temp file and atomically rename it so the foreground
+        # prompt never reads a partially-written cache.
+        tmp="${cache_file}.$$.$RANDOM.tmp"
+        { printf '%s\n' "$now"; printf '%s\n' "$flags"; } > "$tmp" && mv "$tmp" "$cache_file"
+      fi
+    ) >/dev/null 2>&1 &
+  ) >/dev/null 2>&1
+}
+
+__sd_git_status_flags_cached() {
+  # Read cached status flags immediately.  If the cache is missing or stale,
+  # trigger a background refresh and return without blocking the prompt.
+  __sd_git_status_flags=""
+
+  local repo_root=$1 cache_file cache_time flags now ttl
+  __sd_git_cache_file_for_root "$repo_root" || return 1
+  cache_file=$__sd_git_prompt_cache_file
+
+  __sd_epoch; now=$__sd_epoch_value
+  ttl=${SD_GIT_PROMPT_CACHE_TTL:-30}
+  [[ "$ttl" =~ ^[0-9]+$ ]] || ttl=30
+
+  if [[ -r "$cache_file" ]]; then
+    # Cache format is two lines: unix timestamp, then compact flag string.
+    {
+      IFS= read -r cache_time || cache_time=0
+      IFS= read -r flags || flags=""
+    } < "$cache_file"
+    [[ "$cache_time" =~ ^[0-9]+$ ]] || cache_time=0
+    __sd_git_status_flags=$flags
+  else
+    # First prompt in a repo shows `…` until the async refresh populates cache.
+    cache_time=0
+    __sd_git_status_flags="…"
+  fi
+
+  if (( ttl > 0 && (now < cache_time || now - cache_time >= ttl) )); then
+    __sd_git_refresh_status_async "$repo_root" "$cache_file" "$now"
+  fi
+}
+
+__sd_git_colorize_flags() {
+  # Give every status flag its own color, git/lazygit-style:
+  #   + staged    green   (git: staged changes are green)
+  #   * modified  red     (git: unstaged changes are red)
+  #   ? untracked peach   (new-but-harmless; soft, not alarming)
+  #   ^N ahead    cyan
+  #   vN behind   magenta
+  # Digits after ^/v inherit that flag's color. Colors come from the active
+  # scheme (__sd_set_scheme). Result in __sd_git_flags_colored; the caller
+  # restores its base color afterwards.
+  __sd_git_flags_colored=""
+
+  local flags=$1 i ch cur=""
+
+  for ((i = 0; i < ${#flags}; i++)); do
+    ch=${flags:$i:1}
+    case "$ch" in
+      '+') cur=$__sd_c_staged ;;
+      '*') cur=$__sd_c_mod ;;
+      '?') cur=$__sd_c_untr ;;
+      '^') cur=$__sd_c_ahead ;;
+      'v') cur=$__sd_c_behind ;;
+    esac
+    __sd_git_flags_colored+="${cur}${ch}"
+  done
+}
+
+__sd_git_prompt_segment() {
+  # Compose only the git portion of the sd/minimal prompts.  Branch name is
+  # live; dirty status is cached so large repositories do not make every
+  # prompt sluggish.
+  __sd_git_prompt_segment_value=""
+
+  __sd_git_find || return
+  __sd_git_head_name "$__sd_git_dir" || return
+  __sd_git_status_flags_cached "$__sd_git_repo_root"
+
+  # Dirty base is a muted tone, not a warning color: a repo mid-work is the
+  # normal state, so it should sit quietly; the per-flag colors carry the
+  # detail and the clean color still pops when everything is committed.
+  # Both come from the active scheme (__sd_set_scheme).
+  local c_reset=$__sd_c_reset c_clean=$__sd_c_clean c_dirty=$__sd_c_dirty
+  local branch flags=$__sd_git_status_flags
+
+  # A branch name is repo data, not prompt syntax: git allows $ and ` in
+  # names (bash would run `$(...)` from one) and % (zsh's escape character).
+  __sd_prompt_escape "$__sd_git_head_value"
+  branch=$__sd_prompt_escaped_value
+
+  if [[ "$flags" == "…" ]]; then
+    printf -v __sd_git_prompt_segment_value ' %s[%s|…]%s' "$c_dirty" "$branch" "$c_reset"
+  elif [[ -z "$flags" ]]; then
+    printf -v __sd_git_prompt_segment_value ' %s[%s|clean]%s' "$c_clean" "$branch" "$c_reset"
+  else
+    # Dirty: base (brackets/branch/pipe) stays muted; each flag gets its own
+    # color, then the base color is restored for the closing bracket.
+    __sd_git_colorize_flags "$flags"
+    printf -v __sd_git_prompt_segment_value ' %s[%s|%s%s]%s' \
+      "$c_dirty" "$branch" "$__sd_git_flags_colored" "$c_dirty" "$c_reset"
+  fi
+}
+
+__sd_prompt_path_segment() {
+  # Build a compact path for deep directories.  The number of directories kept
+  # from the top and bottom comes from SD_PROMPT_PATH_TOP_DIRS and
+  # SD_PROMPT_PATH_BOTTOM_DIRS above.
+  # Example with top=2 and bottom=4:
+  #   ~/dir1/dir2/dir3/.../dir8/dir9 -> ~/dir1/dir2/--/dir6/dir7/dir8/dir9
+  # If the path is not deeper than top+bottom, it is shown in full.
+  #
+  # Components are peeled off with ${x#*/} rather than split into an array:
+  # same result in both shells (counts match `IFS=/ read -a`, including an
+  # empty component from a `//`), no 0- vs 1-based indexing to get wrong.
+  __sd_prompt_path_value=""
+
+  local cwd=$PWD prefix rest count display top_dirs bottom_dirs top_path bottom_path tmp idx
+
+  top_dirs=${SD_PROMPT_PATH_TOP_DIRS:-2}
+  bottom_dirs=${SD_PROMPT_PATH_BOTTOM_DIRS:-2}
+  [[ "$top_dirs" =~ ^[0-9]+$ ]] || top_dirs=2
+  [[ "$bottom_dirs" =~ ^[0-9]+$ ]] || bottom_dirs=2
+
+  if [[ "$cwd" == "$HOME" ]]; then
+    display="~"
+  else
+    if [[ "$cwd" == "$HOME"/* ]]; then
+      prefix="~"
+      rest=${cwd#"$HOME"/}
+    else
+      prefix="/"
+      rest=${cwd#/}
+    fi
+
+    count=0 tmp=$rest
+    while [[ -n "$tmp" ]]; do
+      count=$((count + 1))
+      [[ "$tmp" == */* ]] || break
+      tmp=${tmp#*/}
+    done
+
+    if (( top_dirs + bottom_dirs > 0 && count > top_dirs + bottom_dirs )); then
+      # Deep path: keep configurable directories from the top and near $PWD.
+      top_path="" tmp=$rest
+      for ((idx = 0; idx < top_dirs && idx < count; idx++)); do
+        top_path+="/${tmp%%/*}"
+        tmp=${tmp#*/}
+      done
+
+      # Skip all but the last bottom_dirs components (count > bottom_dirs
+      # here, so at least one is skipped) and keep the remainder whole.
+      tmp=$rest
+      for ((idx = 0; idx < count - bottom_dirs; idx++)); do
+        tmp=${tmp#*/}
+      done
+      bottom_path=""
+      (( bottom_dirs > 0 )) && bottom_path="/${tmp%/}"
+
+      if [[ "$prefix" == "~" ]]; then
+        if [[ -n "$top_path" ]]; then
+          display="~${top_path}/--${bottom_path}"
+        else
+          # shellcheck disable=SC2088  # a literal ~ is the display
+          display="~/--${bottom_path}"
+        fi
+      else
+        if [[ -n "$top_path" ]]; then
+          display="${top_path}/--${bottom_path}"
+        else
+          display="/--${bottom_path}"
+        fi
+      fi
+    elif [[ "$prefix" == "~" ]]; then
+      # shellcheck disable=SC2088  # a literal ~ is the display
+      display="~/${rest}"
+    elif [[ -n "$rest" ]]; then
+      display="/${rest}"
+    else
+      display="/"
+    fi
+  fi
+
+  __sd_prompt_escape "$display"
+  __sd_prompt_path_value=$__sd_prompt_escaped_value
+}
+
+# Short host for the prompts: a Codespace's name minus its random suffix,
+# else the hostname (bash's $HOSTNAME; zsh only has $HOST). $1 = full|short.
+__sd_prompt_host() {
+  local h="${CODESPACE_NAME%-*}"
+  if [[ -z "$h" ]]; then
+    h=${HOSTNAME:-${HOST:-}}
+    [[ "$1" == short ]] && h=${h%%.*}
+  fi
+  __sd_prompt_host_value=$h
+}
+
+# ── prompt-sd: ● user@host:~/path [branch|flags] $ ───────────────────────────
+__sd_build_prompt() {
+  # Preserve the previous command's exit code in the prompt, then append the
+  # fast git segment if the current directory is inside a repo.
+  local last_status=${1:-0}
+
+  # Colors come from the active scheme (__sd_set_scheme).
+  local c_reset=$__sd_c_reset
+
+  local rc_segment=""
+  if [[ $last_status -eq 0 ]]; then
+    rc_segment="${__sd_c_ok}●${c_reset} "
+  else
+    rc_segment="${__sd_c_err}X${last_status}${c_reset} "
+  fi
+
+  __sd_git_prompt_segment
+  __sd_prompt_path_segment
+  __sd_prompt_host full
+
+  __sd_prompt_value="${rc_segment}${__sd_c_user}${__sd_tok_user}${c_reset}@${__sd_c_host}${__sd_prompt_host_value}${c_reset}:${__sd_c_path}${__sd_prompt_path_value}${c_reset}${__sd_git_prompt_segment_value} ${__sd_tok_char} "
+}
+
+# ── prompt-minimal: user ~/path [branch|flags] ❯ ─────────────────────────────
+__mini_build_prompt() {
+  local last_status=${1:-0} c_reset=$__sd_c_reset
+
+  __sd_prompt_path_segment
+  __sd_git_prompt_segment
+
+  local char
+  if (( last_status == 0 )); then
+    char="${__sd_c_ok:-}❯${c_reset} "
+  else
+    char="${__sd_c_err:-}❯${c_reset} "
+  fi
+
+  __sd_prompt_value="${__sd_c_user:-}${__sd_tok_user}${c_reset} ${__sd_c_path:-}${__sd_prompt_path_value}${c_reset}${__sd_git_prompt_segment_value} ${char}"
+}
+
+# ── prompt-tc: the TypeCraft two-line capsule prompt ─────────────────────────
+# Give every status flag its own color, mirroring the default prompt's scheme
+# in dim mocha: + staged green, * modified red, ? untracked peach, ^N ahead
+# sky, vN behind mauve (digits inherit their arrow's color). Result in
+# __tc_flags_colored; the caller restores its base color afterwards.
+__tc_colorize_flags() {
+  __tc_flags_colored=""
+  local flags=$1 i ch cur=""
+  for ((i = 0; i < ${#flags}; i++)); do
+    ch=${flags:$i:1}
+    case "$ch" in
+      '+') cur=$__tc_fg_green ;;
+      '*') cur=$__tc_fg_red ;;
+      '?') cur=$__tc_fg_peach ;;
+      '^') cur=$__tc_fg_sky ;;
+      'v') cur=$__tc_fg_mauve ;;
+    esac
+    __tc_flags_colored+="${cur}${ch}"
+  done
+}
+
+__tc_build_prompt() {
+  local last_status=${1:-0}
+
+  # ── path ──────────────────────────────────────────────────────────────────
+  __sd_prompt_path_segment
+  local pth="$__sd_prompt_path_value"
+
+  # ── git ───────────────────────────────────────────────────────────────────
+  # The pill stays dark; clean/dirty shows in the TEXT color only.
+  local has_git=0 branch="" flags="" git_fg=""
+  if __sd_git_find 2>/dev/null; then
+    __sd_git_head_name "$__sd_git_dir" 2>/dev/null
+    __sd_git_status_flags_cached "$__sd_git_repo_root" 2>/dev/null
+    __sd_prompt_escape "$__sd_git_head_value"
+    branch=$__sd_prompt_escaped_value
+    flags="$__sd_git_status_flags"
+    has_git=1
+    if [[ -n "$flags" && "$flags" != $'\xe2\x80\xa6' && "$flags" != "..." ]]; then
+      git_fg="$__tc_fg_teal"
+    else
+      git_fg="$__tc_fg_pink"
+    fi
+  fi
+
+  # ── line 1: user@host + directory ─────────────────────────────────────────
+  #
+  #   (  user@host ▶   ~/path )
+  #   ^— rounded left cap      ^— rounded right cap
+
+  # Same host trick as prompt-sd: strip codespaces' random name suffix;
+  # otherwise plain short hostname.
+  __sd_prompt_host short
+  local cs_host=$__sd_prompt_host_value
+
+  # Rounded left cap + Seg 1: user icon + user@host [mauve user · gray @ ·
+  # blue host, all on the crust pill]
+  local p="${__tc_R}${__tc_fg_s0}${__tc_CAP_L}${__tc_bg_s0}${__tc_fg_mauve}${__tc_B}${__tc_USR}  ${__sd_tok_user}${__tc_fg_gray}@${__tc_fg_blue}${cs_host} "
+
+  # Inner arrow (crust → mantle) + Seg 2: folder icon + path [dim green]
+  p+="${__tc_bg_s1}${__tc_fg_s0}${__tc_ARR}${__tc_fg_green}${__tc_B} ${__tc_DIR}  ${pth} "
+  p+="${__tc_R}${__tc_fg_s1}${__tc_CAP_R}${__tc_R}"
+
+  # ── line 2: time + git status + prompt character ──────────────────────────
+  #
+  #   (  HH:MM ▶   branch flags ) ❯     (time capsule + ❯ when not in git)
+  local char
+  if (( last_status == 0 )); then
+    char="${__tc_fg_green}${__tc_B}❯${__tc_R} "
+  else
+    char="${__tc_fg_red}${__tc_B}❯${__tc_R} "
+  fi
+
+  # Rounded left cap + time [gray on crust — HH:MM:SS] + history number [sky —
+  # N as shown recalls that command with !N]
+  local line2="${__tc_fg_s0}${__tc_CAP_L}${__tc_bg_s0}${__tc_fg_gray}${__tc_B}${__tc_CLK}  ${__sd_tok_time} ${__tc_fg_sky}${__tc_HIS} ${__sd_tok_hist} "
+  if (( has_git )); then
+    # Inner arrow (crust → mantle) + git seg; base accent in the text (dim
+    # pink = clean, dim teal = dirty/pending) with per-flag colors after the
+    # branch name, restoring the base color for the trailing pad.
+    local git_label="${__tc_GIT} ${branch}"
+    if [[ -n "$flags" ]]; then
+      if [[ "$flags" == $'\xe2\x80\xa6' || "$flags" == "..." ]]; then
+        git_label+="  ${flags}"
+      else
+        __tc_colorize_flags "$flags"
+        git_label+="  ${__tc_flags_colored}${git_fg}"
+      fi
+    fi
+    line2+="${__tc_bg_s1}${__tc_fg_s0}${__tc_ARR}${git_fg}${__tc_B} ${git_label} "
+    line2+="${__tc_R}${__tc_fg_s1}${__tc_CAP_R}${__tc_R} "
+  else
+    line2+="${__tc_R}${__tc_fg_s0}${__tc_CAP_R}${__tc_R} "
+  fi
+  line2+="${char}"
+
+  __sd_prompt_value="${p}${__sd_tok_nl}${line2}"
+}
+
+# ── -h text of the three prompt commands (same wording in both shells) ───────
+__sd_prompt_sd_help() {
+  printf 'Usage: prompt-sd [scheme]\n\nSchemes:\n'
+  printf '  %-12s %s\n' \
+    "default"     "256-color classic (blue user, purple path) — most portable" \
+    "catppuccin"  "catppuccin mocha pastels" \
+    "monokai-pro" "monokai pro classic accents" \
+    "tokyonight"  "tokyonight storm blue/cyan family" \
+    "material"    "material deep-ocean accents" \
+    "kanagawa"    "kanagawa wave muted zen accents" \
+    "cyberdream"  "cyberdream neon (the loud one)"
+  printf '\nCurrent scheme: %s. prompt-tc switches to the TypeCraft prompt.\n' \
+    "${__sd_scheme:-default}"
+}
+
+__tc_prompt_tc_help() {
+  printf 'Usage: prompt-tc [scheme]\n\nSchemes:\n'
+  printf '  %-12s %s\n' \
+    "default"     "near-black pills · dimmed catppuccin-mocha pastels" \
+    "catppuccin"  "catppuccin mocha · surface pills, full pastel accents" \
+    "monokai-pro" "monokai pro classic · charcoal pills, monokai accents" \
+    "tokyonight"  "tokyonight storm · navy pills, blue/cyan family" \
+    "material"    "material deep-ocean · blue-black pills, material accents" \
+    "kanagawa"    "kanagawa wave · sumi-ink pills, muted zen accents" \
+    "cyberdream"  "cyberdream · neon accents on near-black (the loud one)"
+  printf '\nCurrent scheme: %s. prompt-sd switches back to the plain prompt.\n' \
+    "${__tc_scheme:-default}"
+}
+
+__mini_prompt_minimal_help() {
+  printf 'Usage: prompt-minimal [scheme]\n\n'
+  printf 'Minimal one-line prompt: user, directory, git info, ❯.\n'
+  printf 'Shares prompt-sd'\''s color schemes — prompt-sd -h lists them.\n'
+  printf 'Current scheme: %s\n' "${__sd_scheme:-default}"
+}

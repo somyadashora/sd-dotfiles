@@ -1,10 +1,14 @@
-#!/usr/bin/env bash
-shopt -s expand_aliases
-[[ -f ~/.bashrc ]] && source ~/.bashrc
-[[ -f ~/.bash_aliases ]] && source ~/.bash_aliases
+#!/bin/sh
+# Pull the latest dotfiles (prefix+g d f popup).
+#
+# Finds the repo from this script's own location instead of sourcing ~/.bashrc
+# for the `getdotfiles` alias: under zsh (the macOS default) there is no
+# ~/.bashrc, and a non-interactive bash never had the alias anyway. This file
+# is reached through ~/.config/tmux/scripts -> <repo>/tmux/scripts, and
+# `pwd -P` resolves that symlink without needing GNU readlink -f.
+here=$(cd "$(dirname "$0")" && pwd -P) || exit 1
+repo=$(dirname "$(dirname "$here")")
 echo "Getting Dot Files . . ."
-getdotfiles
+git -C "$repo" pull --rebase --autostash
 echo "Done"
 sleep 1
-
-

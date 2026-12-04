@@ -4,32 +4,49 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-Personal dotfiles for Neovim, tmux, herdr, bash, git, and Sublime Text —
-focused on VLSI/SystemVerilog development. Also carries a ZMK keyboard config
-(`keyboard/`), which is built by CI rather than symlinked.
-`install.sh` creates the necessary symlinks:
+Personal dotfiles for Neovim, tmux, herdr, bash, zsh, git, Ghostty and
+Sublime Text — focused on VLSI/SystemVerilog development. Runs on Linux,
+macOS (zsh login shell, Homebrew) and Termux; the nvim config also on Windows.
+Also carries a ZMK keyboard config (`keyboard/`), which is built by CI rather
+than symlinked. `install.sh` (bash 3.2-safe, so macOS's `/bin/bash` runs it)
+creates the necessary symlinks:
 
 ```
 nvim/               → ~/.config/nvim
 vim/.vimrc          → ~/.vimrc
 tmux/.tmux.conf     → ~/.tmux.conf
 tmux/scripts/       → ~/.config/tmux/scripts
-lazygit/config.yml  → ~/.config/lazygit/config.yml
+lazygit/config.yml  → lazygit's config dir (`lazygit --print-config-dir`; macOS
+                      default ~/Library/Application Support/lazygit)
+ghostty/config      → ~/.config/ghostty/config  (macOS and Linux alike)
 herdr/config.toml   → ~/.config/herdr/config.toml
 herdr/spreader.yaml → ~/.config/herdr/plugins/config/herdr-spreader/config.yaml
-sublime/            → ~/.config/sublime-text/Packages/User  (ST3 dir if that's what exists)
+sublime/            → ~/.config/sublime-text/Packages/User  (ST3 dir if that's what exists;
+                      macOS: ~/Library/Application Support/Sublime Text/Packages/User)
 ```
+
+and hooks the rest up in place, each as a marked `# >>> sd-dotfiles >>>` block
+appended once (an existing hand-written source line counts, and is never
+rewritten): `~/.bashrc` and `~/.zshrc` source `bash/.bash_rc` / `zsh/.zshrc`;
+on macOS `~/.bash_profile` sources `~/.bashrc` (macOS terminals start LOGIN
+shells, which never read `.bashrc`); `~/.zshenv` sets `skip_global_compinit=1`
+(Ubuntu's `/etc/zsh/zshrc` otherwise runs a second, un-`-i`'d compinit before
+ours — double the startup cost, and a y/n prompt in every shell when a
+completion dir is group-writable); and `~/.gitconfig` includes the alias and
+delta files. `--no-shell-rc` / `--no-gitconfig` skip those. A second run
+changes nothing (`tests/shell-smoke.sh` checks).
 
 ## Installation
 
 ```bash
-./install.sh                             # symlink all configs
+./install.sh                             # symlink all configs (first: TPM reads ~/.tmux.conf)
 bash installers/install-linux-tools.sh   # tools for standard Linux
+bash installers/install-macos-tools.sh   # tools for macOS (Homebrew + installers/Brewfile)
 bash installers/install-termux-tools.sh  # tools for Termux (Android)
 pwsh installers/install-windows-tools.ps1  # tools for Windows (Scoop, no admin)
 ```
 
-All three tool installers share one contract, because a failing install you
+All four tool installers share one contract, because a failing install you
 cannot read is the expensive kind. Every step runs isolated (`run_step` in the
 shell scripts, `Invoke-Step` in the PowerShell one) so one bad download never
 blocks the tools after it. Every run appends a transcript next to the tools —
@@ -38,7 +55,19 @@ because a terminal that closes takes its scrollback with it and a log file is
 the only thing left to read. And each refuses to be sourced/dot-sourced, since
 an `exit` in a sourced script ends the shell that sourced it, which is
 indistinguishable from a crash. The Windows one additionally holds the window
-open on failure (`-NoPause` to opt out), which is the double-click case.
+open on failure (`-NoPause` to opt out), which is the double-click case. All of
+them exit 0 when a step failed and say so in a final `Finished with failed
+steps:` line — which is what CI greps.
+
+The zsh plugins are one shared library, `installers/lib/zsh-plugins.sh`,
+sourced by the Linux, macOS and Termux installers (so it is POSIX sh plus
+`local`: dash runs it on Termux, with quoted `local` assignments because dash
+word-splits them). zsh-autosuggestions and zsh-syntax-highlighting are
+**tag-pinned there once** for every platform and shallow-cloned into
+`$OPT_DIR`; zsh-abbrev-alias is fetched raw at the newest commit and recorded
+in a marker, like bash-abbrev-alias. macOS passes `--abbrev-only`: Homebrew
+supplies the other two (`.zshrc` looks in sd-tools, then
+`$HOMEBREW_PREFIX/share`, then the distro paths).
 
 ## Config principle: graceful degradation
 
@@ -52,6 +81,126 @@ command. Existing examples: delta's `core.pager`/`diffFilter` fall back to
 plain less/cat (`git/delta.gitconfig`), bat themes fall back to built-ins,
 image.nvim picks a backend per machine and no-ops on dumb terminals,
 `nvim-clip` only activates when xclip/xsel/wl-copy are absent.
+
+## macOS
+
+A clone on a Mac (Apple Silicon or Intel, zsh login shell, admin rights) is
+`./install.sh` then `bash installers/install-macos-tools.sh`; the latter is
+the macOS twin of the Linux installer and keeps the shared contract above.
+
+**The installer.** Homebrew is the package manager (bootstrapped with its
+official script when missing, after an Xcode CLT check). `installers/Brewfile`
+is the package list — formulae plus three casks (the two Nerd Fonts, Ghostty) —
+but the installer reads only its `brew "x"` / `cask "x"` lines and installs
+each as its own `run_step`, so one bad bottle never blocks the rest;
+`brew bundle` is all-or-nothing, which is why it is not used. The list is
+read on fd 3 so brew keeps the terminal as stdin. A cask already present
+outside Homebrew (Ghostty in /Applications, a font in ~/Library/Fonts) is
+skipped; `tree-sitter-cli` falls back to the older `tree-sitter` formula
+name. What Homebrew does not carry is fetched as on Linux, with the same pins:
+abbrev-alias for both shells, fzf-git.sh, the bat themes, TPM + plugins,
+verible (its macOS asset is an Apple Silicon build), slang-server (linked into
+`~/.local/bin`), the herdr plugins (cargo through rustup when missing;
+`--skip-rustup`, `--skip-herdr`, `--skip-casks` opt out).
+
+- **It runs under `/bin/bash` 3.2**, the only bash a fresh Mac has. No
+  associative arrays, `${x,,}`, `mapfile`, `printf %(…)T`; `${1+"$@"}` for
+  an argument list that may be empty under `set -u` (3.2 calls an empty
+  `"$@"` unbound); `FAILED_STEPS` is a string, since an empty array's
+  `"${a[@]}"` is an error there too. `install.sh` and
+  `tests/check-macos-install.sh` follow the same rules.
+- **No `setsid`(1) on macOS**, so `sandbox_run` (the herdr isolation above)
+  falls back to `perl -MPOSIX` doing `setsid()` + `alarm()` + `exec`.
+- **terminfo**: where the system ncurses has no `tmux-256color` (it never
+  used to; the macOS 26 runner image does), `install_terminfo` compiles it
+  from Homebrew's keg-only ncurses into `~/.terminfo` with the SYSTEM `tic`,
+  capping `pairs` at 32767 — the most the old format stores. `.tmux.conf`
+  falls back to `screen-256color` with an `if-shell` when `infocmp` can't
+  find the entry, so a Mac that never ran the installer still gets a working
+  tmux.
+- **TPM headless**: a private server (`tmux -L … -f /dev/null`, so
+  continuum never auto-restores into it) with `TMUX_PLUGIN_MANAGER_PATH` set
+  on it — without that TPM dies with "not configured" — then TPM's
+  `bin/install_plugins` with `$TMUX` pointed at that socket. It reads the
+  `@plugin` lines from `~/.tmux.conf`, hence `./install.sh` first.
+- `fix_zsh_completion_dirs` drops group-write from
+  `$HOMEBREW_PREFIX/share/zsh`: `compinit -i` silently skips group-writable
+  dirs, which would lose every Homebrew completion without a word.
+- Two settings it can only print: macOS's "Select the previous input
+  source" shortcut owns `Ctrl+Space`, the tmux prefix, so it must be turned
+  off in System Settings; and the login shell (`chsh -s /bin/zsh`).
+
+**Shell side.** `shell/env.sh` sets `HOMEBREW_PREFIX` + PATH by hand rather
+than `eval "$(brew shellenv)"` (no Ruby-backed script per new shell), and on
+macOS *moves* Homebrew's bin to the front even when it is already on PATH:
+path_helper (`/etc/zprofile`, `/etc/profile`) puts `/usr/bin` first in every
+login shell, including the ones tmux starts. `/bin/bash` 3.2 gets the whole
+bash setup except two things that need newer bash: bash-abbrev-alias (4.2:
+`typeset -Ag`, and `READLINE_LINE` in its `bind -x` space key — under 3.2 it
+would eat the space bar) and the history-file Ctrl+R widget (4.0:
+`READLINE_LINE`), where fzf's own Ctrl+R, which has a bash-3 path, stays
+bound. The abbreviations fall back to plain aliases.
+
+**Scripts on BSD userland.** The tmux scripts, `watch-ps`, `tmux-sysmon` and
+`tmux-watch` run on both; they branch on whether the Linux source exists
+(`/proc/loadavg`, `free`, `ps --forest`), never on `uname`. Rules each of
+them cost a bug to learn:
+- **`ps -o a=,b=` is ONE column** on BSD (and POSIX): the header after `=`
+  runs to the end of the argument. Always `-o a= -o b=`.
+- BSD `ps -e` means "show the environment" — use `-A`. No `--sort`,
+  `--forest`, `--ppid`: `-r` / `-m` sort by CPU / memory, and trees come from
+  one `ps -A -o pid= -o ppid=` walked in awk.
+- BSD `comm` is the full executable path and a login shell is `-zsh`: strip
+  the directory **only when the name starts with `/`**, because Linux kernel
+  threads (`kworker/0:1`) contain slashes. Uninterruptible sleep is `U`
+  there, `D` on Linux.
+- No /proc: load from `sysctl -n vm.loadavg`, cores from `hw.ncpu`, memory
+  from `vm_stat` × page size against `hw.memsize` — used = (anonymous −
+  purgeable + wired + compressed) pages, Activity Monitor's "Memory Used" —
+  swap rates from `vm_stat` Swapins/Swapouts deltas, disk from
+  `/System/Volumes/Data` (`/` is the sealed, near-empty system volume).
+- No `xargs -r`, `readlink -f`, bare `sed -i`, `grep -P`, `\s` in sed (BSD
+  reads it as a literal `s`); `ls` gets `-G` where `--color` is refused.
+  `watch` and `pstree` come from the Brewfile.
+
+**Editors and terminal.** nvim counts `pbcopy` as a native clipboard, so the
+X11 nvim-clip daemon never starts on a Mac. `bookmarks.lua`'s `init` points
+sqlite.lua at Homebrew's libsqlite3 (`$HOMEBREW_PREFIX`, `/opt/homebrew`,
+`/usr/local`), else at `/usr/lib/libsqlite3.dylib` — not on disk since Big Sur
+(it lives in the dyld shared cache) but `dlopen()` resolves it; sqlite.lua's
+own guess is one unchecked path per architecture. Sublime reads
+`Default (OSX).sublime-keymap` there. `ghostty/config`: catppuccin mocha with
+the mauve cursor, `macos-option-as-alt` (Alt+hjkl and fzf's Alt+C need a real
+Alt), shell integration without `cursor` (nvim-zsh / nvim-bash own the cursor
+shape) and with `ssh-env` (TERM=xterm-256color over ssh, for Linux boxes with
+no xterm-ghostty terminfo).
+
+## Tests and CI
+
+```bash
+tests/prompt-parity.sh          # 210 prompt renders: bash == zsh byte for byte (needs bash >= 4.4)
+tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then interactive bash + zsh,
+                                # login and not, driven by tests/smoke-probe.sh; .tmux.conf; the
+                                # monitoring scripts' one-shot modes. SMOKE_BASH=/bin/bash for 3.2
+tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
+                                # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
+```
+
+`.github/workflows/shell.yml` runs shellcheck (`-S warning`) + `bash -n` /
+`zsh -n`, then prompt parity and the smoke test on ubuntu-latest and
+macos-latest — the latter under Apple's `/bin/bash` 3.2 and Homebrew's bash
+both, which is the only place 3.2 is really exercised.
+`.github/workflows/macos-install.yml` runs `install.sh`, then the real
+installer on a clean macOS runner, fails on any failed step or on a second run
+that installs anything, then runs `check-macos-install.sh --nvim`; it is
+paths-filtered to the installer and has `workflow_dispatch`.
+
+A shell started with **no terminal** (CI) prints things a real one never
+sees, and the smoke test filters exactly those: the job-control notices,
+zsh's `can't change option: zle` (fzf's bindings restore every option when
+they finish loading, and `zle` can't be turned on without a terminal), and
+terminal control sequences such as the `ESC[?1034h` bash 3.2's readline
+writes to stderr. Anything else on stderr fails.
 
 ## Neovim architecture
 
@@ -302,7 +451,8 @@ numbered-bookmark feature (`m0`-`m9`, `m}`/`m{`, `dm=`, annotate) is disabled** 
 `marks.lua` via its `mappings` table (regular letter marks stay). The SQLite DB sits
 per-machine at `stdpath("data")/bookmarks.sqlite.db` (never pushed — same philosophy
 as the telekasten vault); back it up before a major-version upgrade (spec pins
-`^4.0.0`). Requires `kkharji/sqlite.lua` + the system `libsqlite3` at runtime.
+`^4.0.0`). Requires `kkharji/sqlite.lua` + the system `libsqlite3` at runtime
+(on macOS the spec's `init` sets `vim.g.sqlite_clib_path` — see `## macOS`).
 
 **Indent guides & chunk brackets** — three renderers draw in the indent
 columns, each with one job. `indent-blankline.nvim` (`indent-blankline.lua`)
@@ -464,7 +614,7 @@ hardcodes an absolute path; its `Winbar.render` is wrapped to drop it).
 
 **Clipboard fallback** (`nvim/scripts/nvim-clip`): a Python 3.6 tkinter daemon that owns the
 X CLIPBOARD selection, used on ETX/SLES environments without xclip/xsel/wl-copy. It is
-auto-detected and only activated when those native tools are absent.
+auto-detected and only activated when those native tools — and macOS's pbcopy — are absent.
 
 ## Vim (`vim/.vimrc`)
 
@@ -634,9 +784,9 @@ pane in copy mode is tmux's scrollback rather than nvim's.
 **Custom status scripts** in `tmux/scripts/`:
 | Script              | What it does                                          |
 |---------------------|-------------------------------------------------------|
-| `tmux-cpu`          | 1-min load average from `/proc/loadavg`               |
-| `tmux-ram`          | used/total RAM from `free -h`                         |
-| `tmux-disk`         | disk usage                                            |
+| `tmux-cpu`          | 1-min load average from `/proc/loadavg` (macOS: `sysctl vm.loadavg`) |
+| `tmux-ram`          | used/total RAM from `free -h` (macOS: `vm_stat` + `hw.memsize`, same `3.3Gi/7.0Gi` format) |
+| `tmux-disk`         | disk usage of `/` (macOS: `/System/Volumes/Data`, the volume your files are on) |
 | `tmux-weather city` | wttr.in weather, 30-min cache in `~/.cache/tmux/` (`.v2` files). Fetches plain `condition\|temp\|wind` and renders with nf-md weather glyphs — wttr's emoji format misaligns in tmux. Unparseable cache prints as-is |
 | `tmux-tz-time tz`   | current time in given timezone                        |
 | `tmux-open-file`    | open file under cursor in nvim (bound to `prefix+gf`) |
@@ -730,12 +880,17 @@ when it fails, so this degrades to blank rather than breaking.
 **Plugins** (`herdr plugin install`, checkouts managed by herdr, nothing
 vendored here) are installed by `install_herdr_plugins` in the Linux installer
 and **ref-pinned** there, same rule as the bat themes and fzf-git.sh — the
-marketplace is explicitly unreviewed. Two traps that cost real time: a
+marketplace is explicitly unreviewed. Three traps that cost real time: a
 non-interactive `herdr plugin install` without `--yes` prints a message and
 **exits 0** having installed nothing, so the step confirms success against
-`herdr plugin list` rather than `$?`; and a `plugin_action` binding for a plugin
-that is not installed is **inert, not a config error** (`herdr config check`
-passes), so a failed plugin costs one key and nothing else.
+`herdr plugin list` rather than `$?`; that list is read **whole, then matched**
+(`herdr_has_plugin`) — under the installers' `pipefail`,
+`herdr plugin list | grep -q` fails whenever grep matches before herdr's last
+line (herdr dies on the closed pipe, status 141), so the first plugin listed
+was reported missing and reinstalled on every run; and a `plugin_action`
+binding for a plugin that is not installed is **inert, not a config error**
+(`herdr config check` passes), so a failed plugin costs one key and nothing
+else.
 
 - **herdr-navigator** (`prefix+f`) — fuzzy jump over workspaces/agents/sessions.
   The tmux-fzf analogue, so it keeps tmux's `prefix+f`. Builds with cargo.
@@ -783,10 +938,44 @@ would restart there.
 ternary expressions.** The comma inside the brackets terminates the ternary arm — the parser
 sees it as the next argument. Use separate sequential `#[fg=...]#[bg=...]` tags instead.
 
-## Bash / git
+## Shell (bash + zsh) / git
 
-- `bash/.bash_aliases` — aliases including `tmux-cs` (print tmux cheatsheet),
-  `git-cs` (print git aliases), `getdotfiles` (pull this repo). Also
+bash and zsh are **one setup with two front ends**. Everything they share is
+written once, to the subset both run identically (no arrays; no `local path`,
+`status` or `prompt`, which are zsh specials; substring offsets spelled
+`${v:$i:1}`), and sourced by both:
+
+| file | what |
+|---|---|
+| `shell/env.sh` | `SD_OS`, PATH (Homebrew on macOS, `~/.local/bin`, the repo's `bin/`), `RIPGREP_CONFIG_PATH`, `PAGER` — every shell, interactive or not; prints nothing |
+| `shell/theme.sh` | the seven palettes, and the helpers that make bat + fzf follow the active scheme |
+| `shell/prompt.sh` | the prompt engine: cached async git segment, compact path, the sd / tc / minimal layouts |
+| `shell/aliases.sh` | every alias and cheatsheet command |
+| `fzf/fzf.sh` | fzf colours, layout, previews, the `FZF CHEATSHEET`, fzf-git.sh |
+
+The entry points are `bash/.bash_rc` and `zsh/.zshrc`. What stays per-shell is
+only what is tied to the line editor (readline `bind` vs zle widgets) or the
+prompt syntax: `.bash_aliases` / `.zsh_aliases` (the vi-mode commands),
+`.bash_prompt*` / `.zsh_prompt` (escape tokens, the hook, the three commands),
+`fzf.bash` / `fzf.zsh` (the Ctrl+R widget). `.zshrc` also makes zsh behave like
+the bash it replaces: `bindkey -e` explicitly (zsh picks vi mode by itself when
+`$EDITOR` contains "vi", and nvim-zsh exports `EDITOR=nvim`),
+`interactive_comments` + `no_nomatch`, Home/End/Delete keys, bash's history
+model (`INC_APPEND_HISTORY`, no `SHARE_HISTORY`), then `compinit -i` with
+Homebrew's site-functions on fpath, zsh-abbrev-alias, and
+zsh-autosuggestions + zsh-syntax-highlighting (the latter **last** — it wraps
+every widget that exists when it loads), each found in sd-tools, Homebrew or
+the distro path, each optional. **Parity is tested, not hoped for**:
+`tests/prompt-parity.sh` renders all 210 prompt × scheme × repo-state
+combinations in both shells and requires byte-identical output — and fails if
+either one ever executes the fixture's malicious branch name
+(`$(touch PWNED)` / `%n` / backticks).
+
+- `shell/aliases.sh` — the shared aliases, including `tmux-cs` (print tmux
+  cheatsheet), `git-cs` (print git aliases), `getdotfiles` (pull this repo);
+  the cheatsheet one-liners stick to POSIX classes and BSD-safe sed (see
+  `## macOS`). Each `abbrev-alias` entry expands on space where the plugin is
+  loaded and is a plain alias otherwise. `bash/.bash_aliases` adds
   `nvim-bash` / `emacs-bash`: per-shell vi editing mode (nvim as `$EDITOR`,
   live I/N mode pill at the start of the prompt's last line via readline's
   show-mode-in-prompt — the only mechanism that updates on Esc/i mid-edit)
@@ -794,63 +983,71 @@ sees it as the next argument. Use separate sequential `#[fg=...]#[bg=...]` tags 
   prompts, recolored to the active scheme's green/mauve roles —
   `__nvim_bash_rebind` reads the `__tc_fg_*` / `__sd_c_*` vars and
   prompt-sd/prompt-tc/prompt-minimal call it after scheme switches (a no-op
-  unless the shell is in vi mode)
-- `bash/.bash_prompt` / `.bash_prompt_tc` / `.bash_prompt_minimal` — three
-  prompt styles, switched with the `prompt-sd` / `prompt-tc` /
+  unless the shell is in vi mode). zsh's twin is `nvim-zsh` / `emacs-zsh` in
+  `zsh/.zsh_aliases` — a `keymap-select` hook (`add-zle-hook-widget`)
+  rebuilds and redraws the prompt, since zsh has no show-mode-in-prompt — and `nvim-bash` works there
+  too, for the muscle memory
+- `bash/.bash_prompt` / `.bash_prompt_tc` / `.bash_prompt_minimal` (zsh: all
+  three in `zsh/.zsh_prompt`) — three prompt styles, switched with the `prompt-sd` / `prompt-tc` /
   `prompt-minimal` shell functions. All take an optional color-scheme
   argument (`-h` lists them: default, catppuccin, monokai-pro, tokyonight,
   material, kanagawa, cyberdream — palettes mirroring the nvim colorschemes).
   Switching a scheme also re-themes the rest of the shell: a matching
-  **BAT_THEME** is exported (`__sd_apply_bat_theme` in `.bash_prompt`, called
+  **BAT_THEME** is exported (`__sd_apply_bat_theme` in `shell/theme.sh`, called
   from both scheme setters), so bat, the fzf Ctrl+T / fzf-git previews, and
   delta follow the prompt scheme; and the **fzf chrome** is recolored
-  (`__sd_apply_fzf_colors` — recomposes FZF_DEFAULT_OPTS from fzf.bash's
-  layout half + a per-scheme color block; no-op if fzf.bash wasn't sourced,
+  (`__sd_apply_fzf_colors` — recomposes FZF_DEFAULT_OPTS from fzf.sh's
+  layout half + a per-scheme color block; no-op if fzf.sh wasn't sourced,
   and default/catppuccin/unknown schemes fall back to the mocha block).
-  Both helpers run only at scheme-switch time — zero per-prompt cost. The .tmTheme files are installed by `install-linux-tools.sh`
+  Both helpers run only at scheme-switch time — zero per-prompt cost. The .tmTheme files are installed by the Linux and macOS installers
   (`install_bat_themes`, commit-pinned into `$(bat --config-dir)/themes` +
   `bat cache --build`); a missing file — and the `default` scheme — falls back
   to bat's built-in `ansi` (follows the terminal palette), and monokai-pro
   maps to the built-in "Monokai Extended" (no free Monokai Pro tmTheme
   exists).
   The minimal prompt (`user ~/path [branch|flags] ❯`, green/red ❯ by exit
-  status) borrows everything from `.bash_prompt` — the `__sd_c_*` palette
+  status) borrows everything from `shell/prompt.sh` — the `__sd_c_*` palette
   (schemes shared with prompt-sd), compact-path builder, and cached async git
   segment — and supports the nvim-bash vi mode pill. They are functions, not aliases — bash-abbrev-alias's
   space-key expansion would swallow arguments, and a function name that
   collides with a live alias alias-expands at parse time (hence `function`
   keyword + scrubbing of stale alias/abbrev/function names on source)
-- `fzf/fzf.bash` — fzf config (sourced from `.bash_rc`; fzf has no config file,
-  it's all `FZF_*` env vars): catppuccin mocha colors with the mauve accent +
+- `fzf/fzf.sh` — fzf config shared by both shells (sourced by `fzf/fzf.bash` /
+  `fzf/fzf.zsh` after fzf's own `--bash` / `--zsh` bindings, or the packaged
+  key-bindings files on fzf < 0.48; fzf has no config file, it's all `FZF_*`
+  env vars): catppuccin mocha colors with the mauve accent +
   peach match-highlight, rounded borders/reverse layout matching the tmux
   popups, fd/rg-backed default command, bat/tree previews for `Ctrl+T`/`Alt+C`,
   tmux-popup pickers via `FZF_TMUX_OPTS`. Its `FZF CHEATSHEET` comment block is
   printed by the `fzf-cs` alias (same sed-extraction pattern as `tmux-cs`).
-  **Ctrl+R is a custom widget** (`__sd_fzf_history_file`, bound after fzf's
-  eval so it wins): it searches the history FILE (newest-first, deduped),
-  not the in-memory list — paired with a per-prompt `history -a` inside
+  **Ctrl+R is a custom widget** (`__sd_fzf_history_file` in `fzf.bash`, a zle
+  widget in `fzf.zsh`, each bound after fzf's own so it wins): it searches the
+  history FILE (newest-first, deduped), not the in-memory list — paired in bash
+  with a per-prompt `history -a` inside
   `__sd_prompt_command`/`__tc_prompt_command` (it must live *inside* them:
   prompt-sd/prompt-tc overwrite PROMPT_COMMAND wholesale, so anything chained
-  in .bash_rc would be clobbered). Net effect: Ctrl+R finds every shell's
+  in .bash_rc would be clobbered), in zsh with `INC_APPEND_HISTORY`. The bash
+  widget needs bash 4 (`READLINE_LINE`), so under macOS's 3.2 fzf's own Ctrl+R
+  stays. Net effect: Ctrl+R finds every shell's
   commands instantly, while up-arrow/`!N` stay per-shell, never interleaved.
   **fzf-git.sh** (junegunn) is sourced at the end when present — `Ctrl+G
   <key>` pickers (plain key or Ctrl+key both bound) for git objects
   (Files/Branches/Tags/Hashes/Stashes/
   Remotes/refLogs/Worktrees/Each-ref, `Ctrl+G ?` lists them) that paste the
-  pick onto the command line. Installed by both tool installers into
+  pick onto the command line. Installed by the tool installers into
   `~/.somyadashora/sd-tools/fzf-git/` (commit-pinned, same pattern as
   abbrev-alias — not vendored). Its `_fzf_git_fzf` wrapper is redefined
   (upstream's documented hook) to size the tmux popup like FZF_TMUX_OPTS and
   drop the hardcoded blue label so the mauve accent wins; it handles bash vi
-  mode itself, so it coexists with nvim-bash
+  mode itself, so it coexists with nvim-bash / nvim-zsh
 - `rg/ripgreprc` — ripgrep defaults (rg has no default config location — only
-  read because `.bash_rc` exports `RIPGREP_CONFIG_PATH` pointing here):
+  read because `shell/env.sh` exports `RIPGREP_CONFIG_PATH` pointing here):
   `--smart-case`, an `sv` type (`rg -tsv` = SV/Verilog + `.f` filelists),
   long-line truncation, catppuccin colors (peach match / mauve path). Applies
   to every rg run incl. inside tools; opt out per-run with `--no-config`.
   Its `RG CHEATSHEET` comment block is printed by the `rg-cs` alias
-- `git/git-aliases.gitconfig` — git aliases; include with `[include] path = ...`
-  in `~/.gitconfig`
+- `git/git-aliases.gitconfig` — git aliases; `install.sh` includes it (and
+  `delta.gitconfig`) from `~/.gitconfig`
 - `git/delta.gitconfig` — delta pager config (side-by-side, line numbers),
   included the same way. Hyperlinks live in a named `[delta "hyper"]` feature
   that the pager enables only when `less` >= 566 — older less can't pass
@@ -1211,7 +1408,7 @@ download the `sofle-firmware` artifact locally, double-tap reset, drag the
 matching `.uf2` onto the `NICENANO` drive. Both halves, every keymap change.
 Details in `keyboard/README.md`.
 
-## Useful aliases (from `.bash_aliases`)
+## Useful aliases (from `shell/aliases.sh`)
 
 ```bash
 tmux-cs       # print tmux keybinding cheatsheet
@@ -1223,6 +1420,8 @@ herdr-cs      # print the herdr cheatsheet (keys + plugin usage)
 hdr / hdrl / hdra  # herdr / herdr session list / herdr session attach
 sofle-cs      # print the Sofle keymap (generated ASCII diagram, all layers)
 getdotfiles   # git pull --rebase on this repo
+nvim-zsh      # vi editing mode in THIS zsh, with an I/N pill (emacs-zsh undoes;
+              # nvim-bash / emacs-bash are the bash versions, and work in zsh too)
 prompt-check  # verify Nerd Font glyphs render correctly
 italic-check  # print an upright/italic pair — does this terminal really
               # slant italics, or fake and clip them? (no probe exists)
