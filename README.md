@@ -78,6 +78,9 @@ bash installers/install-macos-tools.sh   # …or on a Mac (Homebrew)
 
 On Linux, a tmux older than 3.2 (or none) is replaced by tmux 3.6a built from
 source into `~/.somyadashora/sd-tools` — no sudo, needs `cc` and `make`.
+The Linux and macOS installers also install the tmux plugins (TPM,
+catppuccin, …) listed in `~/.tmux.conf`, which is why `./install.sh` goes
+first. On Termux, press `prefix + I` once inside tmux instead.
 
 `install.sh` backs up any real file it would overwrite to `*.backup`, and is
 idempotent (a second run changes nothing). It links:

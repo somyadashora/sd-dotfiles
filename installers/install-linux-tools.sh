@@ -71,6 +71,8 @@ Notes:
   - This script never uses sudo and never uses system package managers.
   - tmux is built from source into OPT_DIR (needs cc and make) only when the
     host's tmux is missing or older than TMUX_MIN; otherwise the host's stays.
+  - TPM and every @plugin in ~/.tmux.conf (catppuccin included) are installed
+    without starting your tmux, so run ./install.sh first.
   - git and zsh are checked but not built from source; install them
     separately if your Linux host does not already provide them. zsh's plugins
     (abbrev-alias, autosuggestions, syntax-highlighting) are installed either
@@ -1118,14 +1120,67 @@ install_tmux() {
   fi
   link_binary "$dest/bin/tmux" tmux
   ok "Installed tmux ${want} (${link} -> ${dest}/bin/tmux)."
-  # A server that is already running keeps its old version, and a new client
-  # cannot talk to an old server. Said, never done: the terminal this script
+  # A server that is already running keeps its old version, and the new
+  # client does not refuse it: 2.7 and 3.6a speak the same client protocol
+  # (version 8), so a plain `tmux` attaches without a word and the session is
+  # still drawn by the old tmux. Said, never done: the terminal this script
   # runs in may itself be inside that server.
   if [[ -n "$old" ]] && "$old" ls </dev/null >/dev/null 2>&1; then
-    warn "A tmux ${current} server is still running. To move to ${want}: save sessions (prefix + Ctrl-s),"
-    warn "  run '${old} kill-server', open a new shell, start tmux, then prefix + I to reinstall plugins."
+    warn "A tmux ${current:-older} server is still running, and a new 'tmux' attaches to it silently."
+    warn "  To move to ${want}: save sessions (prefix + Ctrl-s), run '${old} kill-server', then start tmux."
   fi
   return 0
+}
+
+# TPM, then every @plugin in ~/.tmux.conf, headless — the macOS installer's
+# install_tpm, so tmux is themed the first time it starts instead of after a
+# prefix + I. It matters more than it looks: .tmux.conf runs catppuccin by
+# path (`run ~/.tmux/plugins/tmux/catppuccin.tmux`), so without the plugins
+# the rest of the config loads and the status bar quietly falls back to
+# tmux's default green one. TPM's installer asks a tmux server for
+# TMUX_PLUGIN_MANAGER_PATH; it gets a private one (its own socket,
+# `-f /dev/null`) rather than the default, because loading ~/.tmux.conf would
+# run tmux-continuum's auto-restore, and the default socket may be a server
+# the user is working in. $BIN_DIR goes first on PATH so TPM's own `tmux`
+# calls reach the tmux install_tmux built — the one the shell runs.
+install_tpm() {
+  local tpm_dir="$HOME/.tmux/plugins/tpm" plugins_dir="$HOME/.tmux/plugins/"
+  local PATH="$BIN_DIR:$PATH" sock socket rc=0
+  # tpm's own rule: a tmux.conf under XDG_CONFIG_HOME moves the plugins too.
+  if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/tmux/tmux.conf" ]]; then
+    plugins_dir="${XDG_CONFIG_HOME:-$HOME/.config}/tmux/plugins/"
+  fi
+  have git || die "git is missing; TPM and every tmux plugin are git checkouts."
+  if [[ -d "$tpm_dir/.git" ]]; then
+    log "Updating TPM"
+    git -C "$tpm_dir" pull --ff-only --quiet </dev/null || warn "Could not update TPM; keeping the current checkout."
+  else
+    log "Installing TPM (Tmux Plugin Manager)"
+    mkdir -p "$HOME/.tmux/plugins"
+    GIT_TERMINAL_PROMPT=0 git clone --quiet https://github.com/tmux-plugins/tpm "$tpm_dir" </dev/null \
+      || die "Could not clone TPM."
+  fi
+  have tmux || { warn "tmux not on PATH; the plugins install on tmux's first start with prefix + I."; return 0; }
+  if [[ ! -f "$HOME/.tmux.conf" ]]; then
+    warn "$HOME/.tmux.conf is missing (run ./install.sh); the plugins install on tmux's first start with prefix + I."
+    return 0
+  fi
+  sock="sd-install-$$"
+  tmux -L "$sock" -f /dev/null new-session -d -s sd-install </dev/null \
+    || { warn "Could not start a private tmux server; the plugins install on tmux's first start with prefix + I."; return 0; }
+  tmux -L "$sock" set-environment -g TMUX_PLUGIN_MANAGER_PATH "$plugins_dir"
+  socket=$(tmux -L "$sock" display-message -p '#{socket_path}' 2>/dev/null) || socket=""
+  [[ -n "$socket" ]] || socket="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$sock"
+  log "Installing tmux plugins"
+  TMUX="$socket,0,0" "$tpm_dir/bin/install_plugins" </dev/null || rc=$?
+  tmux -L "$sock" kill-server 2>/dev/null || true
+  [[ -S "$socket" ]] && rm -f "$socket"
+  (( rc == 0 )) || die "TPM could not install every plugin (prefix + I in tmux retries)."
+  # TPM counts any existing plugin directory as installed, whatever is in it,
+  # so check the one file .tmux.conf runs by path.
+  [[ -f "$HOME/.tmux/plugins/tmux/catppuccin.tmux" ]] \
+    || die "$HOME/.tmux/plugins/tmux/catppuccin.tmux is missing; tmux will show its default status bar."
+  ok "tmux plugins installed."
 }
 
 check_existing_only_tools() {
@@ -1175,6 +1230,7 @@ main() {
   run_step install_zsh_plugins
   run_step install_verible "$arch"
   run_step install_tmux
+  run_step install_tpm
   if [[ "$SKIP_HERDR" == 1 ]]; then
     warn "Skipping herdr and its plugins (--skip-herdr)."
   else
