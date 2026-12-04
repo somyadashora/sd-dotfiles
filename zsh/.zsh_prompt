@@ -22,6 +22,7 @@ source "$DOTFILES_DIR/shell/prompt.sh"
 # \t keeps it (09:05:03).
 __sd_color_escape() { __sd_color_escape_value="%{"$'\e['"${1}m%}"; }
 __sd_tok_user='%n' __sd_tok_char='%(!.#.$)' __sd_tok_time='%D{%H:%M:%S}' __sd_tok_hist='%!' __sd_tok_nl=$'\n'
+__sd_tok_shell=zsh  # prompt-tc names the shell it is drawn by
 __sd_init_fixed_colors
 
 # A directory or branch name is data, not prompt syntax: % is the only

@@ -22,6 +22,7 @@ if [[ $- == *i* ]]; then
   # bytes, and \u \$ \t \! \n are expanded by bash when the prompt is drawn.
   __sd_color_escape() { __sd_color_escape_value="\[\e[${1}m\]"; }
   __sd_tok_user='\u' __sd_tok_char='\$' __sd_tok_time='\t' __sd_tok_hist='\!' __sd_tok_nl='\n'
+  __sd_tok_shell=bash  # prompt-tc names the shell it is drawn by
   __sd_init_fixed_colors
 
   __sd_prompt_escape() {

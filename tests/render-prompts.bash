@@ -7,9 +7,10 @@
 #
 # Output is the EXPANDED prompt (what the terminal receives) with bash's
 # \001/\002 width markers removed and the clock / history number replaced by
-# fixed tokens, so it can be diffed against tests/render-prompts.zsh — the two
-# shells must draw the same bytes. --raw also prints the unexpanded PS1, which
-# is what a bash-only refactor is checked against.
+# fixed tokens (and the shell's name by SHELL), so it can be diffed against
+# tests/render-prompts.zsh — the two shells must draw the same bytes. --raw
+# also prints the unexpanded PS1, which is what a bash-only refactor is checked
+# against.
 raw=0; [[ ${1:-} == --raw ]] && raw=1
 DOTFILES_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 export DOTFILES_DIR
@@ -19,6 +20,9 @@ HOSTNAME=testhost
 unset CODESPACE_NAME
 HISTFILE="$SD_FIX/bash_history"
 source "$DOTFILES_DIR/bash/.bash_rc" >/dev/null 2>&1
+# prompt-tc names the shell drawing it — the one intended difference between
+# the two renders. tests/smoke-probe.sh checks each shell shows its own name.
+__sd_tok_shell=SHELL
 
 # Make the async git cache settle: one prompt in each repo starts the
 # background `git status`, then wait for its cache file to appear.

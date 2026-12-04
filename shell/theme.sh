@@ -300,7 +300,7 @@ __tc_set_scheme() {
 #   U+E0B0  filled right arrow — inner segment separator
 #   U+E0B4  rounded right cap  — closes the capsule
 #   U+E0A0  git branch icon · U+F007 user · U+F07B folder · U+F017 clock
-#   U+F1DA  history (clock with back-arrow)
+#   U+F1DA  history (clock with back-arrow) · U+F120 terminal (the shell's name)
 __tc_ARR=$''
 __tc_CAP_R=$''
 __tc_GIT=$''
@@ -309,6 +309,7 @@ __tc_USR=$''
 __tc_DIR=$''
 __tc_CLK=$''
 __tc_HIS=$''
+__tc_SH=$''
 
 # ── escaping the palettes for a prompt ───────────────────────────────────────
 # The shell's prompt file defines __sd_color_escape: given SGR parameters in
