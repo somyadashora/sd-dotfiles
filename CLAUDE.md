@@ -69,6 +69,23 @@ in a marker, like bash-abbrev-alias. macOS passes `--abbrev-only`: Homebrew
 supplies the other two (`.zshrc` looks in sd-tools, then
 `$HOMEBREW_PREFIX/share`, then the distro paths).
 
+**tmux on Linux** is the host's own unless it is too old for `.tmux.conf`:
+`install_tmux` keeps any tmux >= `TMUX_MIN` (3.2 — `display-popup` and
+tmux-line-numbers need it; RHEL 8 ships 2.7) and otherwise builds
+`TMUX_VERSION` (3.6a, the release Homebrew gives the Mac) from the release
+tarball into `$OPT_DIR/tmux-<version>`, linked as `~/.local/bin/tmux`, which
+`shell/env.sh` puts ahead of `/usr/bin`. No sudo: libevent is built static
+beside it, and ncurses too when the host has no curses headers to compile
+against (the probe compiles a `setupterm()` call). Both tarballs are version-
+and **sha256-pinned** — bump `TMUX_VERSION` and `tmux_sha256` together. The
+release tarball ships its generated `cmd-parse.c`, so no yacc; it needs `cc`
+and `make`, and without them the step warns and keeps what is there. A
+`~/.local/bin/tmux` it did not build is left alone; one it did is kept at the
+pin. It never kills a running server (the installer may be running inside
+it): a new client cannot talk to an old server, so it prints the
+`kill-server` line to run after `prefix + Ctrl-s`. Build output goes to
+`$OPT_DIR/tmux-build.log`, tailed on failure; `--skip-tmux` opts out.
+
 ## Config principle: graceful degradation
 
 These dotfiles land on many machines (Linux workstations, ETX/SLES, Termux,
