@@ -13,6 +13,8 @@
 tty=${1#/dev/}
 [ -n "$tty" ] || exit 0
 
-pid=$(ps -t "$tty" -o pid=,tpgid= 2>/dev/null | awk '$1 == $2 { print $1; exit }')
+# One -o per column: BSD ps (macOS) reads `-o pid=,tpgid=` as a single column
+# headed ",tpgid=", as POSIX specifies; procps accepts either spelling.
+pid=$(ps -t "$tty" -o pid= -o tpgid= 2>/dev/null | awk '$1 == $2 { print $1; exit }')
 [ -n "$pid" ] && printf ' %s' "$pid"
 exit 0

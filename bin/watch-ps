@@ -42,7 +42,7 @@ tree() {
         pstree -ap "$pid" 2>/dev/null | head -n 40
         return
     fi
-    ps -A -o pid=,ppid=,args= 2>/dev/null | awk -v root="$pid" '
+    ps -A -o pid= -o ppid= -o args= 2>/dev/null | awk -v root="$pid" '
         { p = $1; pp = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); cmd[p] = $0; kids[pp] = kids[pp] " " p }
         function walk(p, depth,    n, a, i, pad) {
             pad = ""; for (i = 1; i < depth; i++) pad = pad "   "
@@ -69,8 +69,8 @@ frame() {
     # comm can (rarely) contain spaces, so read it LAST into $name. `nice` is
     # the keyword both ps implementations accept (procps also says `ni`).
     read -r user st pcpu pmem rss etime ni name < <(
-        ps -o user=,stat=,pcpu=,pmem=,rss=,etime=,nice=,comm= -p "$pid" 2>/dev/null)
-    name=${name##*/}          # BSD ps prints comm as a full path
+        ps -o user= -o stat= -o pcpu= -o pmem= -o rss= -o etime= -o nice= -o comm= -p "$pid" 2>/dev/null)
+    case "$name" in /*) name=${name##*/} ;; esac   # BSD ps prints comm as a full path
     nlwp=$(ps -o nlwp= -p "$pid" 2>/dev/null | tr -d ' ')
     if [ -z "$nlwp" ]; then   # BSD: one row per thread with -M, plus a header
         nlwp=$(ps -M -p "$pid" 2>/dev/null | awk 'NR > 1' | wc -l | tr -d ' ')
@@ -144,15 +144,17 @@ frame() {
 # procps (Linux) sorts by exact start time; BSD ps (macOS) has no --sort, so
 # there the rows are ranked by `etime` — which both print — with ties (same
 # second) going to the higher pid. -U (real user) is the user filter on both;
-# BSD's -u means something else entirely.
+# BSD's -u means something else entirely. Every `ps -o` in this file names one
+# column per -o: BSD ps (and POSIX) read `-o pid=,comm=` as ONE column whose
+# header is ",comm=".
 SKIP='^-?(bash|zsh|sh|fish|tmux|ps|awk|sshd|login|watch|sleep|watch-ps)$'
 newest_own() {
     if ps -U "$USER" --sort=-start_time -o pid= >/dev/null 2>&1; then
-        ps -U "$USER" --sort=-start_time -o pid=,comm= 2>/dev/null \
+        ps -U "$USER" --sort=-start_time -o pid= -o comm= 2>/dev/null \
             | awk -v skip="$SKIP" '$2 !~ skip {print $1; exit}'
         return
     fi
-    ps -U "$USER" -o etime=,pid=,comm= 2>/dev/null | awk -v skip="$SKIP" '
+    ps -U "$USER" -o etime= -o pid= -o comm= 2>/dev/null | awk -v skip="$SKIP" '
         function secs(e,    d, a, n) {
             d = 0
             if (index(e, "-")) { split(e, a, "-"); d = a[1]; e = a[2] }
@@ -160,7 +162,7 @@ newest_own() {
             return ((d * 24 + (n > 2 ? a[1] : 0)) * 60 + a[n - 1]) * 60 + a[n]
         }
         {
-            c = $3; sub(/.*\//, "", c)
+            c = $3; if (c ~ /^\//) sub(/.*\//, "", c)
             if (c ~ skip) next
             t = secs($1)
             if (best == "" || t < bt || (t == bt && $2 + 0 > best + 0)) { best = $2; bt = t }

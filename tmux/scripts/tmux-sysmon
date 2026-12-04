@@ -25,11 +25,18 @@
 # (same info, no change-highlighting). Killing the window never touches
 # anything. System-wide sibling of tmux-watch (which follows one process).
 #
+# Linux and macOS: where Linux reads /proc, free and vmstat, macOS answers
+# from sysctl and vm_stat. macOS has no PSI and no iowait figure, so those two
+# say so instead of showing a number. `ps` sticks to what both implement
+# (-A, not -e, which BSD reads as "show the environment").
+#
 # Usage:
 #   tmux-sysmon           # open/replace the sysmon window (alias: watchsys)
 set -u
 
-SELF="$(readlink -f "$0")"
+# This script's own path, for the panes that call back into it. `pwd -P`
+# resolves the ~/.config/tmux/scripts symlink without GNU readlink -f.
+SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 
 die() {
   tmux display-message "tmux-sysmon: $*" 2>/dev/null
@@ -38,19 +45,74 @@ die() {
 }
 
 # ── one-shot reports: `watch -d` re-runs these and highlights what changed ──
+cores() {
+  nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo "?"
+}
+
+# mem_summary → "total used available", human-readable (15Gi 5.4Gi 9.1Gi).
+# Linux: free's own columns. macOS: used = app memory + wired + compressed
+# (Activity Monitor's "Memory Used", as in tmux-ram), available = the rest.
+mem_summary() {
+  if command -v free >/dev/null 2>&1; then
+    free -h 2>/dev/null | awk '/^Mem:/ {print $2, $3, $7}'
+    return
+  fi
+  command -v vm_stat >/dev/null 2>&1 || return 0
+  vm_stat | awk -v total="$(sysctl -n hw.memsize 2>/dev/null)" \
+      -v internal="$(sysctl -n vm.page_pageable_internal_count 2>/dev/null)" \
+      -v purgeable="$(sysctl -n vm.page_purgeable_count 2>/dev/null)" '
+    /page size of/ { for (i = 1; i <= NF; i++) if ($i == "of") pagesize = $(i + 1) }
+    /^Pages wired down:/ { wired = $NF + 0 }
+    /^Pages occupied by compressor:/ { compressed = $NF + 0 }
+    function human(b) {
+      if (b >= 1024 ^ 3) { v = b / 1024 ^ 3; u = "Gi" } else { v = b / 1024 ^ 2; u = "Mi" }
+      return (v < 10) ? sprintf("%.1f%s", v, u) : sprintf("%.0f%s", v, u)
+    }
+    END {
+      if (!pagesize || !total) exit
+      used = (internal - purgeable + wired + compressed) * pagesize
+      print human(total), human(used), human(total - used)
+    }'
+}
+
+# top_procs cpu|rss → `ps` rows "pid user cpu-or-rss pmem comm…", biggest
+# first, header included. procps sorts with --sort; BSD ps with -r (CPU) or
+# -m (memory).
+top_procs() {
+  local col=pcpu bsd=-r
+  [ "$1" = rss ] && { col=rss; bsd=-m; }
+  if ps -A -o pid= --sort=-pcpu -p $$ >/dev/null 2>&1; then
+    ps -A -o pid,user,"$col",pmem,comm --sort=-"$col" 2>/dev/null
+  else
+    ps -A "$bsd" -o pid,user,"$col",pmem,comm 2>/dev/null
+  fi
+}
+
+# The program name is everything after the fourth column (a name can hold
+# spaces: "tmux: server"), trimmed of the directory when BSD ps prints the
+# full path ("/usr/sbin/sshd"); Linux names like "kworker/0:1" stay whole.
+# shellcheck disable=SC2016  # awk code, expanded by awk
+PROGRAM_AWK='function program(    c, i) {
+  c = $0
+  for (i = 1; i <= 4; i++) sub(/^ *[^ ]+/, "", c)
+  sub(/^ +/, "", c)
+  if (c ~ /^\//) sub(/.*\//, "", c)
+  return c
+}'
+
 report_procs() {
   local cores mem_total
-  cores=$(nproc 2>/dev/null || echo "?")
-  mem_total=$(free -h 2>/dev/null | awk '/^Mem:/ {print $2}')
+  cores=$(cores)
+  mem_total=$(mem_summary | awk '{print $1}')
   echo "── what's using the CPU ──  (top 10 · this machine has $cores cores)"
-  ps -eo pid,user,pcpu,pmem,comm --sort=-pcpu 2>/dev/null | awk '
+  top_procs cpu | awk "$PROGRAM_AWK"'
     NR==1  {printf "%7s %-10s %6s %6s  %s\n", "PID", "WHO", "CPU%", "RAM%", "PROGRAM"; next}
-    NR<=11 {printf "%7s %-10s %6s %6s  %s\n", $1, $2, $3, $4, $5}'
+    NR<=11 {printf "%7s %-10s %6s %6s  %s\n", $1, $2, $3, $4, program()}'
   echo
   echo "── what's using the RAM ──  (top 10 · this machine has ${mem_total:-?} total)"
-  ps -eo pid,user,rss,pmem,comm --sort=-rss 2>/dev/null | awk '
+  top_procs rss | awk "$PROGRAM_AWK"'
     NR==1  {printf "%7s %-10s %9s %6s  %s\n", "PID", "WHO", "RAM", "RAM%", "PROGRAM"; next}
-    NR<=11 {printf "%7s %-10s %8.1fM %6s  %s\n", $1, $2, $3/1024, $4, $5}'
+    NR<=11 {printf "%7s %-10s %8.1fM %6s  %s\n", $1, $2, $3/1024, $4, program()}'
 }
 
 psi_pct() { # psi_pct cpu|memory|io -> avg10 value ("2.31") or nothing
@@ -60,18 +122,45 @@ psi_pct() { # psi_pct cpu|memory|io -> avg10 value ("2.31") or nothing
   }' "/proc/pressure/$1" 2>/dev/null
 }
 
+# swap_rates → "in out" in kB/s over one second, from macOS's cumulative
+# vm_stat Swapins/Swapouts counters (Linux gets the same from vmstat).
+swap_rates() {
+  local a b
+  a=$(vm_stat 2>/dev/null | awk '/page size of/ { for (i = 1; i <= NF; i++) if ($i == "of") p = $(i + 1) }
+    /^Swapins:/ { si = $NF + 0 } /^Swapouts:/ { so = $NF + 0 } END { print p + 0, si + 0, so + 0 }')
+  sleep 1
+  b=$(vm_stat 2>/dev/null | awk '/^Swapins:/ { si = $NF + 0 } /^Swapouts:/ { so = $NF + 0 } END { print si + 0, so + 0 }')
+  awk -v a="$a" -v b="$b" 'BEGIN { split(a, x, " "); split(b, y, " ")
+    if (x[1]) printf "%d %d\n", (y[1] - x[2]) * x[1] / 1024, (y[2] - x[3]) * x[1] / 1024 }'
+}
+
 report_vitals() {
-  local cores load1 load5 total used avail vm si so wa pc pm pi dstate
-  cores=$(nproc 2>/dev/null || echo "?")
-  read -r load1 load5 _ < /proc/loadavg
-  read -r total used avail < <(free -h 2>/dev/null | awk '/^Mem:/ {print $2, $3, $7}')
-  # vmstat 1 2: second sample = "now", not average-since-boot
-  vm=$(vmstat 1 2 2>/dev/null | tail -1)
-  si=$(echo "$vm" | awk '{print $7}')
-  so=$(echo "$vm" | awk '{print $8}')
-  wa=$(echo "$vm" | awk '{print $16}')
+  local cores load1 load5 total used avail vm si so wa pc pm pi dstate disk
+  cores=$(cores)
+  if [ -r /proc/loadavg ]; then
+    read -r load1 load5 _ < /proc/loadavg
+  else
+    read -r _ load1 load5 _ < <(sysctl -n vm.loadavg 2>/dev/null)   # "{ 1.94 2.10 2.31 }"
+  fi
+  read -r total used avail < <(mem_summary)
+  if command -v vmstat >/dev/null 2>&1; then
+    # vmstat 1 2: second sample = "now", not average-since-boot
+    vm=$(vmstat 1 2 2>/dev/null | tail -1)
+    si=$(echo "$vm" | awk '{print $7}')
+    so=$(echo "$vm" | awk '{print $8}')
+    wa=$(echo "$vm" | awk '{print $16}')
+  else
+    read -r si so < <(swap_rates)
+    wa=""
+  fi
   pc=$(psi_pct cpu); pm=$(psi_pct memory); pi=$(psi_pct io)
-  dstate=$(ps -eo pid,stat,comm 2>/dev/null | awk '$2 ~ /^D/ {printf " %s(%s)", $3, $1}')
+  # Uninterruptible sleep: D on Linux, U on macOS.
+  dstate=$(ps -A -o pid,stat,comm 2>/dev/null | awk '$2 ~ /^[DU]/ {
+    c = $0; sub(/^ *[^ ]+ +[^ ]+ +/, "", c); if (c ~ /^\//) sub(/.*\//, "", c); printf " %s(%s)", c, $1 }')
+  # Your files' filesystem: on macOS that is the Data volume, not the sealed,
+  # read-only system volume mounted at /.
+  disk=/
+  [ -d /System/Volumes/Data ] && disk=/System/Volumes/Data
 
   echo "── system health ──  updated $(date +%H:%M:%S)"
   echo "CPU queue:  $load1 jobs now · $load5 avg over 5 min · fine while below $cores (the core count)"
@@ -82,7 +171,7 @@ report_vitals() {
   else
     echo "Waiting:    (no PSI on this kernel — can't measure stall time)"
   fi
-  echo "Disk:       $(df -h / 2>/dev/null | awk 'NR==2 {printf "%s of %s used (%s) on /", $3, $2, $5}') · CPU idles ${wa:-?}% waiting on it"
+  echo "Disk:       $(df -P -h "$disk" 2>/dev/null | awk -v on="$disk" 'NR==2 {printf "%s of %s used (%s) on %s", $3, $2, $5, on}')${wa:+ · CPU idles $wa% waiting on it}"
   if [ -n "$dstate" ]; then
     echo "Frozen:    $dstate — stuck mid disk/network operation"
   else
@@ -113,7 +202,7 @@ sess=$(tmux display -p '#{session_name}' 2>/dev/null) || die "run inside tmux"
 
 tmux list-windows -t "$sess" -F '#{window_id} #{window_name}' 2>/dev/null \
   | awk '$2 == "sysmon" {print $1}' \
-  | xargs -r -n1 tmux kill-window -t
+  | while read -r w; do tmux kill-window -t "$w"; done
 
 # Address panes by ID (not index) so this works with any pane-base-index.
 p0=$(tmux new-window -t "$sess" -P -F '#{pane_id}' -n "sysmon" "'$SELF' --procs")

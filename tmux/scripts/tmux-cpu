@@ -1,2 +1,8 @@
 #!/bin/sh
-awk '{print $1}' /proc/loadavg
+# 1-minute load average. Linux reads /proc; macOS has no /proc and answers
+# `sysctl -n vm.loadavg` with "{ 1.94 2.10 2.31 }".
+if [ -r /proc/loadavg ]; then
+  awk '{print $1}' /proc/loadavg
+else
+  sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}'
+fi
