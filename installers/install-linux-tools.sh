@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 
 # Linux-only, no-sudo installer for this dotfiles/Neovim setup.
 # Installs portable tools into ~/.local/opt/sd-tools and symlinks into ~/.local/bin.
@@ -15,6 +16,7 @@ fi
 
 set -euo pipefail
 
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 OPT_DIR="${OPT_DIR:-$HOME/.somyadashora/sd-tools}"
 FONT_DIR="${FONT_DIR:-$HOME/.local/share/fonts/MesloNerdFonts}"
@@ -56,8 +58,10 @@ Environment overrides:
 
 Notes:
   - This script never uses sudo and never uses system package managers.
-  - git and tmux are checked but not built from source; install them separately
-    if your Linux host does not already provide them.
+  - git, tmux and zsh are checked but not built from source; install them
+    separately if your Linux host does not already provide them. zsh's plugins
+    (abbrev-alias, autosuggestions, syntax-highlighting) are installed either
+    way, so zsh works as soon as it is there.
 USAGE
 }
 
@@ -682,6 +686,16 @@ install_fzf_git() {
   ok "Installed fzf-git.sh (${sha:0:7})."
 }
 
+# zsh-abbrev-alias, zsh-autosuggestions and zsh-syntax-highlighting, from the
+# library the three installers share (the pins live there, once).
+install_zsh_plugins() {
+  local lib="$SCRIPT_DIR/lib/zsh-plugins.sh"
+  [[ -f "$lib" ]] || die "Missing ${lib} (run this script from the repo checkout)."
+  # shellcheck source=lib/zsh-plugins.sh
+  source "$lib"
+  sd_install_zsh_plugins --all
+}
+
 # herdr publishes its own release manifest at herdr.dev/latest.json — the same
 # one `herdr update` reads — carrying the version, a download URL per target and
 # a SHA-256 per target. Using it keeps this file's rule intact (plain curl, no
@@ -891,7 +905,7 @@ install_meslo_font() {
 }
 
 check_existing_only_tools() {
-  for tool in git tmux; do
+  for tool in git tmux zsh; do
     if have "$tool"; then
       ok "$tool available ($(command_version "$tool" || echo unknown))."
     else
@@ -934,6 +948,7 @@ main() {
   run_step install_bat_themes
   run_step install_abbrev_alias
   run_step install_fzf_git
+  run_step install_zsh_plugins
   run_step install_verible "$arch"
   if [[ "$SKIP_HERDR" == 1 ]]; then
     warn "Skipping herdr and its plugins (--skip-herdr)."
@@ -971,6 +986,7 @@ Useful checks:
   herdr plugin list          # navigator / herdr-nvim / reviewr / spreader
   # bash-abbrev-alias: source \$HOME/.somyadashora/sd-tools/abbrev-alias/abbrev-alias.plugin.bash
   # fzf-git.sh: sourced by fzf/fzf.bash from \$HOME/.somyadashora/sd-tools/fzf-git/fzf-git.sh (Ctrl-G pickers)
+  # zsh plugins (abbrev-alias, autosuggestions, syntax-highlighting): sourced by zsh/.zshrc from \$HOME/.somyadashora/sd-tools
   bat --list-themes | grep -E 'Catppuccin|tokyonight|Kanagawa|cyberdream|palenight'  # prompt-scheme bat themes
   tmux -V
   git --version

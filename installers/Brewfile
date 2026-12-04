@@ -1,0 +1,47 @@
+# Homebrew packages for these dotfiles on macOS.
+#
+# installers/install-macos-tools.sh installs this file one entry at a time, so
+# one formula that fails (a bottle mid-publish, a cask whose app is already in
+# /Applications) costs that entry and nothing else. It is also a plain
+# Brewfile: `brew bundle --file installers/Brewfile` installs the same set.
+#
+# One entry per line, `brew "name"` or `cask "name"` — the installer reads
+# only those two forms, so keep each on its own line.
+
+# Editor and multiplexers
+brew "neovim"
+brew "tmux"
+brew "herdr"           # agent-aware multiplexer (see herdr/); plugins: the installer
+
+# Shells — macOS's own zsh (5.9) is the login shell; Homebrew's bash 5 is for
+# `bash` itself and for tests/prompt-parity.sh (/bin/bash is 3.2)
+brew "bash"
+brew "zsh-autosuggestions"
+brew "zsh-syntax-highlighting"
+
+# The command-line tools the shell, nvim and tmux configs call
+brew "git"
+brew "lazygit"
+brew "fzf"
+brew "ripgrep"
+brew "fd"
+brew "bat"
+brew "git-delta"
+brew "tree"
+brew "htop"            # tmux-watch (prefix+W)
+brew "watch"           # tmux-sysmon (prefix+M), watch-ps
+brew "pstree"          # tmux-watch's process-tree pane
+
+# Neovim's runtime dependencies
+brew "tree-sitter-cli" # nvim-treesitter compiles parsers with it
+brew "sqlite"          # bookmarks.nvim (sqlite.lua); keg-only, nvim finds it
+brew "imagemagick"     # image.nvim (inline images / mermaid diagrams)
+
+# tmux-256color terminfo — macOS's own ncurses is 5.7 and has no entry for
+# it; the installer compiles this formula's entry into ~/.terminfo
+brew "ncurses"
+
+# Fonts and the terminal (casks: skipped by --skip-casks)
+cask "font-meslo-lg-nerd-font"         # prompt, Ghostty (ghostty/config)
+cask "font-sauce-code-pro-nerd-font"   # Sublime Text (sublime/Preferences)
+cask "ghostty"
