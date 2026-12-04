@@ -1,11 +1,44 @@
 #!/bin/bash
 
 # Dotfiles install script
-# This script creates symlinks from your home directory to the dotfiles in this repository.
+# This script creates symlinks from your home directory to the dotfiles in this
+# repository, hooks the shell rc files and git config up to them, and does the
+# same on Linux and macOS. Safe to re-run: every step checks before it acts.
+#
+#   ./install.sh                 everything
+#   ./install.sh --no-shell-rc   leave ~/.bashrc / ~/.zshrc alone
+#   ./install.sh --no-gitconfig  leave ~/.gitconfig alone
+#
+# Runs under macOS's /bin/bash 3.2, so: no associative arrays, no ${x,,}.
 
 set -e
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+DO_SHELL_RC=1
+DO_GITCONFIG=1
+for arg in "$@"; do
+    case "$arg" in
+        --no-shell-rc)  DO_SHELL_RC=0 ;;
+        --no-gitconfig) DO_GITCONFIG=0 ;;
+        -h|--help)      sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "install.sh: unknown option '$arg' (see --help)" >&2; exit 2 ;;
+    esac
+done
+
+case "$(uname -s)" in
+    Darwin) OS=macos ;;
+    *)      OS=linux ;;
+esac
+
+# $DOTFILES_DIR spelled relative to $HOME when it lives there, so the lines
+# written into rc files keep working if the home directory moves (git expands
+# the ~ in include.path itself).
+# shellcheck disable=SC2088
+case "$DOTFILES_DIR" in
+    "$HOME"/*) DOTFILES_DIR_RC="\$HOME/${DOTFILES_DIR#"$HOME"/}" DOTFILES_DIR_GIT="~/${DOTFILES_DIR#"$HOME"/}" ;;
+    *)         DOTFILES_DIR_RC="$DOTFILES_DIR" DOTFILES_DIR_GIT="$DOTFILES_DIR" ;;
+esac
 
 # Function to create symlink
 create_symlink() {
@@ -29,10 +62,63 @@ create_symlink() {
     echo "Created symlink: $target -> $source"
 }
 
+# ensure_rc_block FILE PATTERN TEXT — append TEXT to FILE between marker
+# lines, unless FILE already mentions PATTERN (a hand-written source line from
+# an older setup counts: it is never duplicated or rewritten).
+ensure_rc_block() {
+    local file=$1 pattern=$2 text=$3
+    if [ -f "$file" ] && grep -qF "$pattern" "$file"; then
+        echo "Already set up: $file"
+        return
+    fi
+    {
+        [ -s "$file" ] && echo
+        echo "# >>> sd-dotfiles >>>"
+        printf '%s\n' "$text"
+        echo "# <<< sd-dotfiles <<<"
+    } >> "$file"
+    echo "Added sd-dotfiles block to $file"
+}
+
+# add_git_include FILE — include FILE from ~/.gitconfig unless an include of
+# the same repo file (any spelling of the path) is already there.
+add_git_include() {
+    local rel=$1
+    if git config --global --get-all include.path 2>/dev/null | grep -qF "$rel"; then
+        echo "git already includes $rel"
+        return
+    fi
+    git config --global --add include.path "$DOTFILES_DIR_GIT/$rel"
+    echo "git now includes $DOTFILES_DIR_GIT/$rel"
+}
+
 echo "Installing dotfiles..."
 
-# Bash configuration files
-# create_symlink "$DOTFILES_DIR/bash/.bash_rc" "$HOME/.bashrc"
+# Shell rc files: bash and zsh each source their entry point, which pulls in
+# the shared shell/ layer. Written as a marked block (idempotent); an
+# existing hand-written `source …/bash/.bash_rc` line is left as it is.
+if [ "$DO_SHELL_RC" = 1 ]; then
+    ensure_rc_block "$HOME/.bashrc" "bash/.bash_rc" \
+"export DOTFILES_DIR=\"$DOTFILES_DIR_RC\"
+source \"\$DOTFILES_DIR/bash/.bash_rc\""
+    ensure_rc_block "$HOME/.zshrc" "zsh/.zshrc" \
+"export DOTFILES_DIR=\"$DOTFILES_DIR_RC\"
+source \"\$DOTFILES_DIR/zsh/.zshrc\""
+    # A bash LOGIN shell (what macOS terminals start) reads ~/.bash_profile and
+    # never ~/.bashrc unless told to. Linux distros already ship that line in
+    # ~/.profile, so only macOS gets it.
+    if [ "$OS" = macos ]; then
+        ensure_rc_block "$HOME/.bash_profile" ".bashrc" \
+'[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"'
+    fi
+fi
+
+# Git: aliases + the delta pager config (which falls back to less/cat when
+# delta is missing, so including it is safe on any machine).
+if [ "$DO_GITCONFIG" = 1 ] && command -v git >/dev/null 2>&1; then
+    add_git_include "git/git-aliases.gitconfig"
+    add_git_include "git/delta.gitconfig"
+fi
 
 # Neovim configuration
 mkdir -p "$HOME/.config"
@@ -49,9 +135,30 @@ mkdir -p "$HOME/.config/tmux"
 create_symlink "$DOTFILES_DIR/tmux/scripts" "$HOME/.config/tmux/scripts"
 
 # Lazygit configuration (only the config file — lazygit writes state.yml
-# next to it, which must stay local and out of the repo)
-mkdir -p "$HOME/.config/lazygit"
-create_symlink "$DOTFILES_DIR/lazygit/config.yml" "$HOME/.config/lazygit/config.yml"
+# next to it, which must stay local and out of the repo). lazygit's own answer
+# for where that is wins; without lazygit yet, its platform default: macOS
+# puts it under ~/Library/Application Support unless XDG_CONFIG_HOME is set.
+LAZYGIT_DIR=""
+if command -v lazygit >/dev/null 2>&1; then
+    LAZYGIT_DIR=$(lazygit --print-config-dir 2>/dev/null | tail -n 1) || LAZYGIT_DIR=""
+    case "$LAZYGIT_DIR" in /*) ;; *) LAZYGIT_DIR="" ;; esac
+fi
+if [ -z "$LAZYGIT_DIR" ]; then
+    if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+        LAZYGIT_DIR="$XDG_CONFIG_HOME/lazygit"
+    elif [ "$OS" = macos ]; then
+        LAZYGIT_DIR="$HOME/Library/Application Support/lazygit"
+    else
+        LAZYGIT_DIR="$HOME/.config/lazygit"
+    fi
+fi
+mkdir -p "$LAZYGIT_DIR"
+create_symlink "$DOTFILES_DIR/lazygit/config.yml" "$LAZYGIT_DIR/config.yml"
+
+# Ghostty: read from ~/.config/ghostty/config on macOS and Linux alike.
+# File-level, like lazygit: Ghostty may keep other files beside it.
+mkdir -p "$HOME/.config/ghostty"
+create_symlink "$DOTFILES_DIR/ghostty/config" "$HOME/.config/ghostty/config"
 
 # herdr configuration. File-level symlinks, not the whole dir: herdr keeps
 # installed plugin checkouts, per-plugin config and runtime state under
@@ -73,13 +180,22 @@ create_symlink "$DOTFILES_DIR/herdr/spreader.yaml" \
 # so settings edited inside Sublime land straight in the repo. Machine-local
 # files plugins drop there are filtered by sublime/.gitignore. Prefers the
 # ST4 dir, falls back to ST3, and pre-creates the ST4 path if Sublime hasn't
-# run yet (Sublime picks it up on first launch).
-SUBLIME_CONFIG="$HOME/.config/sublime-text"
-if [ ! -d "$SUBLIME_CONFIG" ] && [ -d "$HOME/.config/sublime-text-3" ]; then
-    SUBLIME_CONFIG="$HOME/.config/sublime-text-3"
+# run yet (Sublime picks it up on first launch). macOS keeps it under
+# ~/Library/Application Support; the keymap there is "Default (OSX)".
+if [ "$OS" = macos ]; then
+    SUBLIME_CONFIG="$HOME/Library/Application Support/Sublime Text"
+    if [ ! -d "$SUBLIME_CONFIG" ] && [ -d "$HOME/Library/Application Support/Sublime Text 3" ]; then
+        SUBLIME_CONFIG="$HOME/Library/Application Support/Sublime Text 3"
+    fi
+else
+    SUBLIME_CONFIG="$HOME/.config/sublime-text"
+    if [ ! -d "$SUBLIME_CONFIG" ] && [ -d "$HOME/.config/sublime-text-3" ]; then
+        SUBLIME_CONFIG="$HOME/.config/sublime-text-3"
+    fi
 fi
 mkdir -p "$SUBLIME_CONFIG/Packages"
 create_symlink "$DOTFILES_DIR/sublime" "$SUBLIME_CONFIG/Packages/User"
 
 echo "Dotfiles installation complete!"
-echo "You may need to restart your shell or reload your configuration."
+echo "Open a new terminal (or: exec \$SHELL -l) to load the shell config."
+echo "Tools: bash installers/install-$([ "$OS" = macos ] && echo macos || echo linux)-tools.sh"
