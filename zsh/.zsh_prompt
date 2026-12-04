@@ -1,0 +1,116 @@
+# Prompts for zsh — prompt-sd / prompt-tc / prompt-minimal, the zsh half.
+#
+# What the prompts SHOW (cached async git segment, compact path, the sd / tc /
+# minimal layouts) and the seven color schemes live in shell/prompt.sh and
+# shell/theme.sh, shared with bash, so both shells draw byte-identical
+# prompts (tests/render-prompts.bash vs tests/render-prompts.zsh). This file
+# supplies only what is zsh's own: the prompt escapes, the precmd hook, and
+# the three commands. bash keeps one file per prompt for historical reasons;
+# here they are one file, since all three share the same hook.
+#
+# Tunables (set before sourcing, e.g. in ~/.zshrc):
+#   SD_GIT_PROMPT_CACHE_TTL   seconds cached git flags are trusted (15)
+#   SD_GIT_PROMPT_UNTRACKED   no|normal|all — `no` is fastest in huge repos
+#   SD_PROMPT_PATH_TOP_DIRS / SD_PROMPT_PATH_BOTTOM_DIRS   (shell/prompt.sh)
+
+source "$DOTFILES_DIR/shell/theme.sh"
+source "$DOTFILES_DIR/shell/prompt.sh"
+
+# zsh's spelling of what the shared layouts need. %{ %} mark zero-width bytes;
+# %n %(!.#.$) %! are bash's \u \$ \!. The clock is spelled out with strftime
+# because zsh's own %* drops the hour's leading zero (9:05:03) where bash's
+# \t keeps it (09:05:03).
+__sd_color_escape() { __sd_color_escape_value="%{"$'\e['"${1}m%}"; }
+__sd_tok_user='%n' __sd_tok_char='%(!.#.$)' __sd_tok_time='%D{%H:%M:%S}' __sd_tok_hist='%!' __sd_tok_nl=$'\n'
+__sd_init_fixed_colors
+
+# A directory or branch name is data, not prompt syntax: % is the only
+# character zsh's prompt expansion acts on (PROMPT_SUBST and PROMPT_BANG are
+# kept off by the hook below, so $ ` \ and ! are inert).
+__sd_prompt_escape() { __sd_prompt_escaped_value=${1//\%/%%}; }
+
+__sd_set_scheme default
+__tc_set_scheme default
+
+# Which layout the hook draws: sd | tc | minimal (bash keeps this in
+# PROMPT_COMMAND; zsh has one hook and a variable).
+typeset -g __sd_prompt_active=sd
+typeset -g __sd_prompt_base=''
+
+# The vi mode pill (nvim-zsh in zsh/.zsh_aliases). Empty unless vi mode is on;
+# __sd_zsh_apply_prompt puts it at the start of the prompt's LAST line, which
+# is where readline's show-mode-in-prompt puts bash's.
+typeset -g __sd_vi_pill=''
+
+__sd_zsh_apply_prompt() {
+  if [[ -z $__sd_vi_pill ]]; then
+    PROMPT=$__sd_prompt_base
+  elif [[ $__sd_prompt_base == *$'\n'* ]]; then
+    PROMPT="${__sd_prompt_base%$'\n'*}"$'\n'"${__sd_vi_pill}${__sd_prompt_base##*$'\n'}"
+  else
+    PROMPT="${__sd_vi_pill}${__sd_prompt_base}"
+  fi
+}
+
+__sd_zsh_precmd() {
+  local s=$?
+  # Re-asserted every prompt, so a plugin or later rc line that flips them
+  # cannot turn a branch named $(...) into a command or a ! into a number.
+  setopt prompt_percent no_prompt_subst no_prompt_bang
+  case $__sd_prompt_active in
+    tc)      __tc_build_prompt "$s" ;;
+    minimal) __mini_build_prompt "$s" ;;
+    *)       __sd_build_prompt "$s" ;;
+  esac
+  __sd_prompt_base=$__sd_prompt_value
+  # Every line starts in insert mode; nvim-zsh's keymap-select hook updates
+  # the pill when that changes.
+  (( ${+functions[__sd_vi_pill_for]} )) && __sd_vi_pill_for viins
+  __sd_zsh_apply_prompt
+}
+
+# First in precmd_functions so $? is still the last command's status.
+autoload -Uz add-zsh-hook
+add-zsh-hook -d precmd __sd_zsh_precmd
+precmd_functions=(__sd_zsh_precmd "${precmd_functions[@]}")
+
+# __sd_prompt_switch <command> <layout> <scheme-setter> <help> [scheme]
+# The shared body of prompt-sd / prompt-tc / prompt-minimal: same arguments,
+# messages and exit codes as the bash commands.
+__sd_prompt_switch() {
+  local cmd=$1 layout=$2 setter=$3 help=$4
+  case "${5:-}" in
+    -h|--help)
+      "$help"
+      return 0
+      ;;
+    "") ;;
+    *)
+      if ! "$setter" "$5"; then
+        echo "$cmd: unknown scheme '$5' (see: ${cmd/minimal/sd} -h)" >&2
+        return 1
+      fi
+      ;;
+  esac
+  __sd_prompt_active=$layout
+}
+
+# Switch prompt, optionally picking a color scheme:
+#   prompt-sd [scheme]       ● user@host:~/path [branch|flags] $
+#   prompt-tc [scheme]       the two-line TypeCraft capsules
+#   prompt-minimal [scheme]  user ~/path [branch|flags] ❯
+#   prompt-sd -h             list available schemes
+function prompt-sd {
+  __sd_prompt_switch prompt-sd sd __sd_set_scheme __sd_prompt_sd_help "$@" || return
+  [[ ${1:-} == (-h|--help) ]] || echo "switched to sd prompt (${__sd_scheme} scheme)"
+}
+
+function prompt-tc {
+  __sd_prompt_switch prompt-tc tc __tc_set_scheme __tc_prompt_tc_help "$@" || return
+  [[ ${1:-} == (-h|--help) ]] || echo "switched to TypeCraft prompt (${__tc_scheme} scheme)"
+}
+
+function prompt-minimal {
+  __sd_prompt_switch prompt-minimal minimal __sd_set_scheme __mini_prompt_minimal_help "$@" || return
+  [[ ${1:-} == (-h|--help) ]] || echo "switched to minimal prompt (${__sd_scheme:-default} scheme)"
+}

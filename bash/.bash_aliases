@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # bash-only aliases and commands. The shared set (cheatsheets, nvim-reg,
 # watch*, italic-check, …) is shell/aliases.sh, sourced first; this file adds
 # what needs readline: the nvim-bash vi mode and its undo.

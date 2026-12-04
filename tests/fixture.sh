@@ -8,6 +8,9 @@
 #     $HOME/dirty                     staged + modified + untracked, 1 ahead
 #     $HOME/dirty/a/b/c/d/e           a deep dir inside it (path compaction)
 #     $HOME/plain                     not a repo
+#     $HOME/evil                      a branch whose NAME is prompt syntax:
+#                                     $(…) that creates $HOME/PWNED if run,
+#                                     zsh's %n, and backticks
 #
 # Sourced, never executed. POSIX sh so either shell can load it.
 SD_FIX=$(mktemp -d "${TMPDIR:-/tmp}/sd-fixture.XXXXXX")
@@ -44,4 +47,10 @@ git config --global advice.detachedHead false
   echo new > untracked.txt            # ? untracked
   mkdir -p a/b/c/d/e
   mkdir -p "$HOME/plain"
+  cd "$HOME"
+  git init -q evil
+  cd evil
+  git commit -q --allow-empty -m init
+  # shellcheck disable=SC2016  # the $ and ` are the point: they must stay text
+  git checkout -q -b 'evil-$(cd;touch${IFS}PWNED)-%n-`id`'
 )

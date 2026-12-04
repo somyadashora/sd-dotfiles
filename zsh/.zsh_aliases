@@ -1,0 +1,95 @@
+# zsh-only aliases and commands. The shared set (cheatsheets, nvim-reg,
+# watch*, italic-check, …) is shell/aliases.sh, sourced first; this file adds
+# what needs zle: the nvim-zsh vi mode and its undo.
+
+source "$DOTFILES_DIR/shell/aliases.sh"
+
+# nvim-zsh: put THIS shell into vi editing mode with nvim as $EDITOR — the
+# zsh twin of bash's nvim-bash, and it looks the same: a colored pill at the
+# start of the prompt's last line (green " I " inserting, mauve " N " in
+# normal mode, in the active prompt's scheme accents) and the cursor shape
+# (blinking bar = insert, steady block = normal). bash gets both from
+# readline's show-mode-in-prompt; zsh gets them from a keymap-select hook
+# that rebuilds the prompt and redraws it. Undo with emacs-zsh. Per-shell;
+# shells that never call it are untouched. nvim-bash / emacs-bash work here
+# too, so the muscle memory carries over.
+
+typeset -g __sd_vi_on=0
+
+# __sd_vi_pill_for <keymap>: set __sd_vi_pill for that keymap, in the active
+# prompt's accents (prompt-tc's green/mauve/pill-dark roles, else prompt-sd's
+# staged/user roles — prompt-minimal shares that palette), falling back to
+# catppuccin mocha. Both pills are 4 cells wide, so the prompt never shifts.
+# Returns 1 for keymaps that are not a vi mode change (menu selection, …).
+__sd_vi_pill_for() {
+  (( __sd_vi_on )) || { __sd_vi_pill=''; return 0; }
+  local ins cmd dark='38;2;17;17;27' sgr cursor letter
+  if [[ $__sd_prompt_active == tc ]]; then
+    ins=${__tc_sgr_fg_green:-38;2;166;227;161}
+    cmd=${__tc_sgr_fg_mauve:-38;2;203;166;247}
+    dark=${__tc_sgr_fg_s0:-$dark}
+  else
+    ins=${__sd_sgr_staged:-38;2;166;227;161}
+    cmd=${__sd_sgr_user:-38;2;203;166;247}
+  fi
+  case $1 in
+    vicmd|visual|viopp) sgr=$cmd cursor='2' letter=N ;;
+    viins|main)         sgr=$ins cursor='5' letter=I ;;
+    *) return 1 ;;
+  esac
+  __sd_vi_pill="%{"$'\e['"${cursor} q"$'\e[48'"${sgr#38}m"$'\e['"${dark}m"$'\e[1m'"%} ${letter} %{"$'\e[0m'"%} "
+}
+
+__sd_vi_keymap_select() {
+  __sd_vi_pill_for "$KEYMAP" || return 0
+  __sd_zsh_apply_prompt
+  zle reset-prompt
+}
+
+# Keys other plugins bind in the emacs keymap that vi insert mode needs too:
+# zsh-abbrev-alias's expand-on-space / expand-on-Enter (it binds `main` at
+# init, which was emacs), and its Ctrl+X-Space / Ctrl+X-Enter escapes.
+__sd_vi_copy_emacs_keys() {
+  local key binding
+  for key in ' ' '^M' '^X ' '^X^M'; do
+    binding=$(bindkey -M emacs "$key" 2>/dev/null) || continue
+    binding=${binding##* }
+    [[ -n $binding && $binding != undefined-key ]] && bindkey -M viins "$key" "$binding"
+  done
+}
+
+function nvim-zsh {
+  export EDITOR=nvim
+  bindkey -v
+  __sd_vi_copy_emacs_keys
+  # `v` in normal mode edits the line in $EDITOR, as in bash's vi mode.
+  autoload -Uz edit-command-line
+  zle -N edit-command-line
+  bindkey -M vicmd v edit-command-line
+  # Esc reaches normal mode in 100ms instead of zsh's default 400ms.
+  KEYTIMEOUT=10
+  __sd_vi_on=1
+  autoload -Uz add-zle-hook-widget
+  add-zle-hook-widget keymap-select __sd_vi_keymap_select
+  __sd_vi_pill_for viins
+  __sd_zsh_apply_prompt
+  printf '\e[5 q'               # land in insert: line cursor right away
+  echo "vi editing mode on — I/N mode pill in prompt (emacs-zsh to undo)"
+}
+
+# emacs-zsh: undo nvim-zsh — emacs editing mode back, mode pill off,
+# terminal-default cursor. $EDITOR and the prompt are left alone.
+function emacs-zsh {
+  bindkey -e
+  KEYTIMEOUT=40
+  __sd_vi_on=0
+  autoload -Uz add-zle-hook-widget
+  add-zle-hook-widget -d keymap-select __sd_vi_keymap_select 2>/dev/null
+  __sd_vi_pill=''
+  __sd_zsh_apply_prompt
+  printf '\e[0 q'
+  echo "emacs editing mode restored (mode pill off, default cursor)"
+}
+
+function nvim-bash { nvim-zsh "$@"; }
+function emacs-bash { emacs-zsh "$@"; }

@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2154  # shared state lives in shell/prompt.sh + shell/theme.sh
 # Colorful, Git-aware prompt — prompt-sd, the bash half.
 #
 # What the prompts SHOW (cached async git segment, compact path, the sd / tc /
@@ -24,13 +25,22 @@ if [[ $- == *i* ]]; then
   __sd_init_fixed_colors
 
   __sd_prompt_escape() {
-    # PS1 is expanded by Bash when the prompt is drawn. Escape characters that
-    # could otherwise be interpreted if a directory or branch name contains
-    # dollar signs, backticks, or backslashes.
+    # Make a directory or branch name literal in PS1. bash reads PS1 in two
+    # passes: backslash escapes are decoded first (\\ → \, and \$ → `#` for
+    # root, which is why `$` must not be spelled \$ here), then — with
+    # promptvars on, the default — the result is expanded like a
+    # double-quoted string. So each special character is written as \\ + the
+    # character: the first pass leaves \$ \` \\, the second turns those into
+    # the literal $ ` \. With promptvars off there is no second pass and only
+    # the backslash needs doubling.
     __sd_prompt_escaped_value=$1
-    __sd_prompt_escaped_value=${__sd_prompt_escaped_value//\\/\\\\}
-    __sd_prompt_escaped_value=${__sd_prompt_escaped_value//\$/\\\$}
-    __sd_prompt_escaped_value=${__sd_prompt_escaped_value//\`/\\\`}
+    if shopt -q promptvars; then
+      __sd_prompt_escaped_value=${__sd_prompt_escaped_value//\\/\\\\\\\\}
+      __sd_prompt_escaped_value=${__sd_prompt_escaped_value//\$/\\\\\$}
+      __sd_prompt_escaped_value=${__sd_prompt_escaped_value//\`/\\\\\`}
+    else
+      __sd_prompt_escaped_value=${__sd_prompt_escaped_value//\\/\\\\}
+    fi
   }
 
   __sd_set_scheme default
