@@ -112,6 +112,14 @@ export FZF_ALT_C_OPTS="--preview 'tree -C -L 2 {} 2>/dev/null || ls -la {}'"
 # !N) stays its own, never interleaved. Replaces the __fzf_history__
 # binding installed by `eval "$(fzf --bash)"` — this file is sourced
 # after that eval in .bash_rc, so our bind wins.
+# tac is GNU coreutils; BSD/macOS spells it `tail -r`. Probed once at source
+# time — whichever exists — so the history picker works on both.
+if command -v tac >/dev/null 2>&1; then
+  __sd_tac() { tac "$@"; }
+else
+  __sd_tac() { tail -r "$@"; }
+fi
+
 __sd_fzf_history_file() {
   local histfile=${HISTFILE:-$HOME/.bash_history} selected
   local picker=(fzf)
@@ -120,7 +128,7 @@ __sd_fzf_history_file() {
     picker=(fzf-tmux $FZF_TMUX_OPTS)
   fi
   selected=$(
-    tac "$histfile" 2>/dev/null |
+    __sd_tac "$histfile" 2>/dev/null |
       grep -avE '^#[0-9]+$' |
       awk '!seen[$0]++' |
       "${picker[@]}" --scheme=history --no-multi --query "$READLINE_LINE" \

@@ -634,7 +634,10 @@ install_bat_themes() {
   # theme's other #2A2A37 use (invisibles) is meant to stay dim.
   if [[ -f "$themes_dir/Kanagawa.tmTheme" ]] \
       && grep -A1 '<key>gutterForeground</key>' "$themes_dir/Kanagawa.tmTheme" | grep -q '#2A2A37'; then
-    sed -i '/<key>gutterForeground<\/key>/{n;s/#2A2A37/#54546D/;}' "$themes_dir/Kanagawa.tmTheme"
+    # -i.bak + rm, not a bare -i: BSD sed (macOS) reads the next word as the
+    # backup suffix, so the GNU spelling breaks there; this form works on both.
+    sed -i.sd-bak '/<key>gutterForeground<\/key>/{n;s/#2A2A37/#54546D/;}' "$themes_dir/Kanagawa.tmTheme" \
+      && rm -f "$themes_dir/Kanagawa.tmTheme.sd-bak"
     changed=1
   fi
   if [[ "$changed" == 1 ]]; then

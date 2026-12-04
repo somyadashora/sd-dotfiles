@@ -5,11 +5,19 @@ if [[ "${SD_NO_ABBREV_ALIAS:-0}" == "1" ]] || ! command -v abbrev-alias >/dev/nu
   abbrev-alias() { alias "$@"; }
 fi
 
-abbrev-alias ll="ls -lrtha --color=auto"
+# BSD ls (macOS) has no --color; it colors with -G. Probe the flag instead of
+# guessing from the OS, so a GNU coreutils ls on a Mac still gets --color.
+if ls --color=auto -d . >/dev/null 2>&1; then
+  abbrev-alias ll="ls -lrtha --color=auto"
+else
+  abbrev-alias ll="ls -lrthaG"
+fi
 
 abbrev-alias tmux-cs="sed -n '/TMUX CHEATSHEET/,/# split panes/p' \$DOTFILES_DIR/tmux/.tmux.conf | sed '\$d'"
 
-abbrev-alias git-cs="grep -E '^\s*[a-z]+\s*=' \$DOTFILES_DIR/git/git-aliases.gitconfig | sed 's/^\s*//' | sed 's/\s*#.*$//' | sed 's/\s*=\s*/ - /' | sort"
+# POSIX classes, not \s: \s is a GNU extension that BSD sed (macOS) reads as a
+# literal "s", so the stripping silently does nothing there.
+abbrev-alias git-cs="grep -E '^[[:space:]]*[a-z]+[[:space:]]*=' \$DOTFILES_DIR/git/git-aliases.gitconfig | sed -E 's/^[[:space:]]*//; s/[[:space:]]*#.*$//; s/[[:space:]]*=[[:space:]]*/ - /' | sort"
 
 # End the range at the first blank line after the block (the cheatsheet is one
 # contiguous comment block), not at a prose comment that may get reworded.
@@ -19,7 +27,9 @@ abbrev-alias fzf-cs="sed -n '/FZF CHEATSHEET/,/^\$/p' \$DOTFILES_DIR/fzf/fzf.bas
 # /start/,/end/ range would RESTART on the second "VIM CHEATSHEET" (the string
 # appears again inside the vimrc's own :VimCS function) and print the rest of
 # the file. Inside vim the same block renders in a scratch split via :VimCS.
-abbrev-alias vim-cs="sed -n '/VIM CHEATSHEET/,\${p;/^\" -\{20,\}\$/q}' \$DOTFILES_DIR/vim/.vimrc | sed 's/^\" \?//' | sed '\$d'"
+# Portable sed: BSD sed wants a ; before the closing } of a block, and \? is a
+# GNU-only BRE operator, hence -E and a plain ?.
+abbrev-alias vim-cs="sed -n '/VIM CHEATSHEET/,\${p;/^\" -\{20,\}\$/q;}' \$DOTFILES_DIR/vim/.vimrc | sed -E 's/^\" ?//' | sed '\$d'"
 
 abbrev-alias rg-cs="sed -n '/RG CHEATSHEET/,/# Case-insensitive/p' \$DOTFILES_DIR/rg/ripgreprc | sed '\$d'"
 
@@ -35,7 +45,22 @@ abbrev-alias herdr-cs="sed -n '/^# HERDR CHEATSHEET/,/^\$/p' \$DOTFILES_DIR/herd
 # Regenerate with keyboard/scripts/gen-keymap-art after a keymap change.
 abbrev-alias sofle-cs="cat \$DOTFILES_DIR/keyboard/keymap.txt"
 
-abbrev-alias watchtty="watch -d -n 1 'ps -f --forest --tty $1'"
+# watchtty [TTY]: live process list of a terminal (default: this one). A
+# function, not an alias — an alias cannot take the TTY argument. --forest is
+# procps-only (Linux); BSD ps (macOS) gets the same list without the tree.
+# Declared with `function` + scrub: it used to be an abbrev-alias, and a live
+# alias of the same name would alias-expand `watchtty() {` at parse time.
+unalias watchtty 2>/dev/null
+unset '_abbrev_aliases[watchtty]' 2>/dev/null
+function watchtty {
+  local t=${1:-$(tty)}
+  t=${t#/dev/}
+  if ps -f --forest -p $$ >/dev/null 2>&1; then
+    watch -d -n 1 "ps -f --forest --tty $t"
+  else
+    watch -d -n 1 "ps -f -t $t"
+  fi
+}
 
 abbrev-alias getdotfiles="git -C $DOTFILES_DIR pull --rebase --autostash"
 

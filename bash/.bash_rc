@@ -26,8 +26,9 @@ _abbrev_alias_script="${HOME}/.somyadashora/sd-tools/abbrev-alias/abbrev-alias.p
 [[ $- == *i* && -f "$_abbrev_alias_script" ]] && source "$_abbrev_alias_script"
 unset _abbrev_alias_script
 
-# Pager
-export PAGER=delta
+# Pager — delta only where it exists: a PAGER that is not on PATH breaks man,
+# git's fallback and anything else that pages (graceful-degradation rule).
+command -v delta >/dev/null 2>&1 && export PAGER=delta
 
 # History: shells append to $HISTFILE (never truncate each other), and the
 # prompt functions run `history -a` per prompt, so every command is in the
