@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# End-to-end smoke test of a fresh install, in a throwaway $HOME:
+#   1. install.sh, twice — links and rc blocks right, second run a no-op
+#   2. interactive bash and zsh started from the rc files it wrote, login and
+#      non-login, driven through tests/smoke-probe.sh (prompts × schemes,
+#      cheatsheet aliases, git includes, pager fallback)
+#   3. ~/.tmux.conf sourced into a private tmux server
+#   4. the monitoring scripts' one-shot modes (tmux status scripts, sysmon,
+#      tmux-watch, watch-ps) — the GNU/BSD-sensitive code, run for real
+# Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
+#
+#   tests/shell-smoke.sh                        bash + zsh from PATH
+#   SMOKE_BASH=/bin/bash tests/shell-smoke.sh   a specific bash (macOS: 3.2)
+#   KEEP=1 tests/shell-smoke.sh                 keep the temp HOME and logs
+#
+# Needs git; zsh and tmux are tested when present. Written for bash 3.2, since
+# macOS CI runs it with /bin/bash — the same bash install.sh gets there.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/.." && pwd -P)
+SMOKE_BASH=${SMOKE_BASH:-bash}
+SMOKE_ZSH=${SMOKE_ZSH:-zsh}
+work=$(mktemp -d "${TMPDIR:-/tmp}/sd-smoke.XXXXXX") || exit 1
+work=$(cd "$work" && pwd -P)
+cleanup() {
+  if [ "${KEEP:-0}" = 1 ]; then echo "kept: $work"; elif [ -d "$work" ]; then rm -rf -- "$work"; fi
+}
+trap cleanup EXIT
+
+fails=0
+pass() { printf 'ok    %s\n' "$*"; }
+fail() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
+# Stderr a shell started without a terminal always prints; anything else counts.
+noise='job control|terminal process group|tty pgrp|Inappropriate ioctl'
+show_err() { grep -vE "$noise" "$1" | sed 's/^/      | /' | head -n 20; }
+
+case "$(uname -s)" in Darwin) os=macos ;; *) os=linux ;; esac
+
+export HOME="$work/home"
+mkdir -p "$HOME"
+unset GIT_CONFIG_GLOBAL XDG_CONFIG_HOME ZDOTDIR DOTFILES_DIR HISTFILE TMUX BAT_THEME FZF_DEFAULT_OPTS
+export GIT_CONFIG_NOSYSTEM=1 TERM=xterm-256color
+export USER=${USER:-$(id -un)}
+
+echo "== install.sh ($("$SMOKE_BASH" -c 'echo "bash $BASH_VERSION"'), $os)"
+if "$SMOKE_BASH" "$repo/install.sh" >"$work/install1.log" 2>&1; then
+  pass "install.sh"
+else
+  fail "install.sh exited non-zero"; sed 's/^/      | /' "$work/install1.log"
+fi
+
+# Every link it reported must exist and point at a real repo file.
+links=$(sed -n 's/^Created symlink: \(.*\) -> \(.*\)$/\1|\2/p' "$work/install1.log")
+for want in nvim vim/.vimrc tmux/.tmux.conf tmux/scripts lazygit/config.yml \
+    ghostty/config herdr/config.toml herdr/spreader.yaml sublime; do
+  line=$(printf '%s\n' "$links" | grep -F "|$repo/$want" | head -n 1)
+  target=${line%%|*} source=${line#*|}
+  if [ -z "$line" ]; then
+    fail "no link made for $want"
+  elif [ -L "$target" ] && [ "$(readlink "$target")" = "$source" ] && [ -e "$target" ]; then
+    pass "link ${target#"$HOME"/} -> $want"
+  else
+    fail "link ${target#"$HOME"/} -> $want is missing or dangling"
+  fi
+done
+
+rcs="$HOME/.bashrc $HOME/.zshrc"
+[ "$os" = macos ] && rcs="$rcs $HOME/.bash_profile"
+for rc in $rcs; do
+  n=$(grep -c '^# >>> sd-dotfiles >>>' "$rc" 2>/dev/null)
+  if [ "${n:-0}" = 1 ]; then pass "one sd-dotfiles block in ${rc#"$HOME"/}"; else fail "${rc#"$HOME"/} has ${n:-0} sd-dotfiles blocks"; fi
+done
+
+# shellcheck disable=SC2086  # $rcs is a list of space-free paths
+before=$(cksum $rcs "$HOME/.gitconfig" 2>&1)
+"$SMOKE_BASH" "$repo/install.sh" >"$work/install2.log" 2>&1 || fail "install.sh second run exited non-zero"
+# shellcheck disable=SC2086
+after=$(cksum $rcs "$HOME/.gitconfig" 2>&1)
+if [ "$before" = "$after" ] && ! grep -qE 'Created symlink|Added sd-dotfiles|now includes|Backing up' "$work/install2.log"; then
+  pass "second install.sh run changes nothing"
+else
+  fail "second install.sh run changed something"; sed 's/^/      | /' "$work/install2.log" | head -n 20
+fi
+
+# probe LABEL SHELL ARGS... — start an interactive shell on the installed rc
+# files and source the probe in it.
+probe() {
+  local label=$1 out err; shift
+  out="$work/$label.out" err="$work/$label.err"
+  (cd "$HOME" && "$@" -c ". '$here/smoke-probe.sh'") </dev/null >"$out" 2>"$err"
+  echo "== $label: $*"
+  if ! grep -q '^probe done$' "$out"; then
+    fail "$label: probe did not finish"; sed 's/^/      | /' "$out" | tail -n 5
+  fi
+  grep -E '^(ok|FAIL) ' "$out"
+  fails=$((fails + $(grep -c '^FAIL ' "$out")))
+  if grep -vE "$noise" "$err" | grep -q .; then
+    fail "$label: stderr"; show_err "$err"
+  fi
+}
+
+probe bash "$SMOKE_BASH" -i
+# A macOS terminal starts a LOGIN bash: ~/.bash_profile must reach ~/.bashrc.
+[ "$os" = macos ] && probe bash-login "$SMOKE_BASH" -l -i
+if command -v "$SMOKE_ZSH" >/dev/null 2>&1; then
+  probe zsh "$SMOKE_ZSH" -i
+  probe zsh-login "$SMOKE_ZSH" -l -i
+else
+  echo "== zsh not found: skipped"
+fi
+
+echo "== tmux"
+if command -v tmux >/dev/null 2>&1; then
+  # A private server in the temp dir, started without any config, then the
+  # real one sourced into it: source-file reports every parse error. The
+  # plugin `run` lines are expected to fail here (no plugins in this HOME).
+  export TMUX_TMPDIR="$work"
+  if tmux -L smoke -f /dev/null new-session -d -s smoke 'sleep 120' 2>"$work/tmux.err"; then
+    tmux -L smoke source-file "$HOME/.tmux.conf" >"$work/tmux.out" 2>&1
+    if grep -v '\.tmux/plugins/' "$work/tmux.out" | grep -q .; then
+      fail ".tmux.conf errors:"; grep -v '\.tmux/plugins/' "$work/tmux.out" | sed 's/^/      | /' | head -n 20
+    else
+      pass ".tmux.conf sources cleanly ($(tmux -V))"
+    fi
+    term=$(tmux -L smoke show -gv default-terminal 2>/dev/null)
+    case "$term" in
+      tmux-256color|screen-256color) pass "default-terminal is $term (infocmp: $(infocmp tmux-256color >/dev/null 2>&1 && echo has || echo lacks) tmux-256color)" ;;
+      *) fail "default-terminal is '$term'" ;;
+    esac
+    tmux -L smoke kill-server 2>/dev/null
+  else
+    fail "could not start a tmux server"; show_err "$work/tmux.err"
+  fi
+else
+  echo "   tmux not found: skipped"
+fi
+
+echo "== monitoring scripts"
+# check NAME REGEX CMD... — one-shot output must match REGEX (an ERE over the
+# whole output) and stderr must be empty.
+check() {
+  local name=$1 re=$2 out; shift 2
+  out=$("$@" 2>"$work/check.err")
+  if [ -s "$work/check.err" ]; then
+    fail "$name: stderr"; sed 's/^/      | /' "$work/check.err" | head -n 10
+  elif printf '%s\n' "$out" | grep -qE "$re"; then
+    pass "$name: $(printf '%s\n' "$out" | grep -E "$re" | head -n 1 | cut -c1-70)"
+  else
+    fail "$name: output did not match /$re/"; printf '%s\n' "$out" | sed 's/^/      | /' | head -n 10
+  fi
+}
+s="$repo/tmux/scripts"
+check tmux-cpu  '^[0-9]+([.,][0-9]+)?$' "$s/tmux-cpu"
+check tmux-ram  '^[0-9.]+[KMGT]i?/[0-9.]+[KMGT]i?$' "$s/tmux-ram"
+check tmux-disk '^[0-9]+%$' "$s/tmux-disk"
+check tmux-tz-time '[0-9]{2}:[0-9]{2}' "$s/tmux-tz-time" Asia/Kolkata
+check "tmux-sysmon --vitals-report" '^RAM: .* used of ' "$s/tmux-sysmon" --vitals-report
+check "tmux-sysmon --procs-report"  'PID +WHO +CPU%' "$s/tmux-sysmon" --procs-report
+# A known process tree to look at: a sleep with a child sleep.
+sh -c 'sleep 60 & wait' &
+parent=$!
+sleep 1
+check "tmux-watch --tree-pids" "(^|,)$parent(,|$)" "$s/tmux-watch" --tree-pids "$parent"
+check "watch-ps --frame"       "pid $parent" "$repo/bin/watch-ps" --frame "$parent"
+pkill -P "$parent" sleep 2>/dev/null   # the child first: once its parent is
+kill "$parent" 2>/dev/null             # gone it is re-parented out of reach
+# --vitals is the live pane: it redraws until the process exits, then waits
+# for Enter (stdin is /dev/null here, so it does not). A short-lived target.
+sleep 3 &
+short=$!
+check "tmux-watch --vitals"    "pid $short" "$s/tmux-watch" --vitals "$short" </dev/null
+wait 2>/dev/null
+
+echo
+if [ "$fails" = 0 ]; then
+  echo "shell-smoke: all checks passed"
+else
+  echo "shell-smoke: $fails check(s) failed"
+fi
+[ "$fails" = 0 ]

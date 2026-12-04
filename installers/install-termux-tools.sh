@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# shellcheck source-path=SCRIPTDIR
+# shellcheck shell=dash source-path=SCRIPTDIR
 
 # Termux-only installer for this dotfiles/Neovim setup.
 # Uses Termux packages and never uses sudo.

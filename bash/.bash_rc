@@ -46,9 +46,16 @@ fi
 # and the history-file Ctrl+R widget
 source "$DOTFILES_DIR/fzf/fzf.bash"
 
-# bash-abbrev-alias (interactive only — bind calls warn in non-interactive shells)
+# bash-abbrev-alias (interactive only — bind calls warn in non-interactive shells).
+# Needs bash 4.2+ (`typeset -Ag`, and READLINE_LINE in its `bind -x` space
+# key): under macOS's /bin/bash 3.2 it would take over the space bar and type
+# nothing. Skipped there, so the abbrev-alias entries in shell/aliases.sh fall
+# back to plain aliases (it checks for the abbrev-alias function).
 _abbrev_alias_script="${HOME}/.somyadashora/sd-tools/abbrev-alias/abbrev-alias.plugin.bash"
-[[ $- == *i* && -f "$_abbrev_alias_script" ]] && source "$_abbrev_alias_script"
+if [[ $- == *i* && -f "$_abbrev_alias_script" ]] \
+    && (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 2) )); then
+  source "$_abbrev_alias_script"
+fi
 unset _abbrev_alias_script
 
 # History: shells append to $HISTFILE (never truncate each other), and the

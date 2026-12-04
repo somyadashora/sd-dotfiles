@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # ──────────────────────────────────────────────────────────────────────────────
 #  fzf for bash — the shared config (fzf/fzf.sh) plus bash's Ctrl+R widget.
 #  Sourced from bash/.bash_rc after fzf's own key bindings are loaded, so the
@@ -18,6 +19,7 @@ __sd_fzf_history_file() {
   local picker=(fzf)
   # Same tmux popup as the other keybindings (FZF_TMUX_OPTS, word-split).
   if [[ -n $TMUX ]] && command -v fzf-tmux >/dev/null 2>&1; then
+    # shellcheck disable=SC2206  # word-split on purpose: FZF_TMUX_OPTS is a flag list
     picker=(fzf-tmux $FZF_TMUX_OPTS)
   fi
   selected=$(
@@ -31,6 +33,9 @@ __sd_fzf_history_file() {
   READLINE_LINE=$selected
   READLINE_POINT=${#READLINE_LINE}
 }
-if [[ $- == *i* ]] && command -v fzf >/dev/null 2>&1; then
+# bash 4+ only: a `bind -x` widget edits the line through READLINE_LINE, which
+# bash 3.2 (macOS's /bin/bash) does not have. There fzf's own Ctrl+R stays
+# bound — it has a bash-3 code path — and searches this shell's history only.
+if [[ $- == *i* ]] && (( BASH_VERSINFO[0] >= 4 )) && command -v fzf >/dev/null 2>&1; then
   bind -x '"\C-r": __sd_fzf_history_file'
 fi

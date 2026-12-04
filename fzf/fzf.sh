@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # ──────────────────────────────────────────────────────────────────────────────
 #  fzf configuration — colors + layout in sync with the nvim/tmux configs
 #
@@ -123,6 +124,7 @@ fi
 # ride on FZF_DEFAULT_OPTS.
 _sd_fzf_git="$HOME/.somyadashora/sd-tools/fzf-git/fzf-git.sh"
 if [[ $- == *i* && -f $_sd_fzf_git ]] && command -v fzf >/dev/null 2>&1; then
+  # shellcheck source=/dev/null  # installed at runtime, not in the repo
   source "$_sd_fzf_git"
   # Upstream's sanctioned hook ("Redefine this function to change the
   # options"): a copy of its wrapper with three changes — tmux popup sized
