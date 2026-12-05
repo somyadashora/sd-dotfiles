@@ -82,9 +82,19 @@ release tarball ships its generated `cmd-parse.c`, so no yacc; it needs `cc`
 and `make`, and without them the step warns and keeps what is there. A
 `~/.local/bin/tmux` it did not build is left alone; one it did is kept at the
 pin. It never kills a running server (the installer may be running inside
-it): a new client cannot talk to an old server, so it prints the
-`kill-server` line to run after `prefix + Ctrl-s`. Build output goes to
+it), and a running one matters: 2.7 and 3.6a speak the same client protocol
+(version 8), so a new `tmux` attaches to the old server **without a word** and
+the session is still drawn by the old tmux. So it prints the `kill-server`
+line to run after `prefix + Ctrl-s`. Build output goes to
 `$OPT_DIR/tmux-build.log`, tailed on failure; `--skip-tmux` opts out.
+
+`install_tpm` runs next, the same headless TPM install as the macOS one (see
+`## macOS`), with `$BIN_DIR` first on PATH so TPM's own `tmux` calls reach the
+tmux just built. It is not optional polish: `.tmux.conf` runs catppuccin **by
+path** (`run ~/.tmux/plugins/tmux/catppuccin.tmux`), so a box without the
+plugins loads the whole config — pane borders included — and only the status
+bar silently falls back to tmux's default green one. TPM counts any existing
+plugin directory as installed, so the step checks for that file itself.
 
 ## Config principle: graceful degradation
 
