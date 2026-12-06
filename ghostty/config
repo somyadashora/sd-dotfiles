@@ -26,12 +26,19 @@ font-size = 14
 macos-option-as-alt = true
 
 # Catppuccin Mocha — the palette the prompts, tmux, fzf, lazygit and herdr
-# already use, with the repo's mauve as the cursor. Spelled out rather than
-# `theme = …`, because built-in theme names changed between Ghostty versions.
+# already use. Spelled out rather than `theme = …`, because built-in theme
+# names changed between Ghostty versions.
+#
+# The cursor is nvim's yellow (Monokai #ffd866 on its #2d2a2e), not the mauve
+# accent. nvim sets its cursor colour with an escape code (OSC 12) that tmux
+# passes on but herdr does not — herdr forwards the cursor's position, shape
+# and visibility, never its colour — so inside herdr nvim's cursor is THIS
+# one, and mauve was lost against nvim's lavender cursor line. Everywhere
+# else nvim still sets its own colour, and puts this one back when it exits.
 background = #1e1e2e
 foreground = #cdd6f4
-cursor-color = #cba6f7
-cursor-text = #1e1e2e
+cursor-color = #ffd866
+cursor-text = #2d2a2e
 selection-background = #585b70
 selection-foreground = #cdd6f4
 palette = 0=#45475a

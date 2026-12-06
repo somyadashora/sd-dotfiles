@@ -30,8 +30,12 @@ return {
         -- secondary rulers trail at +20 / +21. Change g:sd_text_width to move
         -- both the wrap point and this primary ruler together.
         local tw = vim.g.sd_text_width or 100
+        -- Box-drawing characters only (U+2500–257F): Ghostty and kitty draw
+        -- those themselves rather than from the font, and terminal fonts carry
+        -- them anyway. The middle ruler used to be "⸽" (U+2E3D), which the
+        -- Mac's fonts lack, so Ghostty drew a column of "?" boxes there.
         require("virt-column").setup({
-            char = { "┆", "⸽", "┆" },
+            char = { "┆", "┊", "┆" },
             virtcolumn = string.format("%d,%d,%d", tw, tw + 20, tw + 21),
             highlight = "VirtColumn",
         })

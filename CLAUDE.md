@@ -197,7 +197,8 @@ sqlite.lua at Homebrew's libsqlite3 (`$HOMEBREW_PREFIX`, `/opt/homebrew`,
 (it lives in the dyld shared cache) but `dlopen()` resolves it; sqlite.lua's
 own guess is one unchecked path per architecture. Sublime reads
 `Default (OSX).sublime-keymap` there. `ghostty/config`: catppuccin mocha with
-the mauve cursor, `macos-option-as-alt` (Alt+hjkl and fzf's Alt+C need a real
+nvim's yellow cursor (`#ffd866`, not the mauve accent — see the herdr cursor
+note), `macos-option-as-alt` (Alt+hjkl and fzf's Alt+C need a real
 Alt), shell integration without `cursor` (nvim-zsh / nvim-bash own the cursor
 shape) and with `ssh-env` (TERM=xterm-256color over ssh, for Linux boxes with
 no xterm-ghostty terminfo).
@@ -921,6 +922,17 @@ defaults to cyan), same identity as the tmux pane borders, lazygit and fzf.
 reuses `tmux/scripts/tmux-tz-time` and `tmux-weather` directly — those scripts
 are plain `/bin/sh` and know nothing about tmux. herdr clears a command entry
 when it fails, so this degrades to blank rather than breaking.
+
+**herdr does not forward the cursor colour.** nvim colours its cursor (the
+`Cursor` hl, smear-cursor's resting colour) with OSC 12, which tmux passes to
+the outer terminal; herdr 0.9.5 keeps it only to answer colour queries — its
+frame protocol carries the cursor's position, visibility and DECSCUSR shape,
+never a colour. So inside herdr nvim's cursor is the OUTER terminal's own,
+which is why `ghostty/config` sets it to nvim's yellow rather than the mauve
+accent (mauve also disappeared against the lavender cursor line), and why
+`<leader>cC`'s colour cycle shows nowhere inside herdr. Nothing in nvim can
+route around it: nvim's output is herdr's pty, and herdr's VT core consumes
+every OSC.
 
 **Plugins** (`herdr plugin install`, checkouts managed by herdr, nothing
 vendored here) are installed by `install_herdr_plugins` in the Linux installer
