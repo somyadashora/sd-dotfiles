@@ -59,8 +59,16 @@
 #
 # SCROLLBACK / COPY:
 #   Ctrl+b + [              - Copy mode (keyboard selection)
+#     v / Space, V          -   start selecting (V: whole lines)
+#     hjkl w 0 $ g G / ?    -   move (Ctrl+u / Ctrl+d: half page)
+#     y / Enter             -   copy and leave;  q / Esc: leave, no copy
 #   Ctrl+b + e              - Open this pane's scrollback in $EDITOR
 #   Mouse drag / dbl-click  - Selects and copies (ui.copy_on_select)
+#   Paste                   - Cmd+V on a Mac, Shift+Insert on Windows. herdr
+#                             has no paste buffer and no Ctrl+b + ]: a copy goes
+#                             to the clipboard of the computer you sit at (over
+#                             ssh as OSC 52, which needs SSH_CONNECTION in the
+#                             shell herdr starts from; locally via xclip/xsel)
 #
 # POPUPS (open over the layout, close on exit):
 #   Ctrl+b + Shift+t        - Scratch shell (tmux's Ctrl+b + T)
