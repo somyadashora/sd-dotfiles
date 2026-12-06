@@ -390,6 +390,21 @@ default), `espresso` (Peach), `purple` (Mauve), `rose` (Pink), `lavender`, `maro
 terminals follow suit. In terminal mode `jk`
 exits to normal, `<C-h/j/k/l>` navigate windows; `<esc>` is left alone so TUI apps work.
 
+**Cursor** (`nvim/lua/somya/plugins/smear-cursor.lua`): the real cursor's
+colour is our own group, `SdCursor` — the plugin rewrites `guicursor`'s shape
+entries from `core/options.lua` (`-Cursor/` → `-SdCursor/`) — so it is the
+`<leader>cC` palette pick on every colorscheme, repainted on `ColorScheme`
+(`hi clear` wipes it). smear-cursor hides the real cursor while it animates,
+and the config **wraps** its `hide_real_cursor` / `unhide_real_cursor`, never
+replaces them: since smear-cursor 948a336 (2026-09) hiding appends
+`a:SmearCursorHide` to `guicursor` and only its own unhide removes it, so a
+replacement unhide (what this file used to do) left the cursor invisible after
+the first motion — on any machine that installed or updated plugins after that
+commit, since there is no lockfile. Older smear-cursor instead appends
+`a:SmearCursorHideable` permanently and toggles its blend; that group overrides
+`SdCursor`, so while it is present it is given our colour too. The manual blink
+(`<leader>cb`) works by `blend = 100` on the same group(s).
+
 **Note-taking** (`nvim/lua/somya/plugins/telekasten.lua`): telekasten.nvim over a
 single local vault at `~/.somyadashora/sd-notes` (a **local** git repo — never
 pushed, so notes stay per-machine; commits are manual). The vault is bootstrapped
@@ -924,7 +939,7 @@ are plain `/bin/sh` and know nothing about tmux. herdr clears a command entry
 when it fails, so this degrades to blank rather than breaking.
 
 **herdr does not forward the cursor colour.** nvim colours its cursor (the
-`Cursor` hl, smear-cursor's resting colour) with OSC 12, which tmux passes to
+`SdCursor` group, see **Cursor** under Neovim) with OSC 12, which tmux passes to
 the outer terminal; herdr 0.9.5 keeps it only to answer colour queries — its
 frame protocol carries the cursor's position, visibility and DECSCUSR shape,
 never a colour. So inside herdr nvim's cursor is the OUTER terminal's own,

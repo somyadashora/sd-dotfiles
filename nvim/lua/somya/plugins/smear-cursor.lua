@@ -124,10 +124,27 @@ return {
     -- Start with comet profile
     apply(4)
 
-    -- Patch smear-cursor so resting cursor shows our colour and blink works.
-    -- animation.lua calls these via the shared module table, so replacing them
-    -- here affects every call site.
+    -- ─── The resting cursor: our colour, our blink ────────────────────────
+    -- The real cursor is coloured by OUR group, SdCursor: guicursor's shape
+    -- entries (core/options.lua) are pointed at it here, so the colour is the
+    -- palette pick above on every colorscheme, and `:colorscheme` cannot
+    -- recolour it (a scheme's own `Cursor` would). blend = 100 on it hides the
+    -- cursor, which is how the manual blink below works.
+    --
+    -- smear-cursor hides the real cursor while it animates and shows it again
+    -- after. We WRAP those two functions and never replace them: since
+    -- smear-cursor 948a336 (2026-09) hiding appends "a:SmearCursorHide" to
+    -- guicursor and only its own unhide takes that back out, so a replaced
+    -- unhide left the cursor hidden for good after the first motion. Before
+    -- that commit, smear-cursor appended "a:SmearCursorHideable" permanently
+    -- and toggled that group's blend, which overrides SdCursor — so while an
+    -- older smear-cursor is installed (no lockfile: each machine has the
+    -- version it last updated to), that group gets our colour too.
+    -- animation.lua calls both through the module table, so wrapping the
+    -- fields reaches every call site.
     local smear_color  = require("smear_cursor.color")
+    local CURSOR_GROUP = "SdCursor"
+    local LEGACY_GROUP = "SmearCursorHideable"
     local is_animating = false
     local blink_on     = false
     local blink_visible = true
@@ -135,17 +152,35 @@ return {
     local BLINK_ON   = 800
     local BLINK_OFF  = 500
 
+    vim.o.guicursor = vim.o.guicursor:gsub("%-Cursor/", "-" .. CURSOR_GROUP .. "/")
+
+    local function legacy_smear()
+      return vim.o.guicursor:find("a:" .. LEGACY_GROUP, 1, true) ~= nil
+    end
+
     local function show_cursor()
-      vim.api.nvim_set_hl(0, "SmearCursorHideable", {
-        fg    = "none",
-        bg    = cursor_colors[current_color_idx].color,
-        blend = 0,
-      })
+      local hl = { bg = cursor_colors[current_color_idx].color, blend = 0 }
+      vim.api.nvim_set_hl(0, CURSOR_GROUP, hl)
+      if legacy_smear() then vim.api.nvim_set_hl(0, LEGACY_GROUP, hl) end
     end
 
     local function hide_cursor()
-      vim.api.nvim_set_hl(0, "SmearCursorHideable", { fg = "white", blend = 100 })
+      vim.api.nvim_set_hl(0, CURSOR_GROUP, { fg = "white", blend = 100 })
+      if legacy_smear() then
+        vim.api.nvim_set_hl(0, LEGACY_GROUP, { fg = "white", blend = 100 })
+      end
     end
+
+    show_cursor()
+    -- `:colorscheme` starts with `hi clear`, which wipes SdCursor too. Mid-
+    -- animation the unhide below repaints it; showing it then would, with an
+    -- older smear-cursor, bring the real cursor back under the smear.
+    vim.api.nvim_create_autocmd("ColorScheme", {
+      group = vim.api.nvim_create_augroup("SdSmearCursorColor", { clear = true }),
+      callback = function()
+        if not is_animating then show_cursor() end
+      end,
+    })
 
     -- Generation counter: each new cycle gets a unique token. Stale deferred
     -- calls from previous cycles see a mismatched token and exit, preventing
@@ -170,7 +205,9 @@ return {
       orig_hide()
     end
 
+    local orig_unhide = smear_color.unhide_real_cursor
     smear_color.unhide_real_cursor = function()
+      orig_unhide()
       is_animating = false
       blink_visible = true
       show_cursor()
@@ -203,6 +240,7 @@ return {
     vim.keymap.set("n", "<leader>cC", function()
       current_color_idx = (current_color_idx % #cursor_colors) + 1
       apply(current_idx)
+      show_cursor() -- the resting cursor too, not only the next smear
       -- apply() republished vim.g.cursor_color; redraw the lualine pill now so it
       -- recolors immediately instead of on the next render.
       pcall(function() require("lualine").refresh() end)
@@ -228,8 +266,14 @@ return {
         local gen = blink_gen
         vim.defer_fn(function() blink_cycle(gen) end, BLINK_WAIT)
       else
-        -- disable blink: kill native guicursor blink + the manual timer
-        saved_gc = vim.o.guicursor
+        -- disable blink: kill native guicursor blink + the manual timer.
+        -- Saved without smear-cursor's mid-animation "a:SmearCursorHide"
+        -- entry, which restoring would otherwise bring back as a hidden cursor.
+        local kept = {}
+        for entry in vim.o.guicursor:gmatch("[^,]+") do
+          if entry ~= "a:SmearCursorHide" then kept[#kept + 1] = entry end
+        end
+        saved_gc = table.concat(kept, ",")
         vim.opt.guicursor = saved_gc:gsub("blinkwait%d+%-blinkoff%d+%-blinkon%d+", "blinkon0")
         blink_on = false
         show_cursor()
