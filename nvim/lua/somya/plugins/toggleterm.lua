@@ -111,14 +111,13 @@ return {
       vim.keymap.set("t", "<C-j>", [[<Cmd>wincmd j<CR>]], kopts)
       vim.keymap.set("t", "<C-k>", [[<Cmd>wincmd k<CR>]], kopts)
       vim.keymap.set("t", "<C-l>", [[<Cmd>wincmd l<CR>]], kopts)
-      -- Alt+hjkl is the editor-wide navigator (plugins/vim-tmux-navigator.lua);
-      -- without these it would be the one place in nvim where it does nothing.
-      -- TmuxNavigate* rather than wincmd, so leaving the terminal at an edge
-      -- crosses into the neighbouring tmux pane like everywhere else.
-      vim.keymap.set("t", "<A-h>", [[<Cmd>TmuxNavigateLeft<CR>]], kopts)
-      vim.keymap.set("t", "<A-j>", [[<Cmd>TmuxNavigateDown<CR>]], kopts)
-      vim.keymap.set("t", "<A-k>", [[<Cmd>TmuxNavigateUp<CR>]], kopts)
-      vim.keymap.set("t", "<A-l>", [[<Cmd>TmuxNavigateRight<CR>]], kopts)
+      -- Alt+hjkl is the editor-wide navigator (core/navigate.lua); without
+      -- these it would be the one place in nvim where it does nothing. The
+      -- navigator rather than wincmd, so leaving the terminal at an edge
+      -- crosses into the neighbouring tmux or herdr pane like everywhere else.
+      for key, dir in pairs({ ["<A-h>"] = "h", ["<A-j>"] = "j", ["<A-k>"] = "k", ["<A-l>"] = "l" }) do
+        vim.keymap.set("t", key, function() require("somya.core.navigate").go(dir) end, kopts)
+      end
     end
 
     vim.api.nvim_create_autocmd("TermOpen", {

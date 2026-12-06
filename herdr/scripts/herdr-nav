@@ -1,0 +1,44 @@
+#!/bin/sh
+# herdr-nav left|down|up|right — the herdr half of the seamless Alt+hjkl
+# navigation that tmux and nvim already share (see tmux/.tmux.conf's is_vim
+# and nvim/lua/somya/core/navigate.lua).
+#
+# herdr keybindings are unconditional: it has no is_vim, no
+# #{pane_current_command} ternary. So herdr/config.toml binds Alt+hjkl to this
+# script as a `type = "shell"` command, and the decision tmux makes inline is
+# made here instead:
+#
+#   nvim in front of the focused pane -> hand it the same Alt key, so nvim
+#                                        moves between its own splits (and at
+#                                        its edge asks herdr to move on);
+#   anything else                     -> focus the herdr pane that way.
+#
+# nvim-only, like tmux's check: a plain vim is zero-plugin here and would
+# swallow a forwarded Alt+h with nothing to handle it.
+#
+# herdr runs it with HERDR_BIN_PATH (the herdr that is running) and
+# HERDR_ACTIVE_PANE_ID (the focused pane) set; stdin/stdout/stderr are
+# /dev/null. When process-info is unavailable it falls through to a plain pane
+# focus — the binding this replaced — so the key never goes dead.
+
+herdr=${HERDR_BIN_PATH:-herdr}
+pane=${HERDR_ACTIVE_PANE_ID:-}
+[ -n "$pane" ] || exit 0
+
+case ${1:-} in
+  left)  key=alt+h ;;
+  down)  key=alt+j ;;
+  up)    key=alt+k ;;
+  right) key=alt+l ;;
+  *) echo "usage: herdr-nav left|down|up|right" >&2; exit 2 ;;
+esac
+
+# The reply is one line of JSON; .result.process_info.foreground_processes[]
+# lists the pane's foreground job by process name (comm). Matched as text so
+# that jq is not a dependency.
+info=$("$herdr" pane process-info --pane "$pane" 2>/dev/null) || info=
+case $info in
+  *'"name":"nvim"'* | *'"name":"nvimdiff"'*)
+    exec "$herdr" pane send-keys "$pane" "$key" ;;
+esac
+exec "$herdr" pane focus --direction "$1" --pane "$pane"

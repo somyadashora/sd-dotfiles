@@ -18,7 +18,10 @@
 # PANES (splits):
 #   Ctrl+b + |              - Split side by side
 #   Ctrl+b + -              - Split stacked
-#   Alt + h/j/k/l           - Focus pane left/down/up/right (no prefix, as tmux)
+#   Alt + h/j/k/l           - Focus pane left/down/up/right (no prefix, as tmux);
+#                             in an nvim pane, moves between nvim's splits first
+#                             and crosses into the next pane at nvim's edge
+#   Ctrl+b + arrows         - Focus pane, never into nvim (tmux's own default)
 #   Ctrl+b + Shift+h/j/k/l  - Swap the focused pane in that direction
 #   Ctrl+b + x              - Close pane
 #   Ctrl+b + z              - Zoom / unzoom pane
@@ -256,12 +259,15 @@ close_tab = ["prefix+ampersand", "prefix+shift+x"]
 # tmux: | is side by side, - is stacked. herdr names the first one "vertical".
 split_vertical = "prefix+|"
 split_horizontal = "prefix+minus"
-# tmux focuses panes with bare Alt+hjkl (bind -n M-h ...), no prefix at all.
-# This replaces herdr's prefix+hjkl, freeing prefix+j/k for the tab keys above.
-focus_pane_left = "alt+h"
-focus_pane_down = "alt+j"
-focus_pane_up = "alt+k"
-focus_pane_right = "alt+l"
+# Bare Alt+hjkl is NOT bound here: it is the herdr-nav command further down,
+# which passes the key into nvim when nvim is in front (tmux's is_vim). These
+# are tmux's own default pane keys, and the fallback that always focuses a
+# herdr pane. Explicit, because herdr's defaults would put focus back on
+# prefix+hjkl, and prefix+j/k are the tab keys above.
+focus_pane_left = "prefix+left"
+focus_pane_down = "prefix+down"
+focus_pane_up = "prefix+up"
+focus_pane_right = "prefix+right"
 
 # --- agents ----------------------------------------------------------------
 # herdr ships next_agent / previous_agent / focus_agent UNBOUND, so out of the
@@ -301,6 +307,37 @@ command = 'exec "${SHELL:-sh}"'
 description = "scratch shell"
 width = "80%"
 height = "80%"
+
+# Seamless Alt+hjkl, the tmux way. tmux decides inline with is_vim; herdr
+# keybindings are unconditional, so herdr/scripts/herdr-nav decides instead:
+# nvim in front of the focused pane gets the Alt key itself (and at its edge
+# split asks herdr to move on, nvim/lua/somya/core/navigate.lua), anything else
+# focuses the herdr pane that way. The script is found through this file's
+# symlink, like getdotfiles below; if that fails, the key still focuses a pane.
+# `${d%/*}` is dirname without a process — this runs on every keypress.
+[[keys.command]]
+key = "alt+h"
+type = "shell"
+command = '''d=$(readlink "$HOME/.config/herdr/config.toml") && exec sh "${d%/*}/scripts/herdr-nav" left || exec "$HERDR_BIN_PATH" pane focus --direction left --pane "$HERDR_ACTIVE_PANE_ID"'''
+description = "pane left (into nvim's splits when nvim is in front)"
+
+[[keys.command]]
+key = "alt+j"
+type = "shell"
+command = '''d=$(readlink "$HOME/.config/herdr/config.toml") && exec sh "${d%/*}/scripts/herdr-nav" down || exec "$HERDR_BIN_PATH" pane focus --direction down --pane "$HERDR_ACTIVE_PANE_ID"'''
+description = "pane down (into nvim's splits when nvim is in front)"
+
+[[keys.command]]
+key = "alt+k"
+type = "shell"
+command = '''d=$(readlink "$HOME/.config/herdr/config.toml") && exec sh "${d%/*}/scripts/herdr-nav" up || exec "$HERDR_BIN_PATH" pane focus --direction up --pane "$HERDR_ACTIVE_PANE_ID"'''
+description = "pane up (into nvim's splits when nvim is in front)"
+
+[[keys.command]]
+key = "alt+l"
+type = "shell"
+command = '''d=$(readlink "$HOME/.config/herdr/config.toml") && exec sh "${d%/*}/scripts/herdr-nav" right || exec "$HERDR_BIN_PATH" pane focus --direction right --pane "$HERDR_ACTIVE_PANE_ID"'''
+description = "pane right (into nvim's splits when nvim is in front)"
 
 # Same tool the nvim config opens on <leader>lg.
 [[keys.command]]

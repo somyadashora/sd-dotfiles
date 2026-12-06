@@ -776,9 +776,11 @@ own prefix — and `prefix Ctrl+Space` sends a literal `Ctrl+Space`
 
 **Seamless pane/split navigation**: `Alt+hjkl` is the one navigator — it moves
 between tmux panes, except when the focused pane runs nvim, where tmux's
-`is_vim` check forwards the key into nvim instead and
-`plugins/vim-tmux-navigator.lua` hands control back at the edge split. Three
-things about it are decided and should not be re-litigated:
+`is_vim` check forwards the key into nvim instead and nvim hands control back
+at the edge split. The nvim keys call `core/navigate.lua`, which picks the
+multiplexer by `$TMUX`: in tmux the edge is vim-tmux-navigator's
+`tmux select-pane`, in herdr it is `herdr pane focus` (herdr's half is in
+`## herdr`). Three things about it are decided and should not be re-litigated:
 
 - **Alt, not Ctrl.** `<C-j>`/`<C-k>` are neoscroll's half-page scroll and stay
   that way. `Ctrl+Shift+hjkl` was considered and rejected: it is **not
@@ -799,8 +801,8 @@ things about it are decided and should not be re-litigated:
   session and scrolled later. The winner is now declared in the spec instead of
   decided by load order.
 
-toggleterm's terminal-mode maps carry `<A-hjkl>` too, so Alt isn't dead inside
-a terminal buffer; copy mode gets the plain (unconditional) bindings, since a
+toggleterm's terminal-mode maps carry `<A-hjkl>` too (through the same
+`navigate.go`), so Alt isn't dead inside a terminal buffer; copy mode gets the plain (unconditional) bindings, since a
 pane in copy mode is tmux's scrollback rather than nvim's.
 
 **Status bar**:
@@ -865,7 +867,10 @@ edit, and `prefix+?` in a running herdr is the authority on what is bound.
 file lists only the divergences. The load-bearing ones: tmux binds `j`/`k` to
 next/previous window, and adding those to `next_tab`/`previous_tab` is what
 frees `prefix+j`/`k` from stock herdr's pane focus — pane focus then moves to
-bare `alt+hjkl`, which is where tmux has it anyway (`bind -n M-h …`). Likewise
+bare `alt+hjkl` (the herdr-nav commands below), which is where tmux has it
+anyway (`bind -n M-h …`), with herdr's own `focus_pane_*` on `prefix+arrows`,
+tmux's default pane keys. Those must stay explicit: left to herdr's defaults
+they would retake `prefix+hjkl` and clash with the tab keys. Likewise
 `reload_config` takes `prefix+r` (tmux) and stock herdr's `resize_mode` moves
 off it to `prefix+shift+r`. `split_vertical` is `prefix+|`: single punctuation
 chars parse literally, and there is **no `pipe` key name** (`minus`, `comma`,
@@ -875,27 +880,40 @@ chars parse literally, and there is **no `pipe` key name** (`minus`, `comma`,
 `.bash_aliases`, so each one is self-contained — no aliases, no `$DOTFILES_DIR`.
 The getdotfiles popup finds the repo by `readlink -f` on the config symlink.
 
-**herdr deliberately does NOT join the seamless `Alt+hjkl` navigation** that
-tmux and nvim share (see the tmux section). `Alt+hjkl` here is a plain pane
-focus; nvim splits inside a herdr pane use `<C-w>hjkl`. This was investigated
-and rejected, so it doesn't need re-deriving:
+**herdr joins the seamless `Alt+hjkl` navigation** that tmux and nvim share
+(see the tmux section). herdr has no `is_vim` — keybindings are unconditional,
+with no `#{pane_current_command}` ternary — so the decision tmux makes inline
+is an external action: `alt+h/j/k/l` are `type = "shell"` `[[keys.command]]`
+entries running `herdr/scripts/herdr-nav left|down|up|right`. It asks
+`herdr pane process-info` for the focused pane's foreground job and, when
+`nvim`/`nvimdiff` is in it (nvim-only, as tmux's check), hands nvim the same
+key with `herdr pane send-keys <pane> alt+h`; otherwise
+`herdr pane focus --direction … --pane <pane>`. nvim's edge handler is
+`core/navigate.lua`, which runs `herdr pane focus --direction … --current`
+when `$TMUX` is unset and `$HERDR_PANE_ID` is. Measured end to end in a real
+herdr 0.9.5: ~20 ms from keypress to nvim (the script ~10 ms, each herdr call
+~4 ms) — the same order as tmux's `ps`-based `is_vim`. Facts it rests on, each
+found the hard way:
 
-- herdr has no `is_vim` equivalent — keybindings are unconditional, with no
-  `#{pane_current_command}` ternary — so the decision has to be reconstructed
-  by an external action.
-- The community plugins that do this (`paulbkim-dev/vim-herdr-navigation`,
-  `aimdevlee/herdr-nvim-nav`) both **hardcode `ctrl+h/j/k/l`** as the chord
-  they forward into the editor, with no override. Bound to `alt+j` one would
-  deliver `Ctrl+j` to nvim, which is neoscroll — it would scroll instead of
-  navigating. Using either as shipped forces Ctrl+hjkl, which is the collision
-  the Alt decision exists to avoid.
-- The primitives *do* support Alt, so a bespoke action is possible if this ever
-  becomes worth it: `herdr pane send-keys <pane> alt+h` is accepted (a bad key
-  gives `{"error":{"code":"invalid_key"}}`), and
-  `herdr pane process-info --pane <pane>` returns
-  `.result.process_info.foreground_processes[].name` to match on. It would need
-  an nvim-side edge handler too, since vim-tmux-navigator shells out to
-  `tmux select-pane` and there is no tmux inside herdr.
+- A shell command binding gets `HERDR_BIN_PATH` (the running herdr) and
+  `HERDR_ACTIVE_PANE_ID` (the focused pane), with stdin/stdout/stderr on
+  `/dev/null`; every pane's processes get `HERDR_PANE_ID` and
+  `HERDR_BIN_PATH`, which `--current` and the nvim side use.
+- `process-info` names a process by its **kernel comm** (`/proc/<pid>/stat`),
+  not argv — and prints one line of compact JSON, so the script matches
+  `"name":"nvim"` as text and needs no jq. A process that `exec`s something
+  else takes that name.
+- The binding finds the script through the config symlink, like getdotfiles,
+  with `${d%/*}` for dirname since it runs per keypress; if `readlink` fails
+  it falls back to a plain pane focus, and if `process-info` fails the script
+  does, so the key never goes dead.
+- Nested multiplexers: the OUTER one owns `Alt+hjkl` outright, since its
+  pane's foreground program is the inner multiplexer, not nvim. Inside herdr
+  a tmux pane gets pane focus, never the key.
+- The community plugins (`paulbkim-dev/vim-herdr-navigation`,
+  `aimdevlee/herdr-nvim-nav`) were rejected because both **hardcode
+  `ctrl+h/j/k/l`** as the chord they forward into the editor: bound to
+  `alt+j`, one would deliver `Ctrl+j` to nvim, which is neoscroll.
 
 **Theme** is catppuccin mocha with the repo's mauve `#cba6f7` accent (herdr
 defaults to cyan), same identity as the tmux pane borders, lazygit and fzf.
@@ -1253,8 +1271,8 @@ scopes — page, browser tab, OS window, tmux window. NAV's pair displaced
 nothing: `Ctrl+Tab` was browser tabs, which `Ctrl` + the base knob already
 does, and word-wise cursor is `Ctrl` + NAV's own arrows (its left half is
 transparent, so the base home-row mods show through). NAV's left knob sends
-the SAME `Alt+l`/`Alt+h` as the seamless navigator, so one knob walks tmux
-panes, nvim splits and toggleterm buffers as a single space.
+the SAME `Alt+l`/`Alt+h` as the seamless navigator, so one knob walks tmux or
+herdr panes, nvim splits and toggleterm buffers as a single space.
 
 The right knob there is the one thing that does not spin freely. `&inc_dec_kp`
 is `zmk,behavior-sensor-rotate-`**`var`**, which only parameterises `&kp`; a
