@@ -252,7 +252,8 @@ launch to run agents in.
 
 The config keeps **tmux's keys** wherever both tools have the concept, so there
 is one muscle memory — same `Ctrl+b` prefix, `|` and `-` to split, `Alt+hjkl`
-between panes, `prefix + c/n/p/j/k/,/&` for tabs, `prefix + d` to detach. Where
+between panes (and, exactly as in tmux, between nvim's splits when nvim is in
+the pane), `prefix + c/n/p/j/k/,/&` for tabs, `prefix + d` to detach. Where
 tmux and stock herdr disagree, tmux wins. `Ctrl+b Ctrl+b` sends the prefix
 through when herdr is running inside a tmux pane.
 

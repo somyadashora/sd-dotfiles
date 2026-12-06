@@ -24,6 +24,7 @@ on:
       - 'bin/**'
       - 'vim/.vimrc'          # vim-cs reads it
       - 'herdr/config.toml'   # herdr-cs reads it
+      - 'herdr/scripts/**'
       - 'keyboard/keymap.txt' # sofle-cs prints it
       - 'install.sh'
       - 'installers/**'
@@ -42,6 +43,7 @@ on:
       - 'bin/**'
       - 'vim/.vimrc'          # vim-cs reads it
       - 'herdr/config.toml'   # herdr-cs reads it
+      - 'herdr/scripts/**'
       - 'keyboard/keymap.txt' # sofle-cs prints it
       - 'install.sh'
       - 'installers/**'
@@ -64,7 +66,7 @@ jobs:
         run: |
           # Every sh/bash script; zsh files are syntax-checked below instead.
           files=$(grep -rlE '^#!.*\b(ba|da)?sh\b|^# shellcheck shell=' \
-            install.sh installers bin tmux/scripts tests nvim/scripts shell fzf \
+            install.sh installers bin tmux/scripts herdr/scripts tests nvim/scripts shell fzf \
             | grep -vE '\.(zsh|ps1)$')
           echo "$files"
           shellcheck -S warning $files
