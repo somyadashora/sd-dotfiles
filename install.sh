@@ -5,9 +5,10 @@
 # repository, hooks the shell rc files and git config up to them, and does the
 # same on Linux and macOS. Safe to re-run: every step checks before it acts.
 #
-#   ./install.sh                 everything
-#   ./install.sh --no-shell-rc   leave ~/.bashrc / ~/.zshrc alone
-#   ./install.sh --no-gitconfig  leave ~/.gitconfig alone
+#   ./install.sh                        everything
+#   ./install.sh --no-shell-rc          leave ~/.bashrc / ~/.zshrc alone
+#   ./install.sh --no-gitconfig         leave ~/.gitconfig alone
+#   ./install.sh --no-claude-settings   leave ~/.claude/settings.json alone
 #
 # Runs under macOS's /bin/bash 3.2, so: no associative arrays, no ${x,,}.
 
@@ -17,11 +18,13 @@ DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 DO_SHELL_RC=1
 DO_GITCONFIG=1
+DO_CLAUDE=1
 for arg in "$@"; do
     case "$arg" in
         --no-shell-rc)  DO_SHELL_RC=0 ;;
         --no-gitconfig) DO_GITCONFIG=0 ;;
-        -h|--help)      sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --no-claude-settings) DO_CLAUDE=0 ;;
+        -h|--help)      sed -n '3,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "install.sh: unknown option '$arg' (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -90,6 +93,57 @@ add_git_include() {
     fi
     git config --global --add include.path "$DOTFILES_DIR_GIT/$rel"
     echo "git now includes $DOTFILES_DIR_GIT/$rel"
+}
+
+# ensure_claude_statusline — point Claude Code's statusLine at the linked
+# script, unless settings.json already has a statusLine (ours or anyone's: a
+# choice already made is never overwritten). A missing file is written; an
+# existing one is merged with jq, else python3, and written back through any
+# symlink. Neither, or JSON that does not parse: say what to add by hand.
+ensure_claude_statusline() {
+    local file="$CLAUDE_DIR/settings.json" cmd tmp
+    if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+        cmd="$CLAUDE_DIR/statusline.sh"
+    else
+        # shellcheck disable=SC2088  # Claude Code runs it in a shell, which expands ~
+        cmd="~/.claude/statusline.sh"
+    fi
+    if [ -f "$file" ] && grep -q '"statusLine"' "$file"; then
+        if grep -qF "\"$cmd\"" "$file" || grep -qF "\"$CLAUDE_DIR/statusline.sh\"" "$file"; then
+            echo "Already set up: $file (statusLine)"
+        else
+            echo "Leaving $file alone: it has a statusLine of its own."
+            echo "  To use this one, set statusLine.command to $cmd"
+        fi
+        return
+    fi
+    if [ ! -s "$file" ]; then
+        printf '{\n  "statusLine": {\n    "type": "command",\n    "command": "%s"\n  }\n}\n' \
+            "$cmd" > "$file"
+        echo "Wrote $file with the sd-dotfiles statusLine"
+        return
+    fi
+    tmp="$file.sd-dotfiles.$$"
+    if command -v jq >/dev/null 2>&1 &&
+        jq --arg c "$cmd" '. + {statusLine: {type: "command", command: $c}}' "$file" > "$tmp" 2>/dev/null; then
+        :
+    elif command -v python3 >/dev/null 2>&1 && python3 - "$file" "$cmd" > "$tmp" 2>/dev/null <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    d = json.load(f)
+d["statusLine"] = {"type": "command", "command": sys.argv[2]}
+print(json.dumps(d, indent=2))
+PY
+    then
+        :
+    else
+        rm -f "$tmp"
+        echo "Could not add the statusLine to $file (no jq or python3, or it is not valid JSON)."
+        echo "  Add by hand:  \"statusLine\": { \"type\": \"command\", \"command\": \"$cmd\" }"
+        return
+    fi
+    cat "$tmp" > "$file" && rm -f "$tmp"
+    echo "Added statusLine to $file"
 }
 
 echo "Installing dotfiles..."
@@ -183,6 +237,18 @@ create_symlink "$DOTFILES_DIR/herdr/config.toml" "$HOME/.config/herdr/config.tom
 mkdir -p "$HOME/.config/herdr/plugins/config/herdr-spreader"
 create_symlink "$DOTFILES_DIR/herdr/spreader.yaml" \
     "$HOME/.config/herdr/plugins/config/herdr-spreader/config.yaml"
+
+# Claude Code: the status line (claude/statusline.sh — prompt-tc's capsules
+# over model, directory, git changes and the context window). A file-level
+# link, like lazygit's: ~/.claude is Claude Code's own state directory
+# (sessions, history, credentials), none of which belongs in the repo.
+# CLAUDE_CONFIG_DIR, when set, is where Claude Code keeps it instead.
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+mkdir -p "$CLAUDE_DIR"
+create_symlink "$DOTFILES_DIR/claude/statusline.sh" "$CLAUDE_DIR/statusline.sh"
+if [ "$DO_CLAUDE" = 1 ]; then
+    ensure_claude_statusline
+fi
 
 # Sublime Text configuration: the whole sublime/ dir becomes Packages/User,
 # so settings edited inside Sublime land straight in the repo. Machine-local

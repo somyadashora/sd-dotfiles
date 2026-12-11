@@ -7,6 +7,7 @@
 #   3. ~/.tmux.conf sourced into a private tmux server
 #   4. the monitoring scripts' one-shot modes (tmux status scripts, sysmon,
 #      tmux-watch, watch-ps) — the GNU/BSD-sensitive code, run for real
+#   5. Claude Code's status line, run through the link install.sh made
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -47,9 +48,15 @@ case "$(uname -s)" in Darwin) os=macos ;; *) os=linux ;; esac
 
 export HOME="$work/home"
 mkdir -p "$HOME"
-unset GIT_CONFIG_GLOBAL XDG_CONFIG_HOME ZDOTDIR DOTFILES_DIR HISTFILE TMUX BAT_THEME FZF_DEFAULT_OPTS
+unset GIT_CONFIG_GLOBAL XDG_CONFIG_HOME XDG_CACHE_HOME ZDOTDIR DOTFILES_DIR HISTFILE TMUX BAT_THEME FZF_DEFAULT_OPTS
+unset CLAUDE_CONFIG_DIR SD_PROMPT_SCHEME SD_STATUSLINE_SCHEME
 export GIT_CONFIG_NOSYSTEM=1 TERM=xterm-256color
 export USER=${USER:-$(id -un)}
+
+# A Claude Code settings.json that already exists: install.sh must add its
+# statusLine and keep what was there.
+mkdir -p "$HOME/.claude"
+printf '{\n  "theme": "dark"\n}\n' > "$HOME/.claude/settings.json"
 
 echo "== install.sh ($("$SMOKE_BASH" -c 'echo "bash $BASH_VERSION"'), $os)"
 if "$SMOKE_BASH" "$repo/install.sh" >"$work/install1.log" 2>&1; then
@@ -61,7 +68,7 @@ fi
 # Every link it reported must exist and point at a real repo file.
 links=$(sed -n 's/^Created symlink: \(.*\) -> \(.*\)$/\1|\2/p' "$work/install1.log")
 for want in nvim vim/.vimrc tmux/.tmux.conf tmux/scripts lazygit/config.yml \
-    ghostty/config herdr/config.toml herdr/spreader.yaml sublime; do
+    ghostty/config herdr/config.toml herdr/spreader.yaml claude/statusline.sh sublime; do
   line=$(printf '%s\n' "$links" | grep -F "|$repo/$want" | head -n 1)
   target=${line%%|*} source=${line#*|}
   if [ -z "$line" ]; then
@@ -80,12 +87,22 @@ for rc in $rcs; do
   if [ "${n:-0}" = 1 ]; then pass "one sd-dotfiles block in ${rc#"$HOME"/}"; else fail "${rc#"$HOME"/} has ${n:-0} sd-dotfiles blocks"; fi
 done
 
+# settings.json: merged with jq or python3, whichever there is.
+settings="$HOME/.claude/settings.json"
+if grep -q '"theme": "dark"' "$settings" && grep -q '"command": "~/.claude/statusline.sh"' "$settings"; then
+  pass "statusLine added to an existing settings.json, its keys kept"
+elif ! command -v jq >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+  echo "   no jq or python3: settings.json merge not tested"
+else
+  fail "settings.json:"; sed 's/^/      | /' "$settings"
+fi
+
 # shellcheck disable=SC2086  # $rcs is a list of space-free paths
-before=$(cksum $rcs "$HOME/.gitconfig" 2>&1)
+before=$(cksum $rcs "$HOME/.gitconfig" "$settings" 2>&1)
 "$SMOKE_BASH" "$repo/install.sh" >"$work/install2.log" 2>&1 || fail "install.sh second run exited non-zero"
 # shellcheck disable=SC2086
-after=$(cksum $rcs "$HOME/.gitconfig" 2>&1)
-if [ "$before" = "$after" ] && ! grep -qE 'Created symlink|Added sd-dotfiles|now includes|Backing up' "$work/install2.log"; then
+after=$(cksum $rcs "$HOME/.gitconfig" "$settings" 2>&1)
+if [ "$before" = "$after" ] && ! grep -qE 'Created symlink|Added sd-dotfiles|now includes|Backing up|Added statusLine|Wrote ' "$work/install2.log"; then
   pass "second install.sh run changes nothing"
 else
   fail "second install.sh run changed something"; sed 's/^/      | /' "$work/install2.log" | head -n 20
@@ -179,6 +196,55 @@ sleep 3 &
 short=$!
 check "tmux-watch --vitals"    "pid $short" "$s/tmux-watch" --vitals "$short" </dev/null
 wait 2>/dev/null
+
+echo "== claude statusline"
+# Through the ~/.claude link, as Claude Code runs it: the script has to find
+# the checkout (and shell/) from there. A long git wait, so the background
+# refresh is done before the temp dir is removed.
+sl_json='{"model":{"display_name":"Opus"},"workspace":{"current_dir":"'"$repo"'"},
+ "context_window":{"used_percentage":42,"total_input_tokens":84000,"context_window_size":200000},
+ "cost":{"total_cost_usd":1.5,"total_duration_ms":840000,"total_lines_added":12,"total_lines_removed":3},
+ "rate_limits":{"five_hour":{"used_percentage":23}}}'
+cont=$(printf '[\200-\277]')
+# statusline COLUMNS — run it, ANSI stripped, into $sl_out; widest line into $sl_w.
+statusline() {
+  local line n
+  sl_out=$(printf '%s' "$sl_json" | COLUMNS=$1 XDG_CACHE_HOME="$work/cache" SD_STATUSLINE_GIT_WAIT=50 \
+    "$SMOKE_BASH" "$HOME/.claude/statusline.sh" 2>"$work/sl.err" | sed "s/${esc}\[[0-9;]*m//g")
+  sl_w=0
+  while IFS= read -r line; do
+    n=$(printf '%s' "$line" | LC_ALL=C sed "s/$cont//g" | LC_ALL=C wc -c)
+    n=$((n + 0))
+    [ "$n" -gt "$sl_w" ] && sl_w=$n
+  done <<EOF
+$sl_out
+EOF
+}
+statusline 200
+if [ -s "$work/sl.err" ]; then
+  fail "statusline: stderr"; show_err "$work/sl.err"
+elif printf '%s\n' "$sl_out" | grep -q 'Opus.*sd-dotfiles' && printf '%s\n' "$sl_out" | grep -q '42% 84k/200k'; then
+  pass "statusline: model, directory, context ($(printf '%s\n' "$sl_out" | wc -l | tr -d ' ') lines)"
+else
+  fail "statusline: unexpected output"; printf '%s\n' "$sl_out" | sed 's/^/      | /'
+fi
+sl_cache=""
+for f in "$work/cache/sd-statusline"/*; do
+  case $f in *.stamp|*.lock|*.tmp) ;; *) [ -s "$f" ] && sl_cache=$f ;; esac
+done
+if [ -n "$sl_cache" ]; then
+  pass "statusline: background git refresh wrote its cache"
+else
+  fail "statusline: no git cache in $work/cache/sd-statusline"
+fi
+for cols in 80 60 40; do
+  statusline "$cols"
+  if [ "$sl_w" -le $((cols - 4)) ] && printf '%s\n' "$sl_out" | grep -q 'Opus'; then
+    pass "statusline: fits COLUMNS=$cols (widest line $sl_w)"
+  else
+    fail "statusline: widest line $sl_w at COLUMNS=$cols"; printf '%s\n' "$sl_out" | sed 's/^/      | /'
+  fi
+done
 
 echo
 if [ "$fails" = 0 ]; then

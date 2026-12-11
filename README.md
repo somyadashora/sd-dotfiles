@@ -44,6 +44,7 @@ onboarding cheat-card, and there's a full keymap cheatsheet a `<leader>fH` away.
 | `bash/`           | bash's half: readline bindings, the four prompt commands              |
 | `zsh/`            | zsh's half: zle bindings, completion, autosuggestions/highlighting    |
 | `fzf/`            | fzf colours/layout/previews (shared) + each shell's Ctrl+R widget     |
+| `claude/`         | Claude Code status line in prompt-tc's style → `~/.claude`           |
 | `git/`            | git aliases + [delta](https://github.com/dandavison/delta) pager      |
 | `ghostty/`        | [Ghostty](https://ghostty.org) terminal config (macOS and Linux)      |
 | `ai/skills/`      | portable AI-agent skills (RTL coding/style contracts, code review)    |
@@ -93,14 +94,18 @@ tmux/scripts/       → ~/.config/tmux/scripts
 lazygit/config.yml  → lazygit's config dir (macOS: ~/Library/Application Support/lazygit)
 ghostty/config      → ~/.config/ghostty/config
 herdr/config.toml   → ~/.config/herdr/config.toml
+claude/statusline.sh → ~/.claude/statusline.sh
 sublime/            → Sublime Text's Packages/User
 ```
 
 and appends a marked `# >>> sd-dotfiles >>>` block to `~/.bashrc` and
 `~/.zshrc` (plus `~/.bash_profile` on macOS, whose terminals start login
 shells, and `~/.zshenv`, which stops Ubuntu's global zshrc from running a
-second compinit), and includes the git alias + delta files from `~/.gitconfig`.
-`--no-shell-rc` / `--no-gitconfig` leave those files alone.
+second compinit), includes the git alias + delta files from `~/.gitconfig`,
+and points Claude Code's `statusLine` in `~/.claude/settings.json` at the
+linked script (merged in; a statusLine you already have is left alone).
+`--no-shell-rc` / `--no-gitconfig` / `--no-claude-settings` leave those files
+alone.
 
 ### macOS
 
@@ -302,6 +307,25 @@ Git aliases live in `git/git-aliases.gitconfig` and the delta pager in
 `git/delta.gitconfig`; `install.sh` includes both from `~/.gitconfig`. The
 pager falls back to plain `less` where delta isn't installed.
 
+### Claude Code status line
+
+`claude/statusline.sh` draws two rows of prompt-tc capsules under Claude
+Code's input box, in the same palettes (it follows the scheme of the shell you
+started `claude` from; `SD_STATUSLINE_SCHEME` overrides it):
+
+```
+( ✱ Opus · high ▶  ~/sd-dotfiles/nvim ▶  main ^1 +2 *3 ?1   +120 -14 )
+( ⏲ ▰▰▰▱▱▱▱▱▱▱ 31% 62k/200k ▶ $1.24   14m   +156 -23 ▶ ⏳ 5h 23% 7d 41% )
+```
+
+Row 1 is the model (plus effort), the directory and git: branch, ahead/behind,
+staged / modified / untracked / conflicted files and the uncommitted line
+delta. Row 2 is the context window used, the session's cost, time and lines
+written, and the plan's rate limits. Git status runs in the background, so a
+big repo never stalls it; in a narrow pane it drops detail instead of
+wrapping. jq or python3 reads the JSON (without either it still shows model,
+directory, git and context).
+
 ---
 
 ## Repo layout
@@ -321,6 +345,7 @@ tmux/
   scripts/                      # status-bar widgets (Linux + macOS)
 shell/                          # bash ∩ zsh: env.sh prompt.sh theme.sh aliases.sh
 bash/  zsh/  fzf/               # each shell's own half, fzf config
+claude/statusline.sh            # Claude Code status line (prompt-tc capsules)
 ghostty/config                  # terminal config
 herdr/
   config.toml                   # keys mirror tmux; cheatsheet block at the top

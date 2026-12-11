@@ -141,6 +141,9 @@ __sd_set_scheme() {
     __sd_sgr_ok=$__sd_sgr_staged  __sd_sgr_err=$__sd_sgr_mod
   fi
   __sd_scheme=$1
+  # Exported for programs started from this shell that draw in the same
+  # palettes: Claude Code's status line (claude/statusline.sh).
+  export SD_PROMPT_SCHEME=$1
   __sd_wrap_colors            # per shell: SGR params -> prompt escapes
   __sd_apply_bat_theme "$1"
   __sd_apply_fzf_colors "$1"
@@ -289,6 +292,7 @@ __tc_set_scheme() {
       ;;
   esac
   __tc_scheme=$1
+  export SD_PROMPT_SCHEME=$1  # see __sd_set_scheme
   __tc_wrap_colors            # per shell: SGR params -> prompt escapes
   # Keep bat/delta syntax colors and the fzf chrome in step with the scheme.
   __sd_apply_bat_theme "$1"

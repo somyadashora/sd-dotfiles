@@ -1,8 +1,9 @@
 # The shell layer on Linux and on a real Mac: lint, bash/zsh prompt parity,
 # and tests/shell-smoke.sh (install.sh into a throwaway HOME, interactive
 # bash + zsh driven through every prompt and cheatsheet, ~/.tmux.conf, the
-# monitoring scripts' one-shot modes). Minutes, not the Zephyr build's, but
-# still filtered: an nvim-only or keyboard-only push has nothing to test here.
+# monitoring scripts' one-shot modes, Claude Code's status line). Minutes,
+# not the Zephyr build's, but still filtered: an nvim-only or keyboard-only
+# push has nothing to test here.
 #
 # The macOS job is the point. It runs install.sh and the smoke test under
 # /bin/bash — Apple's bash 3.2, which nothing on a Linux box can stand in for
@@ -25,6 +26,7 @@ on:
       - 'vim/.vimrc'          # vim-cs reads it
       - 'herdr/config.toml'   # herdr-cs reads it
       - 'herdr/scripts/**'
+      - 'claude/**'
       - 'keyboard/keymap.txt' # sofle-cs prints it
       - 'install.sh'
       - 'installers/**'
@@ -44,6 +46,7 @@ on:
       - 'vim/.vimrc'          # vim-cs reads it
       - 'herdr/config.toml'   # herdr-cs reads it
       - 'herdr/scripts/**'
+      - 'claude/**'
       - 'keyboard/keymap.txt' # sofle-cs prints it
       - 'install.sh'
       - 'installers/**'
@@ -66,7 +69,7 @@ jobs:
         run: |
           # Every sh/bash script; zsh files are syntax-checked below instead.
           files=$(grep -rlE '^#!.*\b(ba|da)?sh\b|^# shellcheck shell=' \
-            install.sh installers bin tmux/scripts herdr/scripts tests nvim/scripts shell fzf \
+            install.sh installers bin tmux/scripts herdr/scripts claude tests nvim/scripts shell fzf \
             | grep -vE '\.(zsh|ps1)$')
           echo "$files"
           shellcheck -S warning $files
