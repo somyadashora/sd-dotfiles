@@ -21,6 +21,7 @@ lazygit/config.yml  → lazygit's config dir (`lazygit --print-config-dir`; macO
 ghostty/config      → ~/.config/ghostty/config  (macOS and Linux alike)
 herdr/config.toml   → ~/.config/herdr/config.toml
 herdr/spreader.yaml → ~/.config/herdr/plugins/config/herdr-spreader/config.yaml
+claude/statusline.sh → ~/.claude/statusline.sh  ($CLAUDE_CONFIG_DIR when set)
 sublime/            → ~/.config/sublime-text/Packages/User  (ST3 dir if that's what exists;
                       macOS: ~/Library/Application Support/Sublime Text/Packages/User)
 ```
@@ -33,8 +34,11 @@ shells, which never read `.bashrc`); `~/.zshenv` sets `skip_global_compinit=1`
 (Ubuntu's `/etc/zsh/zshrc` otherwise runs a second, un-`-i`'d compinit before
 ours — double the startup cost, and a y/n prompt in every shell when a
 completion dir is group-writable); and `~/.gitconfig` includes the alias and
-delta files. `--no-shell-rc` / `--no-gitconfig` skip those. A second run
-changes nothing (`tests/shell-smoke.sh` checks).
+delta files. Claude Code's `~/.claude/settings.json` gets a `statusLine`
+pointing at the linked script (see `## Claude Code status line`), which is
+JSON, not a marked block. `--no-shell-rc` / `--no-gitconfig` /
+`--no-claude-settings` skip those. A second run changes nothing
+(`tests/shell-smoke.sh` checks).
 
 ## Installation
 
@@ -209,7 +213,8 @@ no xterm-ghostty terminfo).
 tests/prompt-parity.sh          # 286 prompt renders: bash == zsh byte for byte (needs bash >= 4.4)
 tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then interactive bash + zsh,
                                 # login and not, driven by tests/smoke-probe.sh; .tmux.conf; the
-                                # monitoring scripts' one-shot modes. SMOKE_BASH=/bin/bash for 3.2
+                                # monitoring scripts' one-shot modes; the Claude status line through
+                                # its ~/.claude link, wide and narrow. SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
 ```
@@ -1020,6 +1025,81 @@ to `/dev/null`, and `--skip-herdr` gets the other tools installed meanwhile.
 popup. That alias's start pattern is `^`-anchored, because the popup binding's
 own command line contains the words "HERDR CHEATSHEET" and an unanchored range
 would restart there.
+
+## Claude Code status line (`claude/`)
+
+`claude/statusline.sh` is Claude Code's `statusLine` command: Claude Code runs
+it after each assistant message (debounced 300 ms) with the session as JSON on
+stdin, and every line it prints is a row under the input box. Two rows of
+prompt-tc capsules — model (+ effort, fast mode, agent, output style) ▶
+directory ▶ git (branch, `^ahead vbehind`, `+staged *modified ?untracked
+!conflicted` file counts, then the uncommitted `+added -removed` lines against
+HEAD); and context window (bar, %, tokens) ▶ session (cost, wall time, lines
+Claude wrote) ▶ plan rate limits (5h / 7d, with the reset countdown past 70%).
+
+**It is a third front end to the prompt engine**, beside bash and zsh: it
+sources `shell/theme.sh` + `shell/prompt.sh` (~2 ms) and defines the two
+per-front-end hooks itself — `__sd_color_escape` as raw SGR,
+`__sd_prompt_escape` as identity — so palettes, glyphs, `__sd_git_find`,
+`__sd_git_head_name`, the compact path and `__tc_colorize_flags` are the
+prompt's own, never copies. It finds the checkout by following the
+`~/.claude/statusline.sh` link with plain `readlink` in a loop (no `-f` on old
+BSD). The scheme comes from `SD_PROMPT_SCHEME`, which `__sd_set_scheme` and
+`__tc_set_scheme` now **export**, so a `claude` started from a shell inherits
+that shell's palette; `SD_STATUSLINE_SCHEME` overrides, and an unknown name
+falls back to `default`.
+
+**Git runs in the background, and that is load-bearing.** Claude Code cancels
+a run still going when the next update arrives, so a status line that waits on
+`git status` in a big repo never draws at all. The script starts a detached
+job (`GIT_OPTIONAL_LOCKS=0 git status --porcelain=2 --branch` + `git diff HEAD
+--numstat`, the latter `--cached` on an unborn branch) that writes one line to
+`${XDG_CACHE_HOME:-~/.cache}/sd-statusline/<root with / as %>`, and waits for
+it at most `SD_STATUSLINE_GIT_WAIT` tenths of a second (default 5) — an
+ordinary repo comes out fresh, a slow one draws the previous result (`…` when
+there is none yet). A refresh starts when there is no cache, when the
+transcript is newer than `<cache>.stamp` (a new message: Claude may have
+edited files), or after `SD_STATUSLINE_GIT_TTL` seconds (15). One job per repo:
+a `<cache>.lock` dir holding the job's pid, taken over when `kill -0` says the
+job is gone (killed with the run that started it). The job goes round again,
+up to three passes, while the transcript is newer than its own stamp, so a
+message landing mid-`git` is not left showing a stale count.
+`SD_GIT_PROMPT_UNTRACKED` is honoured, as in the prompt.
+
+- **Parsing**: jq (`@sh`, so the `eval` only ever assigns) → python3 `-I`
+  with the same quoting → bash regex for model, directory and context %.
+  Both real parsers are generated from ONE field list (`__sl_fields`), so they
+  cannot disagree. jq is not in any installer; macOS 15+ ships
+  `/usr/bin/jq` and python3 is near-universal.
+- **Width**: `LC_ALL=C` inside the script so `${#s}` counts bytes, minus UTF-8
+  continuation bytes = characters (every glyph here is one column); jq /
+  python / git get the caller's locale back explicitly. Control bytes are
+  stripped from every JSON string, so data can never draw escapes.
+- **Narrow panes**: the budget is `COLUMNS - 4` (Claude Code's own advice; it
+  sets `COLUMNS`). Each row is rebuilt at give-up levels 0–6 until it fits,
+  least useful first — row 1: extras, line delta, path → basename, counts →
+  prompt-tc's bare flags, long branch → 13 chars + `…`, directory; row 2:
+  countdowns, wall time, lines written, tokens + 7d, half the bar + cost, the
+  limits. Fits 40 columns.
+- **Context %** is Claude Code's own `context_window.used_percentage`, which
+  (since 2.1.336) is of the auto-compact window, not the model's full window.
+  It is null before the first reply and right after `/compact`; then the
+  script computes input tokens over the window size, else shows 0.
+- **Always exit 0**: a non-zero exit or empty output blanks the row. Without
+  `shell/` it prints `model  dir` uncoloured.
+
+**install.sh** links the script file-level (`~/.claude` is Claude Code's own
+state dir — sessions, history, credentials) and `ensure_claude_statusline`
+sets `statusLine` = `{type: command, command: "~/.claude/statusline.sh"}` (the
+absolute path when `CLAUDE_CONFIG_DIR` is set). A settings.json that already
+has a `statusLine` — this one or anyone's — is never touched; a missing or
+empty one is written; any other is merged with jq, else python3 (indent 2),
+and written back with `cat tmp > file` so a symlinked settings.json stays a
+link. No tool, or JSON that does not parse: it prints the line to add by hand.
+Windows' `install.ps1` does not link it (Claude Code would run it through Git
+Bash there; untested).
+
+Test by hand: `echo '{"model":{"display_name":"Opus"},"workspace":{"current_dir":"'"$PWD"'"},"context_window":{"used_percentage":42}}' | COLUMNS=80 claude/statusline.sh`.
 
 ## Critical tmux format rule
 
