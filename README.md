@@ -287,7 +287,10 @@ on `Ctrl+T` / `Alt+C` / `Ctrl+R` (history from every shell, live). Everything
 they share lives once in `shell/` and `fzf/fzf.sh`; `bash/` and `zsh/` hold
 only what is tied to readline or zle. zsh adds fish-style autosuggestions and
 syntax highlighting when the plugins are installed (the Linux, macOS and
-Termux installers all install them).
+Termux installers all install them). `EDITOR` and `VISUAL` are nvim (vim, then
+vi, where it isn't installed), so git commits, `Ctrl+X Ctrl+E`, herdr's
+scrollback key and Claude Code's `Ctrl+G` all open nvim; zsh still starts in
+emacs keys (`nvim-zsh` is the way into vi mode).
 
 ```bash
 prompt-sd [scheme]       # / prompt-tc / prompt-minimal / prompt-maximus
@@ -314,13 +317,15 @@ Code's input box, in the same palettes (it follows the scheme of the shell you
 started `claude` from; `SD_STATUSLINE_SCHEME` overrides it):
 
 ```
-( ✱ Opus · high ▶  ~/sd-dotfiles/nvim ▶  main ^1 +2 *3 ?1   +120 -14 )
+(  sv-lint fixes   reviewer ▶ ✱ Opus · high ▶  ~/sd-dotfiles/nvim ▶  main ^1 +2 *3 ?1   +120 -14 )
 ( ⏲ ▰▰▰▱▱▱▱▱▱▱ 31% 62k/200k ▶ $1.24   14m   +156 -23 ▶ ⏳ 5h 23% 7d 41% )
 ```
 
-Row 1 is the model (plus effort), the directory and git: branch, ahead/behind,
-staged / modified / untracked / conflicted files and the uncommitted line
-delta. Row 2 is the context window used, the session's cost, time and lines
+Row 1 is the session's name and agent (when it has them), the model (plus
+effort), the directory and git: branch, ahead/behind, staged / modified /
+untracked / conflicted files and the uncommitted line delta. In a narrow
+split the session name is the last thing to go, since it is what tells one
+Claude pane from another. Row 2 is the context window used, the session's cost, time and lines
 written, and the plan's rate limits. Git status runs in the background, so a
 big repo never stalls it; in a narrow pane it drops detail instead of
 wrapping. jq or python3 reads the JSON (without either it still shows model,

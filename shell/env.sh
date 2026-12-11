@@ -88,6 +88,21 @@ export PATH
 # default config location, it only reads this env var
 export RIPGREP_CONFIG_PATH="$DOTFILES_DIR/rg/ripgreprc"
 
+# Editor — nvim, for everything that opens one: git commit / rebase -i, bash's
+# Ctrl+X Ctrl+E and fc, less's v, crontab -e, herdr's prefix+e (scrollback),
+# Claude Code's Ctrl+G. VISUAL as well, since git, less and bash read it
+# first. The first of nvim / vim / vi that is installed (graceful degradation:
+# an EDITOR that is not on PATH breaks every one of those); none of them, and
+# whatever was set before stays. zsh would read "vi" in the name as a request
+# for vi keys; .zshrc's explicit `bindkey -e` is what keeps emacs keys.
+for __sd_ed in nvim vim vi; do
+  if command -v "$__sd_ed" >/dev/null 2>&1; then
+    export EDITOR="$__sd_ed" VISUAL="$__sd_ed"
+    break
+  fi
+done
+unset __sd_ed
+
 # Pager — delta only where it exists: a PAGER that is not on PATH breaks man,
 # git's fallback and anything else that pages (graceful-degradation rule).
 command -v delta >/dev/null 2>&1 && export PAGER=delta

@@ -8,12 +8,13 @@
 #  box. install.sh links it to ~/.claude/statusline.sh and points settings.json's
 #  statusLine at it.
 #
-#    ( ✱ Opus · high ▶  ~/sd-dotfiles/nvim ▶  main ^1 +2 *3 ?1   +120 -14 )
+#    (  statusline work   reviewer ▶ ✱ Opus · high ▶  ~/sd-dotfiles ▶  main *3 ?1   +120 -14 )
 #    ( ⏲ ▰▰▰▱▱▱▱▱▱▱ 31% 62k/200k ▶ $1.24   14m   +156 -23 ▶ ⏳ 5h 23% 7d 41% )
 #
-#  Line 1: model (+ effort, fast mode, agent, output style) · directory · git —
-#  branch, ^ahead vbehind, +staged *modified ?untracked !conflicted FILES, then
-#  the uncommitted line delta against HEAD. Line 2: context used (of the
+#  Line 1: session name and agent (when there are any) · model (+ effort, fast
+#  mode, output style) · directory · git — branch, ^ahead vbehind, +staged
+#  *modified ?untracked !conflicted FILES, then the uncommitted line delta
+#  against HEAD. Line 2: context used (of the
 #  auto-compact window, as Claude Code reports it) · session cost, wall time,
 #  lines Claude wrote · plan rate limits, when Claude Code sends them.
 #
@@ -50,6 +51,12 @@ __sl_lc=${LC_ALL-}
 LC_ALL=C
 __sl_ctl=$'[\001-\037\177]'   # control bytes: never let data draw escapes
 __sl_cont=$'[\200-\277]'      # UTF-8 continuation bytes: not a column each
+# Lead bytes of characters that take TWO columns: U+3000-U+D7FF (CJK, kana,
+# Hangul) and U+10000-U+3FFFF (emoji). A heuristic by design — every glyph
+# this script draws itself is one column, so it only ever touches data (a
+# session renamed with an emoji, a directory in Japanese).
+__sl_wide=$'[\343-\355\360]'
+__sl_narrow=$'[!\343-\355\360]'
 
 # ── where the repo is ────────────────────────────────────────────────────────
 # Follow the ~/.claude/statusline.sh symlink back to the checkout. readlink
@@ -70,7 +77,8 @@ IFS= read -r -d '' __sl_json || :
 
 # One field per line: shell variable (j_<name>) and JSON path. Both parsers
 # below are generated from this list, so they cannot disagree.
-__sl_fields='model model.display_name
+__sl_fields='session session_name
+model model.display_name
 model_id model.id
 dir workspace.current_dir
 cwd cwd
@@ -151,7 +159,7 @@ __sl_parse
 j_model=${j_model:-${j_model_id:-Claude}}
 j_dir=${j_dir:-$j_cwd}
 j_wt=${j_wt:-$j_wt2}
-j_model=${j_model//$__sl_ctl/} j_effort=${j_effort//$__sl_ctl/}
+j_model=${j_model//$__sl_ctl/} j_effort=${j_effort//$__sl_ctl/} j_session=${j_session//$__sl_ctl/}
 j_agent=${j_agent//$__sl_ctl/} j_style=${j_style//$__sl_ctl/} j_wt=${j_wt//$__sl_ctl/}
 
 # ── the prompt engine ────────────────────────────────────────────────────────
@@ -173,8 +181,10 @@ __tc_set_scheme "${SD_STATUSLINE_SCHEME:-${SD_PROMPT_SCHEME:-default}}" 2>/dev/n
 #   U+F069 asterisk (model) · U+F0E4 tachometer (context) · U+F0D0 magic (lines
 #   Claude wrote) · U+F121 code (uncommitted line delta) · U+F252 hourglass
 #   (rate limits) · U+F09B github (PR) · U+F126 code-fork (worktree) · U+F0E7
-#   bolt (fast mode) · U+F21B user-secret (agent) · U+25B0/U+25B1 bar cells
+#   bolt (fast mode) · U+F21B user-secret (agent) · U+F086 comments (session
+#   name) · U+25B0/U+25B1 bar cells
 __sl_MODEL=$'\xef\x81\xa9'  __sl_CTX=$'\xef\x83\xa4'   __sl_MAGIC=$'\xef\x83\x90'
+__sl_SESSION=$'\xef\x82\x86'
 __sl_CODE=$'\xef\x84\xa1'   __sl_LIMIT=$'\xef\x89\x92' __sl_PR=$'\xef\x82\x9b'
 __sl_FORK=$'\xef\x84\xa6'   __sl_FAST=$'\xef\x83\xa7'  __sl_AGENT=$'\xef\x88\x9b'
 __sl_FULL=$'\xe2\x96\xb0'   __sl_EMPTY=$'\xe2\x96\xb1'
@@ -210,6 +220,29 @@ __sl_dur() {
   elif (( s < 3600 )); then __sl_v="$((s / 60))m"
   else printf -v __sl_v '%dh%02dm' $((s / 3600)) $((s % 3600 / 60)); fi
 }
+# Columns $1 takes, into __sl_v: a column per character, two per wide one.
+__sl_width() {
+  local p=${1//$__sl_cont/} w
+  w=${p//$__sl_narrow/}
+  __sl_v=$(( ${#p} + ${#w} ))
+}
+# $1 cut to at most $2 columns, ending in … when cut, into __sl_v. Walks
+# whole characters: a byte cut (this shell is LC_ALL=C) could split one.
+__sl_cut() {
+  local s=$1 max=$2 out="" w=0 cw i=0 j n=${#1}
+  __sl_width "$s"
+  (( __sl_v <= max )) && { __sl_v=$s; return 0; }
+  while (( i < n )); do
+    j=$((i + 1))
+    # shellcheck disable=SC2053,SC2254  # both ARE patterns: byte classes
+    while (( j < n )) && [[ ${s:j:1} == $__sl_cont ]]; do j=$((j + 1)); done
+    # shellcheck disable=SC2254
+    case ${s:i:1} in $__sl_wide) cw=2 ;; *) cw=1 ;; esac
+    (( w + cw > max - 1 )) && break
+    out+=${s:i:j-i} w=$((w + cw)) i=$j
+  done
+  __sl_v="$out…"
+}
 # The colour for a fill level: calm under half, warm under 80%, then red.
 __sl_level_fg() {
   if (( $1 >= 80 )); then __sl_v=$__tc_fg_red
@@ -220,14 +253,14 @@ __sl_level_fg() {
 # A capsule line is built segment by segment: __sl_put COLOR TEXT appends to
 # the segment being built, __sl_seg closes it. Segments alternate between the
 # two pills; __sl_capsule joins them with prompt-tc's caps and arrows. Widths
-# are counted on the plain text, one column per character.
+# are counted on the plain text (__sl_width).
 __sl_cur="" __sl_curp=""
 __sl_put() { __sl_cur+="$1$2"; __sl_curp+=$2; }
 __sl_seg() {
-  local plain=${__sl_curp//$__sl_cont/}
   if [[ -n $__sl_cur ]]; then
+    __sl_width "$__sl_curp"
     __sl_txt[${#__sl_txt[@]}]=$__sl_cur
-    __sl_wid[${#__sl_wid[@]}]=${#plain}
+    __sl_wid[${#__sl_wid[@]}]=$__sl_v
   fi
   __sl_cur="" __sl_curp=""
 }
@@ -363,25 +396,38 @@ __sl_git_status() {
   __sl_git_read "$cache"
 }
 
-# ── line 1: model ▶ directory ▶ git ───────────────────────────────────────────
-# $1 = how much to give up: 1 the extras, 2 the line delta, 3 the path (to
-# its last component), 4 the counts (prompt-tc's bare flags instead), 5 a
-# long branch name's tail, 6 the directory.
+# ── line 1: session ▶ model ▶ directory ▶ git ─────────────────────────────────
+# $1 = how much to give up: 1 the extras, 2 the line delta, 3 the session and
+# agent names' tails, 4 the path (to its last component), 5 the counts
+# (prompt-tc's bare flags instead), 6 a long branch name's tail, 7 the
+# directory, 8 the agent, 9 the session name. The session goes last: in a
+# narrow split it is what tells one Claude pane from the next.
 __sl_line1() {
-  local lvl=$1 f dirty branch=$__sl_branch
+  local lvl=$1 f dirty branch=$__sl_branch_long sep=""
   __sl_txt=() __sl_wid=()
+
+  # Which conversation this is — the name Claude gave it or /rename — and the
+  # agent it runs as: what tells one Claude pane from the next.
+  if [[ -n $__sl_sess_long ]] && (( lvl < 9 )); then
+    if (( lvl < 3 )); then f=$__sl_sess_long; else f=$__sl_sess_short; fi
+    __sl_put "$__tc_fg_blue" "$__sl_SESSION  $f"; sep="  "
+  fi
+  if [[ -n $__sl_agent_long ]] && (( lvl < 8 )); then
+    if (( lvl < 3 )); then f=$__sl_agent_long; else f=$__sl_agent_short; fi
+    __sl_put "$__tc_fg_peach" "$sep$__sl_AGENT  $f"
+  fi
+  __sl_seg
 
   __sl_put "$__tc_fg_mauve" "$__sl_MODEL  $j_model"
   if (( lvl < 1 )); then
     [[ -n $j_effort ]] && __sl_put "$__tc_fg_gray" " · $j_effort"
     [[ $j_fast == true ]] && __sl_put "$__tc_fg_peach" " $__sl_FAST"
-    [[ -n $j_agent ]] && __sl_put "$__tc_fg_blue" "  $__sl_AGENT $j_agent"
     [[ -n $j_style && $j_style != default ]] && __sl_put "$__tc_fg_gray" "  $j_style"
   fi
   __sl_seg
 
-  if [[ -n $__sl_path ]] && (( lvl < 6 )); then
-    if (( lvl < 3 )); then
+  if [[ -n $__sl_path ]] && (( lvl < 7 )); then
+    if (( lvl < 4 )); then
       __sl_put "$__tc_fg_green" "$__tc_DIR  $__sl_path"
     else
       __sl_put "$__tc_fg_green" "$__tc_DIR  $__sl_base"
@@ -392,9 +438,7 @@ __sl_line1() {
   (( __sl_git )) || return 0
   dirty=$((__sl_g_s + __sl_g_m + __sl_g_u + __sl_g_c))
   if (( __sl_g_pending || dirty )); then f=$__tc_fg_teal; else f=$__tc_fg_pink; fi
-  if (( lvl >= 5 && ${#branch} > 14 )); then
-    branch=${branch:0:13}…
-  fi
+  (( lvl >= 6 )) && branch=$__sl_branch_short
   __sl_put "$f" "$__tc_GIT $branch"
   if (( lvl < 1 )); then
     [[ -n $j_wt ]] && __sl_put "$__tc_fg_gray" "  $__sl_FORK $j_wt"
@@ -402,7 +446,7 @@ __sl_line1() {
   fi
   if (( __sl_g_pending )); then
     __sl_put "$f" "  …"
-  elif (( lvl < 4 )); then
+  elif (( lvl < 5 )); then
     f=""
     (( __sl_g_ah )) && { __sl_put "$__tc_fg_sky" " ^$__sl_g_ah"; f=1; }
     (( __sl_g_be )) && { __sl_put "$__tc_fg_mauve" " v$__sl_g_be"; f=1; }
@@ -488,6 +532,22 @@ __sl_line2() {
 
 # ── values ───────────────────────────────────────────────────────────────────
 __sl_git_status
+__sl_branch_long="" __sl_branch_short=""
+if (( __sl_git )); then
+  __sl_cut "$__sl_branch" 40; __sl_branch_long=$__sl_v
+  __sl_cut "$__sl_branch" 14; __sl_branch_short=$__sl_v
+fi
+# Session and agent names are free text (AI titles run long): two cut
+# lengths each.
+__sl_sess_long="" __sl_sess_short="" __sl_agent_long="" __sl_agent_short=""
+if [[ -n $j_session ]]; then
+  __sl_cut "$j_session" 28; __sl_sess_long=$__sl_v
+  __sl_cut "$j_session" 14; __sl_sess_short=$__sl_v
+fi
+if [[ -n $j_agent ]]; then
+  __sl_cut "$j_agent" 20; __sl_agent_long=$__sl_v
+  __sl_cut "$j_agent" 12; __sl_agent_short=$__sl_v
+fi
 
 __sl_path="" __sl_base=""
 if [[ -n $j_dir ]] && cd -- "$j_dir" 2>/dev/null; then
@@ -549,7 +609,7 @@ fi
 __sl_budget=$(( ${COLUMNS:-0} - 4 ))
 (( ${COLUMNS:-0} > 0 )) || __sl_budget=100000
 
-for __sl_lvl in 0 1 2 3 4 5 6; do
+for __sl_lvl in 0 1 2 3 4 5 6 7 8 9; do
   __sl_line1 "$__sl_lvl"; __sl_capsule
   (( __sl_outw <= __sl_budget )) && break
 done

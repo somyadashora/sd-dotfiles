@@ -1031,8 +1031,9 @@ would restart there.
 `claude/statusline.sh` is Claude Code's `statusLine` command: Claude Code runs
 it after each assistant message (debounced 300 ms) with the session as JSON on
 stdin, and every line it prints is a row under the input box. Two rows of
-prompt-tc capsules — model (+ effort, fast mode, agent, output style) ▶
-directory ▶ git (branch, `^ahead vbehind`, `+staged *modified ?untracked
+prompt-tc capsules — session name + agent (when Claude Code sends them) ▶
+model (+ effort, fast mode, output style) ▶ directory ▶ git (branch,
+`^ahead vbehind`, `+staged *modified ?untracked
 !conflicted` file counts, then the uncommitted `+added -removed` lines against
 HEAD); and context window (bar, %, tokens) ▶ session (cost, wall time, lines
 Claude wrote) ▶ plan rate limits (5h / 7d, with the reset countdown past 70%).
@@ -1072,15 +1073,27 @@ message landing mid-`git` is not left showing a stale count.
   cannot disagree. jq is not in any installer; macOS 15+ ships
   `/usr/bin/jq` and python3 is near-universal.
 - **Width**: `LC_ALL=C` inside the script so `${#s}` counts bytes, minus UTF-8
-  continuation bytes = characters (every glyph here is one column); jq /
-  python / git get the caller's locale back explicitly. Control bytes are
-  stripped from every JSON string, so data can never draw escapes.
+  continuation bytes = characters; jq / python / git get the caller's locale
+  back explicitly. Every glyph the script draws is one column, but data is
+  not — a session renamed with an emoji, a directory in Japanese — so
+  `__sl_width` counts characters whose lead byte is `E3`–`ED` (U+3000–U+D7FF:
+  CJK, kana, Hangul) or `F0` (U+10000+: emoji) as two, which is a heuristic
+  but never touches our own glyphs (Nerd Font PUA is `EE`/`EF`/`F3`).
+  `__sl_cut` shortens free text (session, agent, branch) to N columns by
+  walking whole characters, since a byte cut in this locale could split one.
+  Control bytes are stripped from every JSON string, so data can never draw
+  escapes.
 - **Narrow panes**: the budget is `COLUMNS - 4` (Claude Code's own advice; it
-  sets `COLUMNS`). Each row is rebuilt at give-up levels 0–6 until it fits,
-  least useful first — row 1: extras, line delta, path → basename, counts →
-  prompt-tc's bare flags, long branch → 13 chars + `…`, directory; row 2:
-  countdowns, wall time, lines written, tokens + 7d, half the bar + cost, the
-  limits. Fits 40 columns.
+  sets `COLUMNS`). Each row is rebuilt at give-up levels until it fits, least
+  useful first — row 1 (0–9): extras, line delta, session → 14 cols and agent
+  → 12, path → basename, counts → prompt-tc's bare flags, long branch → 14
+  cols, directory, agent, session name. The session goes LAST: in a narrow
+  tmux/herdr split it is what tells one Claude pane from the next. Row 2
+  (0–6): countdowns, wall time, lines written, tokens + 7d, half the bar +
+  cost, the limits. Fits 40 columns.
+- **Session name** is `session_name`: absent until Claude titles the
+  conversation or you `/rename` it (or start with `--name`). The agent is
+  `agent.name`, present with `--agent` or agent settings.
 - **Context %** is Claude Code's own `context_window.used_percentage`, which
   (since 2.1.336) is of the auto-compact window, not the model's full window.
   It is null before the first reply and right after `/compact`; then the
@@ -1116,7 +1129,7 @@ written once, to the subset both run identically (no arrays; no `local path`,
 
 | file | what |
 |---|---|
-| `shell/env.sh` | `SD_OS`, PATH (Homebrew on macOS, `~/.local/bin`, the repo's `bin/`), `RIPGREP_CONFIG_PATH`, `PAGER` — every shell, interactive or not; prints nothing |
+| `shell/env.sh` | `SD_OS`, PATH (Homebrew on macOS, `~/.local/bin`, the repo's `bin/`), `EDITOR`/`VISUAL` (first of nvim / vim / vi installed), `RIPGREP_CONFIG_PATH`, `PAGER` — every shell, interactive or not; prints nothing |
 | `shell/theme.sh` | the seven palettes, and the helpers that make bat + fzf follow the active scheme |
 | `shell/prompt.sh` | the prompt engine: cached async git segment, compact path, the sd / tc / minimal / maximus layouts |
 | `shell/aliases.sh` | every alias and cheatsheet command |
