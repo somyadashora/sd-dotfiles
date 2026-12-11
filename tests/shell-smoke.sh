@@ -201,7 +201,8 @@ echo "== claude statusline"
 # Through the ~/.claude link, as Claude Code runs it: the script has to find
 # the checkout (and shell/) from there. A long git wait, so the background
 # refresh is done before the temp dir is removed.
-sl_json='{"model":{"display_name":"Opus"},"workspace":{"current_dir":"'"$repo"'"},
+sl_json='{"session_name":"smoke session","agent":{"name":"reviewer"},
+ "model":{"display_name":"Opus"},"workspace":{"current_dir":"'"$repo"'"},
  "context_window":{"used_percentage":42,"total_input_tokens":84000,"context_window_size":200000},
  "cost":{"total_cost_usd":1.5,"total_duration_ms":840000,"total_lines_added":12,"total_lines_removed":3},
  "rate_limits":{"five_hour":{"used_percentage":23}}}'
@@ -223,8 +224,9 @@ EOF
 statusline 200
 if [ -s "$work/sl.err" ]; then
   fail "statusline: stderr"; show_err "$work/sl.err"
-elif printf '%s\n' "$sl_out" | grep -q 'Opus.*sd-dotfiles' && printf '%s\n' "$sl_out" | grep -q '42% 84k/200k'; then
-  pass "statusline: model, directory, context ($(printf '%s\n' "$sl_out" | wc -l | tr -d ' ') lines)"
+elif printf '%s\n' "$sl_out" | grep -q 'smoke session.*reviewer.*Opus.*sd-dotfiles' &&
+     printf '%s\n' "$sl_out" | grep -q '42% 84k/200k'; then
+  pass "statusline: session, agent, model, directory, context ($(printf '%s\n' "$sl_out" | wc -l | tr -d ' ') lines)"
 else
   fail "statusline: unexpected output"; printf '%s\n' "$sl_out" | sed 's/^/      | /'
 fi

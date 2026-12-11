@@ -23,7 +23,7 @@ source "$DOTFILES_DIR/shell/env.sh"
 zmodload zsh/datetime 2>/dev/null
 
 # Emacs keys, explicitly: zsh picks vi mode by itself when $EDITOR or $VISUAL
-# contains "vi" — and nvim-zsh exports EDITOR=nvim, so every child zsh would
+# contains "vi" — and shell/env.sh exports EDITOR=nvim, so every zsh would
 # otherwise start in vi mode with no pill. nvim-zsh is the way into vi mode.
 bindkey -e
 

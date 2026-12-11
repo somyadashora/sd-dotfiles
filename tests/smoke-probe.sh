@@ -34,6 +34,24 @@ __smoke_if "DOTFILES_DIR set by the rc block (${DOTFILES_DIR:-unset})" \
 case ":$PATH:" in *":$DOTFILES_DIR/bin:"*) __smoke_say 0 "repo bin/ on PATH" ;; *) __smoke_say 1 "repo bin/ on PATH" ;; esac
 __smoke_if "HISTFILE set" test -n "${HISTFILE:-}"
 __smoke_if "RIPGREP_CONFIG_PATH points at rg/ripgreprc" test -f "${RIPGREP_CONFIG_PATH:-/nonexistent}"
+# EDITOR / VISUAL: the first of nvim, vim, vi that is installed.
+__smoke_ed=""
+for __smoke_e in nvim vim vi; do
+  command -v "$__smoke_e" >/dev/null 2>&1 && { __smoke_ed=$__smoke_e; break; }
+done
+if [ -n "$__smoke_ed" ]; then
+  case "${EDITOR:-}|${VISUAL:-}" in
+    "$__smoke_ed|$__smoke_ed") __smoke_say 0 "EDITOR and VISUAL are $__smoke_ed" ;;
+    *) __smoke_say 1 "EDITOR and VISUAL are $__smoke_ed (got: ${EDITOR:-unset} / ${VISUAL:-unset})" ;;
+  esac
+fi
+# ...and zsh still starts in emacs keys, though "nvim" contains "vi".
+if [ -n "${ZSH_VERSION:-}" ]; then
+  case "$(bindkey -lL main 2>/dev/null)" in
+    *emacs*) __smoke_say 0 "zsh starts in emacs keys (EDITOR=${EDITOR:-unset})" ;;
+    *) __smoke_say 1 "zsh starts in emacs keys (got: $(bindkey -lL main 2>/dev/null))" ;;
+  esac
+fi
 
 # A plain directory to sit in, so the prompt has a known path and no git work.
 __smoke_dir="$HOME/smoke-dir"
