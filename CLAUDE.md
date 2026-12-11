@@ -890,7 +890,13 @@ they would retake `prefix+hjkl` and clash with the tab keys. Likewise
 `reload_config` takes `prefix+r` (tmux) and stock herdr's `resize_mode` moves
 off it to `prefix+shift+r`. `split_vertical` is `prefix+|`: single punctuation
 chars parse literally, and there is **no `pipe` key name** (`minus`, `comma`,
-`ampersand`, `period`, `slash` do exist).
+`ampersand`, `period`, `slash` do exist). `last_pane` is tmux's `prefix+;`
+(`prefix+semicolon`); herdr ships it unbound, and it is the general "jump
+back": it remembers the previously focused pane session-wide, so it also
+undoes a jump to another tab or workspace (an agent, a click, `prefix+3`), and
+a second press returns. herdr has no last-tab action. To drive herdr keys from
+a test through tmux `send-keys`, pass `'\;'`: a bare `;` is tmux's command
+separator and never reaches the pane.
 
 `[[keys.command]]` entries run through a shell that has **not** sourced
 `.bash_aliases`, so each one is self-contained — no aliases, no `$DOTFILES_DIR`.
@@ -967,7 +973,18 @@ else.
 - **herdr-navigator** (`prefix+f`) — fuzzy jump over workspaces/agents/sessions.
   The tmux-fzf analogue, so it keeps tmux's `prefix+f`. Builds with cargo.
 - **herdr-nvim** (`prefix+alt+n`) — nvim sidebar in the workspace; also
-  linkifies file paths agents print. Prebuilt binary.
+  linkifies file paths agents print. Prebuilt binary. It has a second, nvim
+  half — annotate lines, then paste or submit them to the agent
+  (`<leader>ac`/`al`/`as`/`aS`, `:Herdr`) — which is the lazy spec
+  `nvim/lua/somya/plugins/herdr-nvim.lua`, loaded only when `$HERDR_TAB_ID` is
+  set (every herdr pane has it) on nvim >= 0.10; its `tag` is bumped together
+  with the installers' pin. The sidebar is a headless nvim running the user's
+  OWN config, which then calls `require('herdr-nvim').setup()` a second time on
+  VimEnter, and `setup()` warns once for every map it finds taken. Hence the
+  spec's `lazy = false` + `keymaps = false` with the maps in `keys`: our
+  `setup()` runs first, the second inherits `keymaps = false` and only
+  re-registers `:Herdr`. The README's plain `opts = {}` opens every sidebar
+  with five "not overriding existing map" warnings.
 - **reviewr** (`prefix+alt+r`) — review an agent's diff and send line comments
   back to it; the herdr-side companion to `ai/skills/sd-code-review`. Prebuilt
   binary, but its installer needs `curl >= 7.71` (`--retry-all-errors`).

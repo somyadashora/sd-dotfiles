@@ -27,6 +27,10 @@
 #   Ctrl+b + z              - Zoom / unzoom pane
 #   Ctrl+b + Shift+r        - Resize mode (arrows/hjkl resize, Esc exits)
 #   Ctrl+b + Shift+p        - Rename pane
+#   Ctrl+b + ;              - Back to the pane you were in before (tmux's
+#                             last-pane). Crosses tabs and workspaces, so it is
+#                             the way back after any jump: an agent, a click,
+#                             Ctrl+b + 3, the navigator
 #
 # WORKSPACES (herdr-only — a project/repo context holding its own tabs):
 #   Ctrl+b + w              - Workspace picker
@@ -92,6 +96,11 @@
 #                             open it in that sidebar
 #     Ctrl+click a path     - Any file path an agent prints is a link into the
 #                             sidebar (also handles agents' file:// links)
+#     In any nvim in herdr (sidebar or a pane of your own), notes for the agent:
+#     Space a c             -   comment this line (in visual mode: the selection)
+#     Space a l             -   list the comments (Enter edits, d deletes)
+#     Space a s / a S       -   paste them into the agent's input / and submit
+#                             (:Herdr comment|list|send|submit does the same)
 #
 #   reviewr — review the diff an agent just wrote, next to the chat, and send
 #   line comments straight back to it. The herdr-side companion to this repo's
@@ -276,6 +285,10 @@ focus_pane_left = "prefix+left"
 focus_pane_down = "prefix+down"
 focus_pane_up = "prefix+up"
 focus_pane_right = "prefix+right"
+# tmux's prefix+; (last-pane). herdr ships the action unbound. It remembers the
+# previously focused pane anywhere in the session, so it also undoes a jump to
+# another tab or workspace; herdr has no last-tab action to pair it with.
+last_pane = "prefix+semicolon"
 
 # --- agents ----------------------------------------------------------------
 # herdr ships next_agent / previous_agent / focus_agent UNBOUND, so out of the
