@@ -29,6 +29,7 @@ return {
       { "gl", group = "Peek" }, -- glance.nvim gld/glr/gli/glt (non-leader)
       { "<leader>A", group = "Align" },
       { "<leader>S", group = "Spell" },
+      { "<leader>a", group = "Agent notes" }, -- herdr-nvim (inside herdr only)
       { "<leader>T", group = "Tabs" },
       { "<leader>b", group = "Buffers" },
       { "<leader>bc", group = "Close buffers" }, -- nested under Buffers
