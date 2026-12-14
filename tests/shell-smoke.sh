@@ -224,9 +224,9 @@ EOF
 statusline 200
 if [ -s "$work/sl.err" ]; then
   fail "statusline: stderr"; show_err "$work/sl.err"
-elif printf '%s\n' "$sl_out" | grep -q 'smoke session.*reviewer.*Opus.*sd-dotfiles' &&
-     printf '%s\n' "$sl_out" | grep -q '42% 84k/200k'; then
-  pass "statusline: session, agent, model, directory, context ($(printf '%s\n' "$sl_out" | wc -l | tr -d ' ') lines)"
+elif printf '%s\n' "$sl_out" | sed -n 1p | grep -q 'reviewer.*Opus.*sd-dotfiles' &&
+     printf '%s\n' "$sl_out" | sed -n 2p | grep -q 'smoke session.*42% 84k/200k'; then
+  pass "statusline: agent, model, directory / session, context ($(printf '%s\n' "$sl_out" | wc -l | tr -d ' ') lines)"
 else
   fail "statusline: unexpected output"; printf '%s\n' "$sl_out" | sed 's/^/      | /'
 fi
@@ -241,8 +241,10 @@ else
 fi
 for cols in 80 60 40; do
   statusline "$cols"
-  if [ "$sl_w" -le $((cols - 4)) ] && printf '%s\n' "$sl_out" | grep -q 'Opus'; then
-    pass "statusline: fits COLUMNS=$cols (widest line $sl_w)"
+  # The session name is the last thing row 2 gives up: still there at 40.
+  if [ "$sl_w" -le $((cols - 4)) ] && printf '%s\n' "$sl_out" | grep -q 'Opus' &&
+     printf '%s\n' "$sl_out" | sed -n 2p | grep -q 'smoke session'; then
+    pass "statusline: fits COLUMNS=$cols (widest line $sl_w), session name kept"
   else
     fail "statusline: widest line $sl_w at COLUMNS=$cols"; printf '%s\n' "$sl_out" | sed 's/^/      | /'
   fi

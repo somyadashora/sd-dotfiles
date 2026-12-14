@@ -1031,12 +1031,12 @@ would restart there.
 `claude/statusline.sh` is Claude Code's `statusLine` command: Claude Code runs
 it after each assistant message (debounced 300 ms) with the session as JSON on
 stdin, and every line it prints is a row under the input box. Two rows of
-prompt-tc capsules — session name + agent (when Claude Code sends them) ▶
-model (+ effort, fast mode, output style) ▶ directory ▶ git (branch,
-`^ahead vbehind`, `+staged *modified ?untracked
-!conflicted` file counts, then the uncommitted `+added -removed` lines against
-HEAD); and context window (bar, %, tokens) ▶ session (cost, wall time, lines
-Claude wrote) ▶ plan rate limits (5h / 7d, with the reset countdown past 70%).
+prompt-tc capsules — agent (when Claude Code sends one) ▶ model (+ effort,
+fast mode, output style) ▶ directory ▶ git (branch, `^ahead vbehind`,
+`+staged *modified ?untracked !conflicted` file counts, then the uncommitted
+`+added -removed` lines against HEAD); and session name (when there is one) ▶
+context window (bar, %, tokens) ▶ session (cost, wall time, lines Claude
+wrote) ▶ plan rate limits (5h / 7d, with the reset countdown past 70%).
 
 **It is a third front end to the prompt engine**, beside bash and zsh: it
 sources `shell/theme.sh` + `shell/prompt.sh` (~2 ms) and defines the two
@@ -1085,12 +1085,12 @@ message landing mid-`git` is not left showing a stale count.
   escapes.
 - **Narrow panes**: the budget is `COLUMNS - 4` (Claude Code's own advice; it
   sets `COLUMNS`). Each row is rebuilt at give-up levels until it fits, least
-  useful first — row 1 (0–9): extras, line delta, session → 14 cols and agent
-  → 12, path → basename, counts → prompt-tc's bare flags, long branch → 14
-  cols, directory, agent, session name. The session goes LAST: in a narrow
-  tmux/herdr split it is what tells one Claude pane from the next. Row 2
-  (0–6): countdowns, wall time, lines written, tokens + 7d, half the bar +
-  cost, the limits. Fits 40 columns.
+  useful first — row 1 (0–8): extras, line delta, agent → 12 cols, path →
+  basename, counts → prompt-tc's bare flags, long branch → 14 cols,
+  directory, agent. Row 2 (0–8): countdowns, wall time, lines written,
+  session name → 14 cols, tokens + 7d, half the bar + cost, the limits,
+  session name. The session name goes LAST: in a narrow tmux/herdr split it
+  is what tells one Claude pane from the next. Fits 40 columns.
 - **Session name** is `session_name`: absent until Claude titles the
   conversation or you `/rename` it (or start with `--name`). The agent is
   `agent.name`, present with `--agent` or agent settings.
