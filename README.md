@@ -95,6 +95,7 @@ lazygit/config.yml  → lazygit's config dir (macOS: ~/Library/Application Suppo
 ghostty/config      → ~/.config/ghostty/config
 herdr/config.toml   → ~/.config/herdr/config.toml
 claude/statusline.sh → ~/.claude/statusline.sh
+claude/themes/*.json → ~/.claude/themes/  (one link per theme)
 sublime/            → Sublime Text's Packages/User
 ```
 
@@ -331,6 +332,21 @@ big repo never stalls it; in a narrow pane it drops detail instead of
 wrapping. jq or python3 reads the JSON (without either it still shows model,
 directory, git and context).
 
+### Claude Code themes
+
+Claude Code's own UI gets a theme per prompt scheme: **SD Default**, **SD
+Catppuccin**, **SD Monokai Pro**, **SD Tokyonight**, **SD Material**, **SD
+Kanagawa** and **SD Cyberdream**. Pick one with `/theme` (they are listed
+after the built-in ones, marked `custom`). Each recolours the spinner and
+assistant accent (the scheme's mauve/purple), body and hint text, the input
+box and mode borders, success / error / warning, diffs and the transcript's
+message backgrounds, the usage meter, and the subagent and ultrathink colours.
+`claude/gen-themes` writes the files from one palette table, blending the
+shimmer, diff and background shades, and checks each palette's contrast;
+edit the table, run it, commit both (`claude/gen-themes --check` is in the
+smoke test). These are terminal themes: the Claude desktop and mobile apps
+draw their own colours.
+
 ---
 
 ## Repo layout
@@ -350,7 +366,9 @@ tmux/
   scripts/                      # status-bar widgets (Linux + macOS)
 shell/                          # bash ∩ zsh: env.sh prompt.sh theme.sh aliases.sh
 bash/  zsh/  fzf/               # each shell's own half, fzf config
-claude/statusline.sh            # Claude Code status line (prompt-tc capsules)
+claude/
+  statusline.sh                 # Claude Code status line (prompt-tc capsules)
+  themes/  gen-themes           # Claude Code /theme themes, one per prompt scheme
 ghostty/config                  # terminal config
 herdr/
   config.toml                   # keys mirror tmux; cheatsheet block at the top

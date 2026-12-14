@@ -249,6 +249,16 @@ create_symlink "$DOTFILES_DIR/claude/statusline.sh" "$CLAUDE_DIR/statusline.sh"
 if [ "$DO_CLAUDE" = 1 ]; then
     ensure_claude_statusline
 fi
+# Claude Code's terminal themes: one per prompt scheme (claude/themes/sd-*.json,
+# written by claude/gen-themes). Claude Code lists every file in its themes
+# directory in /theme. Linked file by file, so a theme made with /theme's
+# "New custom theme…" stays in that directory and out of the repo. Picking one
+# is left to /theme.
+mkdir -p "$CLAUDE_DIR/themes"
+for theme in "$DOTFILES_DIR"/claude/themes/*.json; do
+    [ -e "$theme" ] || continue
+    create_symlink "$theme" "$CLAUDE_DIR/themes/${theme##*/}"
+done
 
 # Sublime Text configuration: the whole sublime/ dir becomes Packages/User,
 # so settings edited inside Sublime land straight in the repo. Machine-local
