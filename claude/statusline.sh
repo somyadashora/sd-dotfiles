@@ -8,13 +8,13 @@
 #  box. install.sh links it to ~/.claude/statusline.sh and points settings.json's
 #  statusLine at it.
 #
-#    (  statusline work   reviewer ▶ ✱ Opus · high ▶  ~/sd-dotfiles ▶  main *3 ?1   +120 -14 )
-#    ( ⏲ ▰▰▰▱▱▱▱▱▱▱ 31% 62k/200k ▶ $1.24   14m   +156 -23 ▶ ⏳ 5h 23% 7d 41% )
+#    (  reviewer ▶ ✱ Opus · high ▶  ~/sd-dotfiles ▶  main *3 ?1   +120 -14 )
+#    (  statusline work ▶ ⏲ ▰▰▰▱▱▱▱▱▱▱ 31% 62k/200k ▶ $1.24   14m   +156 -23 ▶ ⏳ 5h 23% 7d 41% )
 #
-#  Line 1: session name and agent (when there are any) · model (+ effort, fast
-#  mode, output style) · directory · git — branch, ^ahead vbehind, +staged
-#  *modified ?untracked !conflicted FILES, then the uncommitted line delta
-#  against HEAD. Line 2: context used (of the
+#  Line 1: agent (when there is one) · model (+ effort, fast mode, output
+#  style) · directory · git — branch, ^ahead vbehind, +staged *modified
+#  ?untracked !conflicted FILES, then the uncommitted line delta against HEAD.
+#  Line 2: session name (when there is one) · context used (of the
 #  auto-compact window, as Claude Code reports it) · session cost, wall time,
 #  lines Claude wrote · plan rate limits, when Claude Code sends them.
 #
@@ -396,27 +396,20 @@ __sl_git_status() {
   __sl_git_read "$cache"
 }
 
-# ── line 1: session ▶ model ▶ directory ▶ git ─────────────────────────────────
-# $1 = how much to give up: 1 the extras, 2 the line delta, 3 the session and
-# agent names' tails, 4 the path (to its last component), 5 the counts
-# (prompt-tc's bare flags instead), 6 a long branch name's tail, 7 the
-# directory, 8 the agent, 9 the session name. The session goes last: in a
-# narrow split it is what tells one Claude pane from the next.
+# ── line 1: agent ▶ model ▶ directory ▶ git ───────────────────────────────────
+# $1 = how much to give up: 1 the extras, 2 the line delta, 3 the agent name's
+# tail, 4 the path (to its last component), 5 the counts (prompt-tc's bare
+# flags instead), 6 a long branch name's tail, 7 the directory, 8 the agent.
 __sl_line1() {
-  local lvl=$1 f dirty branch=$__sl_branch_long sep=""
+  local lvl=$1 f dirty branch=$__sl_branch_long
   __sl_txt=() __sl_wid=()
 
-  # Which conversation this is — the name Claude gave it or /rename — and the
-  # agent it runs as: what tells one Claude pane from the next.
-  if [[ -n $__sl_sess_long ]] && (( lvl < 9 )); then
-    if (( lvl < 3 )); then f=$__sl_sess_long; else f=$__sl_sess_short; fi
-    __sl_put "$__tc_fg_blue" "$__sl_SESSION  $f"; sep="  "
-  fi
+  # The agent the session runs as (--agent, or the agent setting).
   if [[ -n $__sl_agent_long ]] && (( lvl < 8 )); then
     if (( lvl < 3 )); then f=$__sl_agent_long; else f=$__sl_agent_short; fi
-    __sl_put "$__tc_fg_peach" "$sep$__sl_AGENT  $f"
+    __sl_put "$__tc_fg_peach" "$__sl_AGENT  $f"
+    __sl_seg
   fi
-  __sl_seg
 
   __sl_put "$__tc_fg_mauve" "$__sl_MODEL  $j_model"
   if (( lvl < 1 )); then
@@ -476,15 +469,23 @@ __sl_line1() {
   __sl_seg
 }
 
-# ── line 2: context ▶ session ▶ rate limits ──────────────────────────────────
+# ── line 2: session name ▶ context ▶ cost ▶ rate limits ──────────────────────
 # $1 = how much to give up: 1 reset countdowns, 2 wall time, 3 lines Claude
-# wrote, 4 token counts and the 7-day limit, 5 half the bar and the cost,
-# 6 the rate limits.
+# wrote, 4 the session name's tail, 5 token counts and the 7-day limit, 6 half
+# the bar and the cost, 7 the rate limits, 8 the session name. The name goes
+# last: in a narrow split it is what tells one Claude pane from the next.
 __sl_line2() {
-  local lvl=$1 cells=10 full i bar="" rest="" fg sep=""
+  local lvl=$1 cells=10 full i bar="" rest="" fg name sep=""
   __sl_txt=() __sl_wid=()
 
-  (( lvl >= 5 )) && cells=5
+  # Which conversation this is: the title Claude gave it, /rename or --name.
+  if [[ -n $__sl_sess_long ]] && (( lvl < 8 )); then
+    if (( lvl < 4 )); then name=$__sl_sess_long; else name=$__sl_sess_short; fi
+    __sl_put "$__tc_fg_blue" "$__sl_SESSION  $name"
+    __sl_seg
+  fi
+
+  (( lvl >= 6 )) && cells=5
   full=$(( (__sl_ctx * cells + 50) / 100 ))
   (( full > cells )) && full=$cells
   for ((i = 0; i < cells; i++)); do
@@ -494,12 +495,12 @@ __sl_line2() {
   __sl_put "$fg" "$__sl_CTX  $bar"
   __sl_put "$__tc_fg_gray" "$rest"
   __sl_put "$fg" " $__sl_ctx%"
-  if (( lvl < 4 )) && [[ -n $__sl_ctx_tok ]]; then
+  if (( lvl < 5 )) && [[ -n $__sl_ctx_tok ]]; then
     __sl_put "$__tc_fg_gray" " $__sl_ctx_tok"
   fi
   __sl_seg
 
-  if (( lvl < 5 )) && [[ -n $__sl_cost ]]; then
+  if (( lvl < 6 )) && [[ -n $__sl_cost ]]; then
     __sl_put "$__tc_fg_sky" "\$$__sl_cost"; sep="  "
   fi
   if (( lvl < 2 )) && [[ -n $__sl_time ]]; then
@@ -512,7 +513,7 @@ __sl_line2() {
   fi
   __sl_seg
 
-  if (( lvl < 6 )) && [[ -n $__sl_rl5$__sl_rl7 ]]; then
+  if (( lvl < 7 )) && [[ -n $__sl_rl5$__sl_rl7 ]]; then
     __sl_put "$__tc_fg_gray" "$__sl_LIMIT "
     if [[ -n $__sl_rl5 ]]; then
       __sl_level_fg "$__sl_rl5"
@@ -520,7 +521,7 @@ __sl_line2() {
       __sl_put "$__sl_v" "$__sl_rl5%"
       (( lvl < 1 )) && [[ -n $__sl_rl5_in ]] && __sl_put "$__tc_fg_gray" " ($__sl_rl5_in)"
     fi
-    if [[ -n $__sl_rl7 ]] && (( lvl < 4 )); then
+    if [[ -n $__sl_rl7 ]] && (( lvl < 5 )); then
       __sl_level_fg "$__sl_rl7"
       __sl_put "$__tc_fg_gray" " 7d "
       __sl_put "$__sl_v" "$__sl_rl7%"
@@ -609,13 +610,13 @@ fi
 __sl_budget=$(( ${COLUMNS:-0} - 4 ))
 (( ${COLUMNS:-0} > 0 )) || __sl_budget=100000
 
-for __sl_lvl in 0 1 2 3 4 5 6 7 8 9; do
+for __sl_lvl in 0 1 2 3 4 5 6 7 8; do
   __sl_line1 "$__sl_lvl"; __sl_capsule
   (( __sl_outw <= __sl_budget )) && break
 done
 __sl_l1=$__sl_out
 
-for __sl_lvl in 0 1 2 3 4 5 6; do
+for __sl_lvl in 0 1 2 3 4 5 6 7 8; do
   __sl_line2 "$__sl_lvl"; __sl_capsule
   (( __sl_outw <= __sl_budget )) && break
 done

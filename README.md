@@ -317,16 +317,16 @@ Code's input box, in the same palettes (it follows the scheme of the shell you
 started `claude` from; `SD_STATUSLINE_SCHEME` overrides it):
 
 ```
-(  sv-lint fixes   reviewer ▶ ✱ Opus · high ▶  ~/sd-dotfiles/nvim ▶  main ^1 +2 *3 ?1   +120 -14 )
-( ⏲ ▰▰▰▱▱▱▱▱▱▱ 31% 62k/200k ▶ $1.24   14m   +156 -23 ▶ ⏳ 5h 23% 7d 41% )
+(  reviewer ▶ ✱ Opus · high ▶  ~/sd-dotfiles/nvim ▶  main ^1 +2 *3 ?1   +120 -14 )
+(  sv-lint fixes ▶ ⏲ ▰▰▰▱▱▱▱▱▱▱ 31% 62k/200k ▶ $1.24   14m   +156 -23 ▶ ⏳ 5h 23% 7d 41% )
 ```
 
-Row 1 is the session's name and agent (when it has them), the model (plus
-effort), the directory and git: branch, ahead/behind, staged / modified /
-untracked / conflicted files and the uncommitted line delta. In a narrow
-split the session name is the last thing to go, since it is what tells one
-Claude pane from another. Row 2 is the context window used, the session's cost, time and lines
-written, and the plan's rate limits. Git status runs in the background, so a
+Row 1 is the agent (when the session runs as one), the model (plus effort),
+the directory and git: branch, ahead/behind, staged / modified / untracked /
+conflicted files and the uncommitted line delta. Row 2 is the session's name
+(when it has one), the context window used, the session's cost, time and
+lines written, and the plan's rate limits. In a narrow split the session name
+is the last thing to go, since it is what tells one Claude pane from another. Git status runs in the background, so a
 big repo never stalls it; in a narrow pane it drops detail instead of
 wrapping. jq or python3 reads the JSON (without either it still shows model,
 directory, git and context).
