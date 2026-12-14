@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Generate Claude Code's terminal themes (claude/themes/sd-*.json).
+
+One theme per prompt scheme (shell/theme.sh: default, catppuccin, monokai-pro,
+tokyonight, material, kanagawa, cyberdream), so Claude Code's own UI wears the
+same palette as the prompt, the status line and nvim. Claude Code reads a
+custom theme from ~/.claude/themes/<slug>.json (install.sh links these there)
+and lists it in /theme; selecting one stores `custom:<slug>`.
+
+The file format is three fields: `name` (the label in /theme), `base` (the
+built-in preset every token not overridden falls through to) and `overrides`
+(token -> colour). Unknown tokens and bad colours are ignored by Claude Code
+without a word, so TOKENS below is the documented list and the generator
+refuses anything else.
+
+Only the palettes are hand-written. Shimmers, diff backgrounds and message
+backgrounds are blended from them, so a palette edit stays consistent:
+
+    claude/gen-themes            # rewrite claude/themes/*.json
+    claude/gen-themes --check    # exit 1 if a file is out of date (CI)
+"""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "themes")
+
+# Every token code.claude.com/docs/en/terminal-config documents, in its order.
+TOKENS = [
+    "claude", "claudeShimmer", "text", "inverseText", "inactive",
+    "inactiveShimmer", "subtle", "suggestion", "permission",
+    "permissionShimmer", "remember",
+    "success", "error", "warning", "warningShimmer", "merged",
+    "promptBorder", "promptBorderShimmer", "planMode", "autoAccept",
+    "bashBorder", "ide", "fastMode", "fastModeShimmer", "effortUltra",
+    "diffAdded", "diffRemoved", "diffAddedDimmed", "diffRemovedDimmed",
+    "diffAddedWord", "diffRemovedWord",
+    "userMessageBackground", "userMessageBackgroundHover",
+    "bashMessageBackgroundColor", "memoryBackgroundColor", "selectionBg",
+    "composerSidebarBackground",
+    "rate_limit_fill", "rate_limit_empty", "briefLabelYou", "briefLabelClaude",
+] + [c + "_FOR_SUBAGENTS_ONLY" for c in
+     ("red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan")] + [
+    "rainbow_" + c + s
+    for c in ("red", "orange", "yellow", "green", "blue", "indigo", "violet")
+    for s in ("", "_shimmer")
+]
+
+# Mocha neutrals, shared by default and catppuccin.
+MOCHA = dict(bg="#1e1e2e", mantle="#181825", s0="#313244", s1="#45475a",
+             s2="#585b70")
+
+# Each palette: bg (the terminal background it is drawn for), mantle (darker
+# panel), s0-s2 (surfaces, lighter in turn), border (input box), muted
+# (hints, timestamps), fg (body text) and the accents. Values are the nvim
+# colorschemes' own, as the prompt palettes in shell/theme.sh are.
+SCHEMES = {
+    "default": dict(
+        label="SD Default",
+        # The prompt's default: catppuccin mocha with every accent dimmed 70%
+        # toward the background, so nothing glows. `dim` is applied below.
+        dim=0.70, **MOCHA, border="#585b70", muted="#7f849c", fg="#bac2de",
+        mauve="#cba6f7", pink="#f5c2e7", red="#f38ba8", peach="#fab387",
+        yellow="#f9e2af", green="#a6e3a1", teal="#94e2d5", sky="#89dceb",
+        blue="#89b4fa", lavender="#b4befe"),
+    "catppuccin": dict(
+        label="SD Catppuccin", **MOCHA, border="#6c7086", muted="#9399b2",
+        fg="#cdd6f4", mauve="#cba6f7", pink="#f5c2e7", red="#f38ba8",
+        peach="#fab387", yellow="#f9e2af", green="#a6e3a1", teal="#94e2d5",
+        sky="#89dceb", blue="#89b4fa", lavender="#b4befe"),
+    "monokai-pro": dict(
+        label="SD Monokai Pro", bg="#2d2a2e", mantle="#221f22", s0="#403e41",
+        s1="#5b595c", s2="#727072", border="#727072", muted="#939293",
+        fg="#fcfcfa", mauve="#ab9df2", red="#ff6188", peach="#fc9867",
+        yellow="#ffd866", green="#a9dc76", teal="#62a7b0", sky="#78dce8",
+        blue="#78dce8"),
+    "tokyonight": dict(
+        label="SD Tokyonight", bg="#1a1b26", mantle="#16161e", s0="#292e42",
+        s1="#3b4261", s2="#414868", border="#545c7e", muted="#737aa2",
+        fg="#c0caf5", mauve="#bb9af7", red="#f7768e", peach="#ff9e64",
+        yellow="#e0af68", green="#9ece6a", teal="#73daca", sky="#7dcfff",
+        blue="#7aa2f7", lavender="#9d7cd8"),
+    "material": dict(
+        label="SD Material", bg="#0f111a", mantle="#090b10", s0="#1a1c25",
+        s1="#1f2233", s2="#3b3f51", border="#464b5d", muted="#717cb4",
+        fg="#a6accd", mauve="#c792ea", pink="#ff9cac", red="#f07178",
+        peach="#f78c6c", yellow="#ffcb6b", green="#c3e88d", teal="#80cbc4",
+        sky="#89ddff", blue="#82aaff"),
+    "kanagawa": dict(
+        label="SD Kanagawa", bg="#1f1f28", mantle="#16161d", s0="#2a2a37",
+        s1="#363646", s2="#54546d", border="#54546d", muted="#938aa9",
+        fg="#dcd7ba", mauve="#957fb8", pink="#d27e99", red="#ff5d62",
+        peach="#ffa066", yellow="#e6c384", green="#98bb6c", teal="#7aa89f",
+        sky="#7fb4ca", blue="#7e9cd8", lavender="#9cabca"),
+    "cyberdream": dict(
+        label="SD Cyberdream", bg="#16181a", mantle="#101213", s0="#1e2124",
+        s1="#3c4048", s2="#4b505a", border="#5d6473", muted="#7b8496",
+        fg="#ffffff", mauve="#bd5eff", pink="#ff5ea0", red="#ff6e5e",
+        peach="#ffbd5e", yellow="#f1ff5e", green="#5eff6c", teal="#48b0ba",
+        sky="#5ef1ff", blue="#5ea1ff", lavender="#ff5ef1"),
+}
+
+ACCENTS = ("mauve", "pink", "red", "peach", "yellow", "green", "teal", "sky",
+           "blue", "lavender")
+
+
+def rgb(h):
+    return tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def hexc(c):
+    return "#%02x%02x%02x" % tuple(max(0, min(255, round(v))) for v in c)
+
+
+def mix(a, b, t):
+    """t of a over 1 - t of b."""
+    a, b = rgb(a), rgb(b)
+    return hexc(tuple(b[i] + t * (a[i] - b[i]) for i in range(3)))
+
+
+def lum(h):
+    def ch(v):
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (ch(v) for v in rgb(h))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a, b):
+    la, lb = sorted((lum(a), lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def shimmer(c):
+    return mix("#ffffff", c, 0.35)
+
+
+def theme(p):
+    p = dict(p)
+    # Monokai Pro has no pink and no lavender: blend the neighbours.
+    p.setdefault("pink", mix(p["red"], p["mauve"], 0.5))
+    p.setdefault("lavender", mix(p["blue"], p["mauve"], 0.5))
+    if "dim" in p:
+        for k in ACCENTS:
+            p[k] = mix(p[k], p["bg"], p["dim"])
+    bg = p["bg"]
+    o = {
+        # Text and accents: the brand accent is the repo's mauve.
+        "claude": p["mauve"],
+        "claudeShimmer": shimmer(p["mauve"]),
+        "text": p["fg"],
+        "inverseText": bg,
+        "inactive": p["muted"],
+        "inactiveShimmer": shimmer(p["muted"]),
+        "subtle": p["s2"],
+        "suggestion": p["blue"],
+        "permission": p["lavender"],
+        "permissionShimmer": shimmer(p["lavender"]),
+        "remember": p["sky"],
+        # Status.
+        "success": p["green"],
+        "error": p["red"],
+        "warning": p["yellow"],
+        "warningShimmer": shimmer(p["yellow"]),
+        "merged": p["mauve"],
+        # Input box and modes.
+        "promptBorder": p["border"],
+        "promptBorderShimmer": shimmer(p["border"]),
+        "planMode": p["teal"],
+        "autoAccept": p["pink"],
+        "bashBorder": p["peach"],
+        "ide": p["sky"],
+        "fastMode": p["peach"],
+        "fastModeShimmer": shimmer(p["peach"]),
+        "effortUltra": p["yellow"],
+        # Diffs: the accent washed over the background.
+        "diffAdded": mix(p["green"], bg, 0.22),
+        "diffRemoved": mix(p["red"], bg, 0.22),
+        "diffAddedDimmed": mix(p["green"], bg, 0.10),
+        "diffRemovedDimmed": mix(p["red"], bg, 0.10),
+        "diffAddedWord": mix(p["green"], bg, 0.42),
+        "diffRemovedWord": mix(p["red"], bg, 0.42),
+        # Transcript backgrounds: faint tints of the matching accent.
+        "userMessageBackground": mix(p["mauve"], bg, 0.14),
+        "userMessageBackgroundHover": mix(p["mauve"], bg, 0.22),
+        "bashMessageBackgroundColor": mix(p["peach"], bg, 0.12),
+        "memoryBackgroundColor": mix(p["sky"], bg, 0.12),
+        "selectionBg": p["s1"],
+        "composerSidebarBackground": p["mantle"],
+        # Usage meter and speaker labels.
+        "rate_limit_fill": p["mauve"],
+        "rate_limit_empty": p["s1"],
+        "briefLabelYou": p["blue"],
+        "briefLabelClaude": p["mauve"],
+    }
+    sub = dict(red="red", blue="blue", green="green", yellow="yellow",
+               purple="mauve", orange="peach", pink="pink", cyan="sky")
+    for name, role in sub.items():
+        o[name + "_FOR_SUBAGENTS_ONLY"] = p[role]
+    bow = dict(red="red", orange="peach", yellow="yellow", green="green",
+               blue="blue", indigo="lavender", violet="mauve")
+    for name, role in bow.items():
+        o["rainbow_" + name] = p[role]
+        o["rainbow_" + name + "_shimmer"] = shimmer(p[role])
+    assert list(o) == TOKENS, sorted(set(o) ^ set(TOKENS))
+    return {"name": p["label"], "base": "dark", "overrides": o}, p
+
+
+# Foreground tokens that carry words, and the least contrast each may have on
+# the background (WCAG: 4.5 for text, 3 for large text and UI marks).
+READ = {"text": 7.0, "inactive": 3.5, "promptBorder": 2.0}
+MARKS = ("claude", "suggestion", "permission", "remember", "success", "error",
+         "warning", "merged", "planMode", "autoAccept", "bashBorder", "ide",
+         "fastMode")
+
+
+def check(slug, t, p):
+    o, bad = t["overrides"], []
+    for tok in list(READ) + list(MARKS):
+        need = READ.get(tok, 3.0)
+        c = contrast(o[tok], p["bg"])
+        if c < need:
+            bad.append("%s: %s %s is %.1f:1 on %s (needs %.1f)"
+                       % (slug, tok, o[tok], c, p["bg"], need))
+    return bad
+
+
+def render(t):
+    return json.dumps(t, indent=2) + "\n"
+
+
+def main(argv):
+    check_only = argv[1:] == ["--check"]
+    if argv[1:] and not check_only:
+        sys.exit("usage: gen-themes [--check]")
+    problems, stale = [], []
+    for slug, p in SCHEMES.items():
+        t, full = theme(p)
+        problems += check(slug, t, full)
+        path = os.path.join(OUT, "sd-%s.json" % slug)
+        text = render(t)
+        try:
+            with open(path) as f:
+                same = f.read() == text
+        except OSError:
+            same = False
+        if same:
+            continue
+        if check_only:
+            stale.append(path)
+        else:
+            os.makedirs(OUT, exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+            print("wrote", os.path.relpath(path))
+    for line in problems:
+        print("contrast:", line, file=sys.stderr)
+    for path in stale:
+        print("out of date:", os.path.relpath(path), "(run claude/gen-themes)",
+              file=sys.stderr)
+    return 1 if problems or stale else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

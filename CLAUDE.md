@@ -22,6 +22,7 @@ ghostty/config      → ~/.config/ghostty/config  (macOS and Linux alike)
 herdr/config.toml   → ~/.config/herdr/config.toml
 herdr/spreader.yaml → ~/.config/herdr/plugins/config/herdr-spreader/config.yaml
 claude/statusline.sh → ~/.claude/statusline.sh  ($CLAUDE_CONFIG_DIR when set)
+claude/themes/*.json → ~/.claude/themes/  (one link per file; same dir rule)
 sublime/            → ~/.config/sublime-text/Packages/User  (ST3 dir if that's what exists;
                       macOS: ~/Library/Application Support/Sublime Text/Packages/User)
 ```
@@ -214,7 +215,8 @@ tests/prompt-parity.sh          # 286 prompt renders: bash == zsh byte for byte 
 tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then interactive bash + zsh,
                                 # login and not, driven by tests/smoke-probe.sh; .tmux.conf; the
                                 # monitoring scripts' one-shot modes; the Claude status line through
-                                # its ~/.claude link, wide and narrow. SMOKE_BASH=/bin/bash for 3.2
+                                # its ~/.claude link, wide and narrow; the Claude themes linked and
+                                # matching claude/gen-themes. SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
 ```
@@ -1113,6 +1115,46 @@ Windows' `install.ps1` does not link it (Claude Code would run it through Git
 Bash there; untested).
 
 Test by hand: `echo '{"model":{"display_name":"Opus"},"workspace":{"current_dir":"'"$PWD"'"},"context_window":{"used_percentage":42}}' | COLUMNS=80 claude/statusline.sh`.
+
+**Themes** (`claude/themes/sd-*.json`): Claude Code's own UI in each prompt
+scheme — SD Default / Catppuccin / Monokai Pro / Tokyonight / Material /
+Kanagawa / Cyberdream. A custom theme is a JSON file in `~/.claude/themes/`
+(`$CLAUDE_CONFIG_DIR/themes` when set — verified: a temp config dir's themes
+show in the first-run picker), with `name` (the `/theme` label), `base` (the
+built-in preset unlisted tokens fall through to; ours is `dark`) and
+`overrides` (token → colour). `/theme` lists them after the built-ins and
+stores `custom:<slug>`; install.sh links the files one by one and never picks
+one, so a theme made with "New custom theme…" stays out of the repo and the
+choice stays yours. Claude Code watches that directory, so a regenerated file
+applies to a running session; a directory that did not exist at startup needs
+one restart.
+
+- **Generated, never hand-edited**: `claude/gen-themes` (python3) holds one
+  palette per scheme (bg, surfaces, border, muted, fg and ten accents — the
+  nvim colorschemes' own values, as `shell/theme.sh`'s are) and derives the
+  rest: shimmers 35% toward white, diffs the green/red washed over bg at
+  22% / 10% dimmed / 42% word-level, message backgrounds faint tints (mauve
+  for yours, peach for `!` commands, sky for `#` memory). Default is mocha
+  with every accent dimmed 70% toward bg, like the prompt's default.
+  Monokai Pro has no pink or lavender, so those are blends of its neighbours.
+- **Unknown tokens and bad colours are ignored without a word**, so the
+  generator carries the documented token list (`TOKENS`, from
+  code.claude.com/docs/en/terminal-config) and asserts it emits exactly
+  those. Mapping: `claude` / `merged` / the usage meter = mauve, `suggestion`
+  = blue, `permission` = lavender, `remember` / `ide` = sky, `planMode` =
+  teal, `autoAccept` = pink, `bashBorder` / `fastMode` = peach, subagent and
+  ultrathink colours = the same-named accents.
+- **Contrast is checked**: text ≥ 7:1, `inactive` ≥ 3.5, every accent that
+  marks something ≥ 3, `promptBorder` ≥ 2, each against its own scheme's bg.
+  `--check` fails on that or on a committed file that differs from what the
+  generator writes; the smoke test runs it.
+- **In a detached tmux Claude Code drew 256 colours**, `COLORTERM=truecolor`
+  and `FORCE_COLOR=3` included (outside tmux the same run drew the exact
+  hex), so each colour may be quantised in tmux. Not measured with a real
+  client attached through `.tmux.conf`'s `terminal-overrides
+  ",xterm-256color:RGB"`; the palettes still read either way.
+- Terminal only: the desktop and mobile apps take a theme from a plugin mod
+  (`$.theme.set`), a different format, not done here.
 
 ## Critical tmux format rule
 

@@ -8,6 +8,7 @@
 #   4. the monitoring scripts' one-shot modes (tmux status scripts, sysmon,
 #      tmux-watch, watch-ps) — the GNU/BSD-sensitive code, run for real
 #   5. Claude Code's status line, run through the link install.sh made
+#   6. Claude Code's themes: committed files match claude/gen-themes
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -79,6 +80,18 @@ for want in nvim vim/.vimrc tmux/.tmux.conf tmux/scripts lazygit/config.yml \
     fail "link ${target#"$HOME"/} -> $want is missing or dangling"
   fi
 done
+
+# Every Claude Code theme in the repo is linked into ~/.claude/themes.
+n=0 bad=""
+for f in "$repo"/claude/themes/*.json; do
+  t="$HOME/.claude/themes/${f##*/}"
+  if [ -L "$t" ] && [ "$(readlink "$t")" = "$f" ]; then n=$((n + 1)); else bad="$bad ${f##*/}"; fi
+done
+if [ -z "$bad" ] && [ "$n" -gt 0 ]; then
+  pass "$n Claude Code themes linked into .claude/themes"
+else
+  fail "Claude Code themes not linked:${bad:- none in claude/themes}"
+fi
 
 rcs="$HOME/.bashrc $HOME/.zshrc $HOME/.zshenv"
 [ "$os" = macos ] && rcs="$rcs $HOME/.bash_profile"
@@ -249,6 +262,17 @@ for cols in 80 60 40; do
     fail "statusline: widest line $sl_w at COLUMNS=$cols"; printf '%s\n' "$sl_out" | sed 's/^/      | /'
   fi
 done
+
+echo "== claude themes"
+# The committed theme files are exactly what the generator writes now, and
+# every palette passes its contrast floor.
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "   no python3: claude/gen-themes not run"
+elif python3 -I "$repo/claude/gen-themes" --check >"$work/themes.log" 2>&1; then
+  pass "claude/themes/*.json match claude/gen-themes"
+else
+  fail "claude/gen-themes --check"; sed 's/^/      | /' "$work/themes.log"
+fi
 
 echo
 if [ "$fails" = 0 ]; then
