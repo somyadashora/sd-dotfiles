@@ -27,7 +27,7 @@ on:
       - 'herdr/config.toml'   # herdr-cs reads it
       - 'herdr/scripts/**'
       - 'rex/**'              # rex-cs reads init.lua; install.sh links it
-      - 'ghostty/config'      # rex/sd-catppuccin-mocha must match its colours
+      - 'ghostty/config'      # rex/themes/sd-catppuccin-mocha must match it
       - 'claude/**'
       - 'keyboard/keymap.txt' # sofle-cs prints it
       - 'install.sh'
@@ -49,7 +49,7 @@ on:
       - 'herdr/config.toml'   # herdr-cs reads it
       - 'herdr/scripts/**'
       - 'rex/**'              # rex-cs reads init.lua; install.sh links it
-      - 'ghostty/config'      # rex/sd-catppuccin-mocha must match its colours
+      - 'ghostty/config'      # rex/themes/sd-catppuccin-mocha must match it
       - 'claude/**'
       - 'keyboard/keymap.txt' # sofle-cs prints it
       - 'install.sh'

@@ -9,8 +9,9 @@
 #      tmux-watch, watch-ps) — the GNU/BSD-sensitive code, run for real
 #   5. Claude Code's status line, run through the link install.sh made
 #   6. Claude Code's themes: committed files match claude/gen-themes
-#   7. Rex: init.lua parses (when a Lua is installed), and its theme file has
-#      exactly ghostty/config's colours
+#   7. Rex: init.lua parses (when a Lua is installed), its mocha theme has
+#      exactly ghostty/config's colours, the generated pastel themes match
+#      rex/gen-themes, and every theme the picker lists has a file
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -277,13 +278,35 @@ else
 fi
 
 echo "== rex"
-# rex/sd-catppuccin-mocha is a copy of ghostty/config's colour lines, so that
-# Rex and Ghostty draw the same terminal: the two must not drift apart.
+# rex/themes/sd-catppuccin-mocha is a copy of ghostty/config's colour lines,
+# so that Rex and Ghostty draw the same terminal: the two must not drift apart.
 rex_colors='^(background|foreground|cursor-color|cursor-text|selection-background|selection-foreground|palette) ='
-if [ "$(grep -E "$rex_colors" "$repo/ghostty/config")" = "$(grep -E "$rex_colors" "$repo/rex/sd-catppuccin-mocha")" ]; then
-  pass "rex/sd-catppuccin-mocha has ghostty/config's colours"
+if [ "$(grep -E "$rex_colors" "$repo/ghostty/config")" = "$(grep -E "$rex_colors" "$repo/rex/themes/sd-catppuccin-mocha")" ]; then
+  pass "rex/themes/sd-catppuccin-mocha has ghostty/config's colours"
 else
-  fail "rex/sd-catppuccin-mocha and ghostty/config colours differ"
+  fail "rex/themes/sd-catppuccin-mocha and ghostty/config colours differ"
+fi
+# The pastel themes are generated: committed files match, contrast floors hold.
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "   no python3: rex/gen-themes not run"
+elif python3 -I "$repo/rex/gen-themes" --check >"$work/rexthemes.log" 2>&1; then
+  pass "rex/themes/* match rex/gen-themes"
+else
+  fail "rex/gen-themes --check"; sed 's/^/      | /' "$work/rexthemes.log"
+fi
+# "SD: Theme…" imports rex/themes/<id> for each id in its list; a typo there
+# is an import of a file that is not there.
+rex_ids=$(sed -n 's/^ *{ id = "\(sd-[a-z-]*\)".*/\1/p' "$repo/rex/init.lua")
+rex_missing=""
+for id in $rex_ids; do
+  [ -f "$repo/rex/themes/$id" ] || rex_missing="$rex_missing $id"
+done
+if [ -z "$rex_ids" ]; then
+  fail "rex/init.lua: no theme ids found for the picker"
+elif [ -z "$rex_missing" ]; then
+  pass "rex picker themes all exist ($(echo $rex_ids | wc -w | tr -d ' '))"
+else
+  fail "rex picker lists themes with no file:$rex_missing"
 fi
 # Rex runs Lua 5.1; a syntax error there loses every binding in the file. No
 # Lua on the runners, so this runs where one is installed.

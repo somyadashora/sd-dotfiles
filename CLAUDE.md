@@ -218,7 +218,9 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # monitoring scripts' one-shot modes; the Claude status line through
                                 # its ~/.claude link, wide and narrow; the Claude themes linked and
                                 # matching claude/gen-themes; rex/init.lua parsing (where a
-                                # luac exists) and its theme matching ghostty/config's colours.
+                                # luac exists), its mocha theme matching ghostty/config's colours,
+                                # the pastel themes matching rex/gen-themes, and every theme the
+                                # picker lists having a file.
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -1110,11 +1112,37 @@ chunk's `debug.getinfo` source when absolute, else the XDG default; getdotfiles
 and the theme import `readlink` it into the repo. The commands run on the
 focused session's machine, so these popups assume a local session.
 
-**Theme**: `rex/sd-catppuccin-mocha` is a Ghostty theme file with exactly
-ghostty/config's colour lines (nvim's yellow cursor included) — Rex imports
-Ghostty themes (`client.theme.import`), so the two terminals draw alike. The
-smoke test fails when they differ; `sd_setup` falls back to Rex's own
-"Catppuccin Mocha" when the file cannot be found.
+**Themes** live in `rex/themes/`, Ghostty theme files, which Rex imports AND
+selects in one step (`client.theme.import`); an imported one also joins
+Rex's own theme list. `sd-catppuccin-mocha` is exactly ghostty/config's
+colour lines (nvim's yellow cursor included), so the two terminals draw
+alike; the smoke test fails when they differ, and `sd_setup` imports it
+(falling back to Rex's own "Catppuccin Mocha" when the file cannot be found
+— so re-running `sd_setup` puts Mocha back over a picked theme). The other
+four are the dark-pastel set, **generated** by `rex/gen-themes` (python3;
+edit the palettes there, never the files): the repo's palettes on each
+scheme's darkest background — Crust (catppuccin on crust `#11111b`, magenta
+= mauve), Midnight (tokyonight on night's `bg_dark1` `#0c0e14`), Deep Ocean
+(material `#0f111a`), Dragon (kanagawa dragon on `dragonBlack0` `#0d0c0c`).
+Brights 9-14 are the accents lightened 18% toward white, the cursor is each
+scheme's own yellow, and `--check` (run by the smoke test) fails a stale
+file or a colour under its contrast floor (text 7:1, accents 4.5, palette 8
+3, fg on the selection 4.5). `sd_theme` ("SD: Theme…", `prefix+alt+t`) is a
+`rex.ui.pick` over the `THEMES` list in init.lua, or takes `name=`; it
+refuses an id not in that list, and the smoke test checks every listed id
+has a file.
+
+**The prefix indicator is Rex's sequence-hint pill and nothing else.**
+After `Ctrl+b` / `Ctrl+Space`, Rex shows the keys that can follow
+(`client.setting.terminal.keyboard.sequence_hints`, which `sd_setup` turns
+on). A coloured border or tab while a prefix waits cannot be built: the
+config file gets no events (`rex.on` works only in `rex do` scripts), a
+pending sequence emits none anyway, and the only workaround — rebuilding
+both prefixes as a once-mode whose every binding is a custom action that
+also resets a recoloured `active_border_color` — would rewrite a global
+setting on every keypress and leave it stuck coloured after `Esc` or an
+unbound key. tmux needs nothing: catppuccin's session pill turns red on
+`client_prefix`.
 
 **PATH**: Rex starts its terminals with `$REX_BIN_DIR` first and asks startup
 files that reorder PATH to put it back. `shell/env.sh` does, after the
