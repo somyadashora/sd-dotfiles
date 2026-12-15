@@ -52,6 +52,11 @@ abbrev-alias rg-cs="sed -n '/RG CHEATSHEET/,/# Case-insensitive/p' \$DOTFILES_DI
 # trap vim-cs works around above).
 abbrev-alias herdr-cs="sed -n '/^# HERDR CHEATSHEET/,/^\$/p' \$DOTFILES_DIR/herdr/config.toml | sed '\$d'"
 
+# herdr-cs's shape for Rex's Lua config, anchored for the same reason (its
+# Ctrl+b + Alt+c popup carries the words too); the `-- ` comment leader is
+# stripped, as vim-cs strips vim's `" `.
+abbrev-alias rex-cs="sed -n '/^-- REX CHEATSHEET/,/^\$/p' \$DOTFILES_DIR/rex/init.lua | sed -E 's/^-- ?//' | sed '\$d'"
+
 # The keyboard sheet is a generated file, not a comment block inside a config,
 # so this one is a plain cat rather than the sed-extraction the others use.
 # Regenerate with keyboard/scripts/gen-keymap-art after a keymap change.

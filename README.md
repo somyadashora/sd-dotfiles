@@ -40,6 +40,7 @@ onboarding cheat-card, and there's a full keymap cheatsheet a `<leader>fH` away.
 | `vim/`            | plugin-free `~/.vimrc` for large logs & run dirs (companion to nvim)  |
 | `tmux/`           | tmux config + status-bar scripts → `~/.tmux.conf`, `~/.config/tmux`   |
 | `herdr/`          | [herdr](https://github.com/herdrdev/herdr) agent multiplexer config   |
+| `rex/`            | [Rex](https://www.superlogical.com/rex) terminal keys (tmux/herdr's) |
 | `shell/`          | what bash and zsh share: PATH/env, prompts, colour schemes, aliases   |
 | `bash/`           | bash's half: readline bindings, the four prompt commands              |
 | `zsh/`            | zsh's half: zle bindings, completion, autosuggestions/highlighting    |
@@ -280,6 +281,36 @@ multiplexer on Termux.
 
 ---
 
+## Rex
+
+[Rex](https://www.superlogical.com/rex) is a terminal with its own multiplexer —
+tabs, splits and sessions held by Rex's server, so they come back as they were
+when the app restarts — and it shows each coding agent's state, as herdr does.
+`rex/init.lua` (linked to `~/.config/rex/init.lua`) gives it **the same keys
+as tmux and herdr**: both prefixes (`Ctrl+Space` and `Ctrl+b`), `|` / `-` to
+split, `c n p j k 1-9 , &` for tabs, `x z ; [ ] ?`, herdr's `Shift+R` resize
+mode and `a` / `b` for agents, the scratch-shell, lazygit and getdotfiles
+popups, and `Alt+hjkl` between panes — into nvim's splits when nvim is in the
+pane, and back out at nvim's edge. Rex's own `Cmd` shortcuts all stay.
+Rex for Mac is a download from its site (macOS 15 or later); there is no
+Homebrew cask, so the macOS installer leaves it to you.
+
+```bash
+rex-cs               # print the Rex cheatsheet (Ctrl+b Alt+c: the same, in a popup)
+rex config check     # check rex/init.lua after editing it
+rex config reload    # Rex does not watch the file (Ctrl+b r does the same)
+rex keymap           # every binding Rex actually loaded
+```
+
+Once on a new Mac, run **"SD: Apply dotfiles settings"** from Rex's command
+palette (`Cmd+Shift+P`): Option as Alt (needed for `Alt+hjkl`), the key-hint
+popup after a prefix, MesloLGS Nerd Font 14 and Ghostty's Catppuccin Mocha
+colours. Like Ghostty, `Ctrl+Space` also needs macOS's "Select the previous
+input source" shortcut turned off. A tmux or herdr inside a Rex pane gets its
+prefix with `Ctrl+b Ctrl+b`, as herdr does inside tmux.
+
+---
+
 ## Shell (bash & zsh) & git
 
 bash and zsh get the same setup: four prompt styles, seven colour schemes
@@ -302,6 +333,7 @@ prompt-maximus           # prompt-tc plus the machine: OS, kernel, shell,
 nvim-zsh / nvim-bash     # vi editing mode with an I/N pill (emacs-zsh undoes)
 tmux-cs                  # print the tmux keybinding cheatsheet
 herdr-cs                 # print the herdr cheatsheet (keys + plugin usage)
+rex-cs                   # print the Rex cheatsheet (the same keys, in Rex)
 git-cs                   # print the git aliases
 getdotfiles              # git pull --rebase on this repo
 prompt-check             # verify Nerd Font glyphs render correctly
@@ -373,6 +405,9 @@ ghostty/config                  # terminal config
 herdr/
   config.toml                   # keys mirror tmux; cheatsheet block at the top
   spreader.yaml                 # workspace layout for the herdr-spreader plugin
+rex/
+  init.lua                      # Rex keys = tmux + herdr's; cheatsheet at the top
+  sd-catppuccin-mocha           # Ghostty's colours as a theme Rex imports
 git/  ai/skills/  installers/  tests/
 ```
 

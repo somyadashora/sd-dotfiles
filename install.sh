@@ -238,6 +238,14 @@ mkdir -p "$HOME/.config/herdr/plugins/config/herdr-spreader"
 create_symlink "$DOTFILES_DIR/herdr/spreader.yaml" \
     "$HOME/.config/herdr/plugins/config/herdr-spreader/config.yaml"
 
+# Rex (the terminal + multiplexer): its server reads
+# $XDG_CONFIG_HOME/rex/init.lua, else ~/.config/rex/init.lua. File-level, like
+# herdr's: the directory is Rex's, the file is ours. Rex does not watch it —
+# `rex config reload` (or Ctrl+b r) after a change.
+REX_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/rex"
+mkdir -p "$REX_DIR"
+create_symlink "$DOTFILES_DIR/rex/init.lua" "$REX_DIR/init.lua"
+
 # Claude Code: the status line (claude/statusline.sh — prompt-tc's capsules
 # over model, directory, git changes and the context window). A file-level
 # link, like lazygit's: ~/.claude is Claude Code's own state directory

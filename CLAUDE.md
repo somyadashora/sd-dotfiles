@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-Personal dotfiles for Neovim, tmux, herdr, bash, zsh, git, Ghostty and
+Personal dotfiles for Neovim, tmux, herdr, bash, zsh, git, Ghostty, Rex and
 Sublime Text — focused on VLSI/SystemVerilog development. Runs on Linux,
 macOS (zsh login shell, Homebrew) and Termux; the nvim config also on Windows.
 Also carries a ZMK keyboard config (`keyboard/`), which is built by CI rather
@@ -21,6 +21,7 @@ lazygit/config.yml  → lazygit's config dir (`lazygit --print-config-dir`; macO
 ghostty/config      → ~/.config/ghostty/config  (macOS and Linux alike)
 herdr/config.toml   → ~/.config/herdr/config.toml
 herdr/spreader.yaml → ~/.config/herdr/plugins/config/herdr-spreader/config.yaml
+rex/init.lua        → ~/.config/rex/init.lua  ($XDG_CONFIG_HOME/rex when set)
 claude/statusline.sh → ~/.claude/statusline.sh  ($CLAUDE_CONFIG_DIR when set)
 claude/themes/*.json → ~/.claude/themes/  (one link per file; same dir rule)
 sublime/            → ~/.config/sublime-text/Packages/User  (ST3 dir if that's what exists;
@@ -216,7 +217,9 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # login and not, driven by tests/smoke-probe.sh; .tmux.conf; the
                                 # monitoring scripts' one-shot modes; the Claude status line through
                                 # its ~/.claude link, wide and narrow; the Claude themes linked and
-                                # matching claude/gen-themes. SMOKE_BASH=/bin/bash for 3.2
+                                # matching claude/gen-themes; rex/init.lua parsing (where a
+                                # luac exists) and its theme matching ghostty/config's colours.
+                                # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
 ```
@@ -801,9 +804,10 @@ own prefix — and `prefix Ctrl+Space` sends a literal `Ctrl+Space`
 between tmux panes, except when the focused pane runs nvim, where tmux's
 `is_vim` check forwards the key into nvim instead and nvim hands control back
 at the edge split. The nvim keys call `core/navigate.lua`, which picks the
-multiplexer by `$TMUX`: in tmux the edge is vim-tmux-navigator's
-`tmux select-pane`, in herdr it is `herdr pane focus` (herdr's half is in
-`## herdr`). Three things about it are decided and should not be re-litigated:
+multiplexer by `$TMUX`, then `$HERDR_PANE_ID`, then `$REX_BLOCK`: in tmux the
+edge is vim-tmux-navigator's `tmux select-pane`, in herdr it is
+`herdr pane focus`, in Rex `rex focus` (their halves are in `## herdr` and
+`## Rex`). Three things about it are decided and should not be re-litigated:
 
 - **Alt, not Ctrl.** `<C-j>`/`<C-k>` are neoscroll's half-page scroll and stay
   that way. `Ctrl+Shift+hjkl` was considered and rejected: it is **not
@@ -1027,6 +1031,102 @@ to `/dev/null`, and `--skip-herdr` gets the other tools installed meanwhile.
 popup. That alias's start pattern is `^`-anchored, because the popup binding's
 own command line contains the words "HERDR CHEATSHEET" and an unanchored range
 would restart there.
+
+## Rex (`rex/`)
+
+[Rex](https://www.superlogical.com/rex) (Superlogical, built on libghostty) is
+a terminal with its own multiplexer: tabs, splits and sessions live in Rex's
+server, so restarting the app brings them back, and it tracks agent state as
+herdr does. `rex/init.lua` is its config, linked file-level to
+`${XDG_CONFIG_HOME:-~/.config}/rex/init.lua` (where Rex's server reads it).
+Rex for Mac loads it in its **bundled** server and runs every action there, on
+the Mac, even for a session on a remote host; API calls go to the server that
+owns the session. Rex does not watch the file: `rex config reload` (or
+`prefix+r`). `rex config check` catches unparseable keys; a misspelled ACTION
+is only a warning in the client, so `rex keymap` is the authority on what
+loaded. Rex runs **Lua 5.1** (`io.popen`/`os.execute` raise; `rex.exec`
+instead).
+
+**It was written from Rex's docs, not against a running Rex** — the container
+cannot run it. What was checked offline: the file parses under lua5.1 (the
+smoke test repeats that wherever `luac` exists), and loaded under a stub `rex`
+table every key parses per the documented syntax, every action name is in the
+Mac actions reference, no key is both a binding and a sequence prefix, and
+Alt+hjkl and the custom actions behave as below. Before trusting a change, run
+`rex config check` and `rex keymap` on the Mac.
+
+**Keys mirror tmux and herdr**, same rule as herdr's config: tmux wins where
+they disagree, herdr's key where tmux has none, nothing invented that neither
+has. `pbind(key, action, args)` binds a key behind BOTH prefixes
+(`ctrl+space>…` and `ctrl+b>…`, sequences in Rex's terms), as tmux has both.
+Facts the file rests on:
+
+- **A key is a binding or a sequence prefix, never both**; the newer one wins
+  and the client warns. So Rex owns `Ctrl+b` and `Ctrl+Space` outright, like
+  tmux: `prefix Ctrl+b` / `prefix Ctrl+Space` send them through
+  (`pane.send_key`) — a tmux or herdr inside a Rex pane, readline's
+  back-char, nvim-cmp. It is also why tmux's `g` table (`g d f` getdotfiles)
+  wins over herdr's `prefix+g` navigator: `g` cannot be both.
+- **Keys are written unshifted**: `|` is `shift+[Backslash]`, `&` `shift+7`,
+  `$` `shift+4`, `:` `shift+;`. `?` is `shift+[Slash]` because a bare `/` is
+  also what separates a mode from its key (`resize/left`); the bracketed W3C
+  code names are the documented way to write a key unambiguously.
+- **Load time vs later**: `rex.client.*`, `rex.session.*` and `rex.block.*`
+  fail while the file loads and work only inside an action, a key function
+  or an event handler. Rex SETTINGS (Option as Alt, theme, font) cannot be
+  set from the config at all — only by client actions — hence the custom
+  action `sd_setup` ("SD: Apply dotfiles settings"), which queues them with
+  `rex.client.queue`. Run it from the command palette, **not** `rex do`: the
+  CLI is a client of its own, so the settings would have no app to land on.
+- **Modes cannot run Lua functions**, only actions, so the resize mode
+  (`rex.mode("resize", { exclusive = true })`, entered with herdr's
+  `prefix+R`) binds `pane.resize` / `pane.balance` / `client.mode.exit`.
+  Exclusive: an unbound key does nothing rather than typing into the pane.
+
+**Alt+hjkl** is the third implementation of the seamless navigator (tmux's
+`is_vim`, herdr's `herdr-nav`). Each of `alt+h/j/k/l` is a Lua function
+binding: it asks the focused terminal for its foreground process
+(`rex.block.call("com.superlogical.terminal", "process", {})` →
+`foreground.name`, the file it runs — a full path on macOS — and
+`foreground.argv0`, which a program may rewrite into a whole command line, so
+both are cut to a basename) and, for `nvim` / `nvimdiff`, **returns false**,
+which is Rex's documented way to hand the key on to the terminal. Anything
+else gets `pane.focus` (wrap on, Rex's default and tmux's). nvim-only, as the
+other two; a failed process call focuses a pane, so the key never goes dead;
+a tmux or herdr in the pane gets Rex pane focus (the outer multiplexer owns
+Alt+hjkl). The nvim half is `core/navigate.lua`: at the edge split, with no
+`$TMUX` and no `$HERDR_PANE_ID` but a `$REX_BLOCK`, it runs
+`$REX_BIN_DIR/rex focus <dir> --wrap`. Returning false passes the key on **as
+pressed**, so Option must send Alt (`sd_setup`), or nvim receives `˙`.
+
+**Popups** (`prefix+T` scratch shell, `alt+g` lazygit, `alt+d` getdotfiles,
+`alt+c` this cheatsheet, `e` scrollback in `$EDITOR`) are floating layers:
+`rex.session.new_layer{ bounds = {x, y, w, h} as window fractions,
+focus = true, layout = rex.layout.block{ flavor = shell, options = { command =
+argv } } }`, which close when the command exits. Shell snippets run as
+`sh -c SCRIPT sh ARG`, so a path arrives as `$1` and is never spliced into
+script text. The config file's own path comes from `REX_CONFIG`, else the
+chunk's `debug.getinfo` source when absolute, else the XDG default; getdotfiles
+and the theme import `readlink` it into the repo. The commands run on the
+focused session's machine, so these popups assume a local session.
+
+**Theme**: `rex/sd-catppuccin-mocha` is a Ghostty theme file with exactly
+ghostty/config's colour lines (nvim's yellow cursor included) — Rex imports
+Ghostty themes (`client.theme.import`), so the two terminals draw alike. The
+smoke test fails when they differ; `sd_setup` falls back to Rex's own
+"Catppuccin Mocha" when the file cannot be found.
+
+**PATH**: Rex starts its terminals with `$REX_BIN_DIR` first and asks startup
+files that reorder PATH to put it back. `shell/env.sh` does, after the
+Homebrew move — which otherwise pushes it back on macOS, where Perl's Rex
+deploy tool is also called `rex`.
+
+No Rex equivalent, so not bound: synchronize-panes, tmux-pad/watch/sysmon, the
+paste-buffer pickers, tmux's status bar and clock, open-file-under-cursor, the
+herdr plugins, and detach (Rex's server keeps the sessions). `rex-cs` prints
+the cheatsheet with the `-- ` leader stripped, `^`-anchored for herdr-cs's
+reason: the `prefix+alt+c` popup's script contains the words "REX
+CHEATSHEET".
 
 ## Claude Code status line (`claude/`)
 
@@ -1666,6 +1766,7 @@ fzf-cs        # print fzf keybindings/syntax cheatsheet
 rg-cs         # print ripgrep usage cheatsheet
 vim-cs        # print the plain-vim (~/.vimrc) cheatsheet
 herdr-cs      # print the herdr cheatsheet (keys + plugin usage)
+rex-cs        # print the Rex cheatsheet (the tmux/herdr keys, as Rex binds them)
 hdr / hdrl / hdra  # herdr / herdr session list / herdr session attach
 sofle-cs      # print the Sofle keymap (generated ASCII diagram, all layers)
 getdotfiles   # git pull --rebase on this repo

@@ -80,6 +80,14 @@ unset __sd_brew
 # installer has always asked for. Most Linux ~/.profile files already put it
 # there, in which case this is a no-op.
 __sd_path_prepend "$HOME/.local/bin"
+# Rex (the terminal) starts its terminals with its own bin dir — the `rex` CLI
+# that rex/init.lua's popups and nvim's Alt+hjkl edge handoff run — at the
+# front of PATH, and asks startup files that reorder PATH to put it back. The
+# Homebrew move above is such a reorder, and another `rex` (Perl's Rex deploy
+# tool) must not win in a Rex terminal.
+if [ -n "${REX_BIN_DIR:-}" ]; then
+  __sd_path_prepend "$REX_BIN_DIR"
+fi
 # This repo's own commands (watch-ps, …) — last, so they never shadow a tool.
 __sd_path_append "$DOTFILES_DIR/bin"
 export PATH
