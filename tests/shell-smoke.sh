@@ -14,6 +14,8 @@
 #      rex/gen-themes, and every theme the picker lists has a file
 #   8. ghostty-theme: ghostty/config's optional theme.local include, and the
 #      command writing, listing and removing that file for every theme
+#   9. getdotfiles: a pull that leaves herdr/config.toml in conflict fails,
+#      naming the file and the fix
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -360,6 +362,35 @@ elif "$gt" mocha >/dev/null 2>&1 && [ ! -e "$gt_local" ]; then
   pass "ghostty-theme refuses an unknown name; mocha removes theme.local"
 else
   fail "ghostty-theme mocha left $gt_local behind"
+fi
+
+echo "== getdotfiles"
+# herdr writes its theme pick into herdr/config.toml, which is the repo's; an
+# update to the same lines then leaves conflict markers after --autostash.
+# getdotfiles must exit non-zero and name the file and the fix. Played out on
+# a throwaway upstream + clone carrying a copy of the script, since it finds
+# the repo from its own location.
+gd="$work/gd"
+mkdir -p "$gd/up/bin" "$gd/up/herdr"
+cp "$repo/bin/getdotfiles" "$gd/up/bin/"
+printf '[theme]\nname = "catppuccin"\n' > "$gd/up/herdr/config.toml"
+gdgit() { git -c user.name=smoke -c user.email=smoke@example.invalid "$@"; }
+if gdgit -C "$gd/up" init -q && gdgit -C "$gd/up" add . && gdgit -C "$gd/up" commit -qm a &&
+  git clone -q "$gd/up" "$gd/down" && "$gd/down/bin/getdotfiles" >"$gd/clean.log" 2>&1; then
+  pass "getdotfiles: a clean pull exits 0"
+else
+  fail "getdotfiles: a clean pull"; sed 's/^/      | /' "$gd/clean.log"
+fi
+sed 's/catppuccin/tokyo-night/' "$gd/down/herdr/config.toml" > "$gd/t" && cat "$gd/t" > "$gd/down/herdr/config.toml"
+sed 's/catppuccin/terminal/' "$gd/up/herdr/config.toml" > "$gd/t" && cat "$gd/t" > "$gd/up/herdr/config.toml"
+gdgit -C "$gd/up" commit -qam b
+if (cd "$gd/down" && gdgit config user.name smoke && gdgit config user.email smoke@example.invalid &&
+  bin/getdotfiles) >"$gd/conflict.log" 2>&1; then
+  fail "getdotfiles exited 0 with herdr/config.toml in conflict"
+elif grep -q 'checkout HEAD -- "herdr/config.toml"' "$gd/conflict.log"; then
+  pass "getdotfiles: a conflicted herdr/config.toml fails, with the fix printed"
+else
+  fail "getdotfiles: no fix printed for the conflict"; sed 's/^/      | /' "$gd/conflict.log"
 fi
 
 echo

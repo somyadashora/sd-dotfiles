@@ -223,7 +223,8 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # luac exists), its mocha theme matching ghostty/config's colours,
                                 # the pastel themes matching rex/gen-themes, and every theme the
                                 # picker lists having a file; ghostty-theme writing, listing and
-                                # removing ~/.config/ghostty/theme.local for every theme.
+                                # removing ~/.config/ghostty/theme.local for every theme; getdotfiles
+                                # failing, with the fix, on a pull that leaves a file in conflict.
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -853,7 +854,7 @@ pane in copy mode is tmux's scrollback rather than nvim's.
 | `tmux-open-file`    | open file under cursor in nvim (bound to `prefix+gf`) |
 | `tmux-pane-pid tty` | PID of the FOREGROUND process on a pane's tty (the running program, e.g. nvim — not `pane_pid`, the root shell). Used by `pane-border-format` to show `1/2 nvim 87629`. Prints ` <pid>`, or nothing on error so the pill degrades to the command name |
 | `tmux-paste`        | paste tmux buffer without trailing newline            |
-| `tmux-getdotfiles`  | pull latest dotfiles in a popup                       |
+| `tmux-getdotfiles`  | pull latest dotfiles in a popup (runs `bin/getdotfiles`; waits for Enter when it reports a problem) |
 | `tmux-watch`        | watch window for the command running in / last fired from the current pane (`prefix+W`; shell: `watchlast`, `watchthis CMD`): htop scoped to the job's process tree + `ps -f --forest` (watchtty format) + a vitals pane that announces when the job exits. Targets the pane tty's foreground process, falling back to the newest non-shell child of the pane's shell (prompt helpers are skipped), `-g` for newest user process machine-wide |
 | `tmux-pad`          | toggle a blank left margin in the current window (`prefix+P`) so the shell isn't glued to the far-left edge of a wide monitor. tmux has no margin setting, so it splits off a narrow empty pane on the left tagged with a pane-local `@sd_pad_pane`; that tag is what keeps it out of the status-bar pane counter, blanks its `pane-border-format`, and drives an `after-select-pane` hook that bounces focus back out. Per-window, and `on` refuses when the window is already split. Width from `@sd_pad_width` (default `15%`) or an arg (`tmux-pad on 30`); percentages are resolved to columns in-script so it works on tmux without `-l N%` |
 | `tmux-sysmon`       | lightweight system-health window (`prefix+M`; shell: `watchsys`), no htop: two panes refreshed via `watch -d` so per-refresh changes are highlighted (falls back to a clear+sleep loop where `watch` is missing). Top: top-10 CPU / RAM consumers (`ps`). Bottom: plain-English vitals — CPU queue vs cores, RAM used/still-free, swap spill, `/proc/pressure` PSI stall %, disk space + iowait, frozen D-state programs. The machine-scoped sibling of `tmux-watch`; re-invoking replaces the window |
@@ -916,7 +917,22 @@ separator and never reaches the pane.
 
 `[[keys.command]]` entries run through a shell that has **not** sourced
 `.bash_aliases`, so each one is self-contained — no aliases, no `$DOTFILES_DIR`.
-The getdotfiles popup finds the repo by `readlink -f` on the config symlink.
+The getdotfiles popup finds the repo by `readlink` on the config symlink.
+
+**herdr writes into this tracked file** (`src/config/write.rs`): its theme
+picker saves `[theme] name` + `auto_switch`, and its sound / toast toggles and
+onboarding save their keys too. A pull with `--autostash` puts that local
+change back on top of the update, and when both touched the same lines git
+leaves conflict markers in config.toml — herdr then refuses the whole file
+("config.toml invalid; using defaults") and runs on its defaults. That is how
+the switch to `name = "terminal"` first landed on the Mac. So `getdotfiles`
+is one script, `bin/getdotfiles`, behind every entry point (shell, tmux
+`g d f`, herdr `prefix+alt+d`, Rex `sd_getdotfiles`): after the pull it lists
+any unmerged file with the `git checkout HEAD -- FILE` / `stash show -p` /
+`stash drop` lines that fix it, runs `herdr config check` (it exits 1 on a
+bad file) when `~/.config/herdr/config.toml` links into the repo, and exits
+non-zero so the popups stay open. The config tells you to pick themes in the
+terminal rather than in herdr.
 
 **herdr joins the seamless `Alt+hjkl` navigation** that tmux and nvim share
 (see the tmux section). herdr has no `is_vim` — keybindings are unconditional,
@@ -1859,7 +1875,8 @@ herdr-cs      # print the herdr cheatsheet (keys + plugin usage)
 rex-cs        # print the Rex cheatsheet (the tmux/herdr keys, as Rex binds them)
 hdr / hdrl / hdra  # herdr / herdr session list / herdr session attach
 sofle-cs      # print the Sofle keymap (generated ASCII diagram, all layers)
-getdotfiles   # git pull --rebase on this repo
+getdotfiles   # bin/getdotfiles: pull this repo; reports a file left in conflict,
+              # or a herdr config.toml herdr cannot load
 nvim-zsh      # vi editing mode in THIS zsh, with an I/N pill (emacs-zsh undoes;
               # nvim-bash / emacs-bash are the bash versions, and work in zsh too)
 prompt-check  # verify Nerd Font glyphs render correctly
