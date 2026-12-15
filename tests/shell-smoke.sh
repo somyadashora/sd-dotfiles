@@ -9,6 +9,8 @@
 #      tmux-watch, watch-ps) — the GNU/BSD-sensitive code, run for real
 #   5. Claude Code's status line, run through the link install.sh made
 #   6. Claude Code's themes: committed files match claude/gen-themes
+#   7. Rex: init.lua parses (when a Lua is installed), and its theme file has
+#      exactly ghostty/config's colours
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -69,7 +71,7 @@ fi
 # Every link it reported must exist and point at a real repo file.
 links=$(sed -n 's/^Created symlink: \(.*\) -> \(.*\)$/\1|\2/p' "$work/install1.log")
 for want in nvim vim/.vimrc tmux/.tmux.conf tmux/scripts lazygit/config.yml \
-    ghostty/config herdr/config.toml herdr/spreader.yaml claude/statusline.sh sublime; do
+    ghostty/config herdr/config.toml herdr/spreader.yaml rex/init.lua claude/statusline.sh sublime; do
   line=$(printf '%s\n' "$links" | grep -F "|$repo/$want" | head -n 1)
   target=${line%%|*} source=${line#*|}
   if [ -z "$line" ]; then
@@ -272,6 +274,27 @@ elif python3 -I "$repo/claude/gen-themes" --check >"$work/themes.log" 2>&1; then
   pass "claude/themes/*.json match claude/gen-themes"
 else
   fail "claude/gen-themes --check"; sed 's/^/      | /' "$work/themes.log"
+fi
+
+echo "== rex"
+# rex/sd-catppuccin-mocha is a copy of ghostty/config's colour lines, so that
+# Rex and Ghostty draw the same terminal: the two must not drift apart.
+rex_colors='^(background|foreground|cursor-color|cursor-text|selection-background|selection-foreground|palette) ='
+if [ "$(grep -E "$rex_colors" "$repo/ghostty/config")" = "$(grep -E "$rex_colors" "$repo/rex/sd-catppuccin-mocha")" ]; then
+  pass "rex/sd-catppuccin-mocha has ghostty/config's colours"
+else
+  fail "rex/sd-catppuccin-mocha and ghostty/config colours differ"
+fi
+# Rex runs Lua 5.1; a syntax error there loses every binding in the file. No
+# Lua on the runners, so this runs where one is installed.
+rex_luac=""
+for c in luac5.1 luac; do command -v "$c" >/dev/null 2>&1 && { rex_luac=$c; break; }; done
+if [ -z "$rex_luac" ]; then
+  echo "   no luac: rex/init.lua syntax not checked"
+elif "$rex_luac" -p "$repo/rex/init.lua" >"$work/rexlua.log" 2>&1; then
+  pass "rex/init.lua parses ($rex_luac)"
+else
+  fail "rex/init.lua does not parse"; sed 's/^/      | /' "$work/rexlua.log"
 fi
 
 echo

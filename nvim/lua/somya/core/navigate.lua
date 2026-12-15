@@ -3,18 +3,23 @@
 -- stopping. Called by the Alt maps in plugins/vim-tmux-navigator.lua and by
 -- toggleterm's terminal-mode maps, so a terminal buffer behaves the same.
 --
--- Two multiplexers can sit around nvim, and each has its own half of the deal:
+-- Three multiplexers can sit around nvim, and each has its own half of the deal:
 --   tmux  -- .tmux.conf's is_vim forwards Alt+hjkl into nvim; at the edge,
 --            vim-tmux-navigator runs `tmux select-pane`.
 --   herdr -- herdr/scripts/herdr-nav forwards Alt+hjkl into nvim (herdr has no
 --            is_vim of its own); at the edge, this module runs
 --            `herdr pane focus --direction … --current`. herdr gives every
 --            pane HERDR_PANE_ID and HERDR_BIN_PATH, which is all that needs.
+--   Rex   -- rex/init.lua's Alt+hjkl hands the key on when nvim is in front;
+--            at the edge, this module runs `rex focus <direction> --wrap`
+--            (wrapping, as tmux's select-pane and Rex's own pane.focus do).
+--            Rex gives every terminal REX_BLOCK, and REX_BIN_DIR for its CLI.
 --
--- $TMUX decides between them. When the two are nested, the OUTER one owns
--- Alt+hjkl outright (its pane's foreground program is the inner multiplexer,
--- not nvim), so this module only ever runs for the multiplexer directly
--- around nvim — and if that is tmux, $TMUX is set.
+-- The innermost one decides: $TMUX first, then herdr, then Rex. When they are
+-- nested, the OUTER one owns Alt+hjkl outright (its pane's foreground program
+-- is the inner multiplexer, not nvim), so this module only ever runs for the
+-- multiplexer directly around nvim — and an inner tmux or herdr sets its own
+-- variable, while the outer Rex's REX_BLOCK is merely inherited.
 local M = {}
 
 local tmux_cmd = {
@@ -23,7 +28,7 @@ local tmux_cmd = {
   k = "TmuxNavigateUp",
   l = "TmuxNavigateRight",
 }
-local herdr_dir = { h = "left", j = "down", k = "up", l = "right" }
+local direction = { h = "left", j = "down", k = "up", l = "right" }
 
 local function set(v)
   return v ~= nil and v ~= ""
@@ -37,13 +42,18 @@ function M.go(dir)
   end
   local win = vim.api.nvim_get_current_win()
   vim.cmd("wincmd " .. dir)
-  if vim.api.nvim_get_current_win() ~= win or not set(vim.env.HERDR_PANE_ID) then
+  if vim.api.nvim_get_current_win() ~= win then
     return
   end
-  -- The edge split, inside a herdr pane. Fire and forget: herdr answers in a
-  -- few ms, and a herdr that is gone just leaves focus where it is.
-  local herdr = set(vim.env.HERDR_BIN_PATH) and vim.env.HERDR_BIN_PATH or "herdr"
-  pcall(vim.fn.jobstart, { herdr, "pane", "focus", "--direction", herdr_dir[dir], "--current" })
+  -- The edge split. Fire and forget: the multiplexer answers in a few ms, and
+  -- one that is gone just leaves focus where it is.
+  if set(vim.env.HERDR_PANE_ID) then
+    local herdr = set(vim.env.HERDR_BIN_PATH) and vim.env.HERDR_BIN_PATH or "herdr"
+    pcall(vim.fn.jobstart, { herdr, "pane", "focus", "--direction", direction[dir], "--current" })
+  elseif set(vim.env.REX_BLOCK) then
+    local rex = set(vim.env.REX_BIN_DIR) and (vim.env.REX_BIN_DIR .. "/rex") or "rex"
+    pcall(vim.fn.jobstart, { rex, "focus", direction[dir], "--wrap" })
+  end
 end
 
 return M
