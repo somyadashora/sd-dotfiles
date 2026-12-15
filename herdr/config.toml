@@ -147,26 +147,36 @@ new_cwd = "follow"
 resume_agents_on_restore = true
 
 # ============================================================================
-# Theme — catppuccin mocha with the repo's mauve accent
+# Theme — follows the terminal herdr runs in
 # ============================================================================
-# Same identity as the tmux pane borders (#cba6f7), lazygit, fzf and the nvim
-# accent, so herdr chrome reads as part of the same setup. herdr's base
-# catppuccin theme already carries the mocha palette; only the tokens that
-# differ from it are set here.
+# herdr colours only its own chrome (sidebar, tab bar, borders, state icons);
+# what runs in the panes is drawn in the outer terminal's colours whatever
+# herdr is set to. So the chrome takes the terminal's colours too: herdr's
+# built-in "terminal" theme names ANSI colours instead of fixed RGB, and the
+# terminal paints them from its own palette. Pick Crust / Midnight / Deep
+# Ocean / Dragon in Rex (Ctrl+b Alt+t) and herdr follows at once, with
+# nothing to switch here; in Ghostty it is Mocha. (herdr holds only ONE
+# custom theme, so fixed per-theme colours would mean editing this file —
+# a tracked one — on every switch.)
+#
+# The accent is ANSI magenta, the purple slot: mauve in Crust, each scheme's
+# own purple in Midnight / Deep Ocean / Dragon, and pink in Mocha, whose
+# terminal palette (catppuccin's own) has no mauve. Rows sit on ANSI 0, the
+# palette's darkest surface, not herdr's default ANSI 8: across all five
+# themes text keeps at least 4.7:1 on ANSI 0, against 1.8:1 on ANSI 8 in
+# Deep Ocean.
 
 [theme]
-name = "catppuccin"
+name = "terminal"
 auto_switch = false
 
 [theme.custom]
-accent = "#cba6f7"        # mauve — herdr defaults this to cyan
-sidebar_bg = "#11111b"    # crust — sits under the panels
-panel_bg = "#181825"      # mantle
-active_row_bg = "#313244" # surface0 — active space / focused agent row
-selection_bg = "#45475a"  # surface1 — navigate-mode cursor row
+accent = "magenta"       # borders, highlights, navigate mode (herdr: blue)
+mauve = "magenta"        # the focused agent's tab / pane / agent labels
+active_row_bg = "black"  # ANSI 0 — active space / focused agent row
 
 [ui]
-accent = "#cba6f7"                          # highlights, borders, navigate mode
+accent = "magenta"                          # ignored while theme.custom.accent is set
 tab_bar_position = "top"                    # matches tmux's status-position top
 window_title = "{hostname}: {workspace}"
 status_indicators = "symbols"               # shape as well as colour per state
@@ -209,15 +219,17 @@ agent_panel_sort = "spaces"
 # workspace moves to the bottom row dim, because agent_panel_sort = "spaces"
 # already groups by it — it is there so the row still reads correctly after a
 # switch to "priority", which sorts by attention and drops the grouping.
-# Colours are the repo's: mauve accent, lavender for structure, overlay1 for
-# the things you read only when you go looking. Drop the third row if the
-# panel gets too tall for the number of agents you run.
+# No fg colours: a token's fg takes only #RGB / #RRGGBB, which would stay
+# put when the terminal's theme changes. Left unset, each token gets the
+# theme's own (the focused agent's labels in the accent, the rest muted), so
+# only weight and dimming are set here. Drop the third row if the panel gets
+# too tall for the number of agents you run.
 [ui.sidebar.agents]
 row_gap = 0
 rows = [
-  ["state_icon", { token = "tab", fg = "#b4befe", bold = true }, { token = "pane", fg = "#7f849c", dim = true }],
+  ["state_icon", { token = "tab", bold = true }, { token = "pane", dim = true }],
   ["terminal_title_stripped"],
-  [{ token = "agent", fg = "#cba6f7" }, { token = "workspace", fg = "#7f849c", dim = true }],
+  ["agent", { token = "workspace", dim = true }],
 ]
 
 # ----------------------------------------------------------------------------
@@ -227,17 +239,16 @@ rows = [
 # workspace, branch, git_status (plus $name customs pushed as workspace
 # metadata — e.g. $jj_status for a jj repo, which nothing here reports).
 #
-# The default rows ALREADY carry branch + git_status; setting them here buys
-# the colours, not the fields. Branch reads teal — structural, always present,
-# glanced at constantly — and git_status yellow, since a dirty tree is the only
-# thing in this row worth interrupting a read for. Both come from the workspace
-# cwd, so a space that is not a git checkout simply renders the row empty
-# rather than erroring.
+# The default rows ALREADY carry branch + git_status; they are spelled out to
+# keep the workspace name bold. No fg colours, for the agent rows' reason:
+# git_status then shows ahead in green and behind in red, from the theme.
+# Both come from the workspace cwd, so a space that is not a git checkout
+# simply renders the row empty rather than erroring.
 [ui.sidebar.spaces]
 row_gap = 0
 rows = [
-  ["state_icon", { token = "workspace", fg = "#cba6f7", bold = true }],
-  [{ token = "branch", fg = "#94e2d5" }, { token = "git_status", fg = "#f9e2af" }],
+  ["state_icon", { token = "workspace", bold = true }],
+  ["branch", "git_status"],
 ]
 
 [ui.toast]

@@ -950,8 +950,23 @@ found the hard way:
   `ctrl+h/j/k/l`** as the chord they forward into the editor: bound to
   `alt+j`, one would deliver `Ctrl+j` to nvim, which is neoscroll.
 
-**Theme** is catppuccin mocha with the repo's mauve `#cba6f7` accent (herdr
-defaults to cyan), same identity as the tmux pane borders, lazygit and fzf.
+**The theme follows the terminal herdr runs in.** herdr colours only its
+chrome (sidebar, tab bar, borders, state icons); the panes are drawn in the
+outer terminal's colours whatever herdr is set to, and herdr holds only ONE
+custom theme (a built-in `name` plus `[theme.custom]` token overrides; no
+theme files, no includes), so per-scheme RGB themes would mean rewriting the
+tracked config.toml on every switch. Instead it uses herdr's built-in
+`terminal` theme, which names ANSI colours and lets the terminal paint them
+from its palette: Rex's Crust / Midnight / Deep Ocean / Dragon, or Ghostty's
+Mocha, carry over with nothing to switch. Overrides: `accent` and `mauve` =
+ANSI magenta, the purple slot (mauve in Crust, the scheme's own purple
+elsewhere, pink in Mocha, whose catppuccin terminal palette has no mauve),
+and `active_row_bg` = ANSI 0 — text keeps at least 4.7:1 on it in all five
+themes, against 1.8:1 on herdr's default ANSI 8 in Deep Ocean. Sidebar row
+tokens carry no `fg`: herdr parses that as `#RGB` / `#RRGGBB` only, which
+would stay put, so they take the theme's own colours and set only bold /
+dim. `[ui] accent` is ignored while `theme.custom.accent` is set. Rendered
+under tmux, herdr 0.9.5 with this config emits no truecolour SGR at all.
 `ui.tab_bar_right` takes `{ type = "command", … }` entries, so the tab bar
 reuses `tmux/scripts/tmux-tz-time` and `tmux-weather` directly — those scripts
 are plain `/bin/sh` and know nothing about tmux. herdr clears a command entry

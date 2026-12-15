@@ -269,6 +269,12 @@ navigator on `prefix + f` (herdr's tmux-fzf), an nvim sidebar, a diff reviewer
 that sends line comments back to the agent, and a tmuxinator-style layout tool
 whose YAML lives in this repo at `herdr/spreader.yaml`.
 
+herdr's colours follow the terminal it runs in: its sidebar, tabs and borders
+use the terminal's own palette (herdr's built-in `terminal` theme), so picking
+Crust, Midnight, Deep Ocean or Dragon in Rex (`Ctrl+b Alt+t`) recolours herdr
+too, and in Ghostty it is Mocha. The accent is the palette's magenta: each
+scheme's purple, and pink in Mocha.
+
 ```bash
 herdr            # start or attach; agents keep running after you detach
 herdr-cs         # print the cheatsheet — keys plus how each plugin is used
