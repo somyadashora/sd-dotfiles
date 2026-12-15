@@ -57,8 +57,10 @@
 --   rex ls                  - List sessions from the shell
 --
 -- AGENTS (Rex shows each agent's state, like herdr's sidebar):
---   Ctrl+b + a              - Activity: every agent and program, and whether
---                             it is working, blocked, done or failed
+--   Ctrl+b + a              - Show Activity (Cmd+. too): every agent and
+--                             program, and whether it is working, blocked,
+--                             done or failed. Lists only programs that
+--                             report their status to Rex
 --   Ctrl+b + b              - Toggle the sidebar (Ctrl+b + Shift+s too,
 --                             mirroring tmux's status-line toggle)
 --
@@ -251,7 +253,10 @@ pbind("shift+n", "session.new")
 pbind("shift+4", "session.rename") -- $
 pbind("shift+w", "session.rename")
 pbind("shift+d", "session.close")
-pbind("a", "pane.view_activity")
+-- What Cmd+. runs: "Show Activity" in the installed Rex's palette (2026-12),
+-- "Toggle Activity" in the docs. The docs' pane.view_activity ("View
+-- Activity...") is not in that palette and did nothing on this key.
+pbind("a", "client.sidebar.activity.toggle")
 pbind("b", "client.sidebar.toggle")
 pbind("shift+s", "client.sidebar.toggle")
 

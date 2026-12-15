@@ -1066,7 +1066,13 @@ action costs that key and a warning at load, nothing more. Rex reports a
 `pbind` problem at the `rex.bind` line inside `pbind`, once per prefix ("2
 problems in init.lua", `init.lua:125`), so the line number never says which
 call: grep for the action name. Prefer an action the app already has, or one
-of ours, to a newly documented one.
+of ours, to a newly documented one. Passing the load is not proof either:
+`pane.view_activity` ("View Activity…") loaded without a warning, had no
+entry in that Rex's command palette, and did nothing on `prefix+a`, so that
+key runs `client.sidebar.activity.toggle` — the palette's "Show Activity",
+the app's own `Cmd+.`. Matching a palette entry by its default shortcut is
+the way to find the action name behind it: `rex keymap` without `--request`
+lists only the config file's bindings, not the app's.
 
 **Keys mirror tmux and herdr**, same rule as herdr's config: tmux wins where
 they disagree, herdr's key where tmux has none, nothing invented that neither
