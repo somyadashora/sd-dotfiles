@@ -25,9 +25,10 @@ font-size = 14
 # Option types characters (ø, ˙, …) instead. Costs typing those characters.
 macos-option-as-alt = true
 
-# Catppuccin Mocha — the palette the prompts, tmux, fzf, lazygit and herdr
-# already use. Spelled out rather than `theme = …`, because built-in theme
-# names changed between Ghostty versions.
+# Catppuccin Mocha — the palette the prompts, tmux and fzf already use.
+# Spelled out rather than `theme = …`, because built-in theme names changed
+# between Ghostty versions. These are the colours unless `ghostty-theme`
+# picked another (see the include at the end of this file).
 #
 # The cursor is nvim's yellow (Monokai #ffd866 on its #2d2a2e), not the mauve
 # accent. nvim sets its cursor colour with an escape code (OSC 12) that tmux
@@ -72,3 +73,11 @@ window-padding-balance = true
 shell-integration-features = no-cursor,ssh-env
 
 mouse-hide-while-typing = true
+
+# The theme this machine picked with `ghostty-theme NAME` (Crust, Midnight,
+# Deep Ocean, Dragon — the files in rex/themes, which Rex picks from too).
+# That command writes this file, one config-file line pointing into the repo,
+# and `ghostty-theme mocha` removes it. Per machine and never tracked; the
+# `?` makes it optional, so a machine that never ran it gets Mocha above.
+# Ghostty reads includes after the whole file, so its colours win.
+config-file = ?~/.config/ghostty/theme.local

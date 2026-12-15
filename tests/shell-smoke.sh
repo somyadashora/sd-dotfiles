@@ -12,6 +12,8 @@
 #   7. Rex: init.lua parses (when a Lua is installed), its mocha theme has
 #      exactly ghostty/config's colours, the generated pastel themes match
 #      rex/gen-themes, and every theme the picker lists has a file
+#   8. ghostty-theme: ghostty/config's optional theme.local include, and the
+#      command writing, listing and removing that file for every theme
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -318,6 +320,46 @@ elif "$rex_luac" -p "$repo/rex/init.lua" >"$work/rexlua.log" 2>&1; then
   pass "rex/init.lua parses ($rex_luac)"
 else
   fail "rex/init.lua does not parse"; sed 's/^/      | /' "$work/rexlua.log"
+fi
+
+echo "== ghostty-theme"
+# ghostty/config must include the per-machine file, optionally, and
+# ghostty-theme must write a file that points at a real theme, then remove it
+# for Mocha. HOME is the temp one install.sh linked ghostty/config into.
+gt="$repo/bin/ghostty-theme" gt_local="$HOME/.config/ghostty/theme.local"
+if grep -qxF 'config-file = ?~/.config/ghostty/theme.local' "$repo/ghostty/config"; then
+  pass "ghostty/config includes ~/.config/ghostty/theme.local, optionally"
+else
+  fail "ghostty/config has no optional theme.local include"
+fi
+gt_n=$("$gt" 2>"$work/gt.err" | grep -c 'prompt-tc')
+gt_files=$(ls "$repo"/rex/themes/sd-* | wc -l | tr -d ' ')
+if [ -s "$work/gt.err" ] || [ "$gt_n" != "$gt_files" ] || ! "$gt" | grep -q '^\* mocha '; then
+  fail "ghostty-theme list ($gt_n of $gt_files, current must be mocha)"; show_err "$work/gt.err"
+else
+  pass "ghostty-theme lists all $gt_n themes, mocha current"
+fi
+gt_bad=""
+for gt_id in "$repo"/rex/themes/sd-*; do
+  gt_id=${gt_id##*/}
+  [ "$gt_id" = sd-catppuccin-mocha ] && continue
+  "$gt" "${gt_id#sd-}" >/dev/null 2>"$work/gt.err" || gt_bad="$gt_bad $gt_id(rc)"
+  [ -s "$work/gt.err" ] && gt_bad="$gt_bad $gt_id(stderr)"
+  gt_inc=$(sed -n 's/^config-file = //p' "$gt_local" 2>/dev/null)
+  [ "$gt_inc" = "$repo/rex/themes/$gt_id" ] && [ -f "$gt_inc" ] || gt_bad="$gt_bad $gt_id(file)"
+  "$gt" | grep -q "^\* ${gt_id#sd-} " || gt_bad="$gt_bad $gt_id(current)"
+done
+if [ -z "$gt_bad" ]; then
+  pass "ghostty-theme NAME writes an include of rex/themes/NAME, for each theme"
+else
+  fail "ghostty-theme NAME:$gt_bad"
+fi
+if "$gt" no-such-theme >/dev/null 2>&1; then
+  fail "ghostty-theme accepted an unknown theme"
+elif "$gt" mocha >/dev/null 2>&1 && [ ! -e "$gt_local" ]; then
+  pass "ghostty-theme refuses an unknown name; mocha removes theme.local"
+else
+  fail "ghostty-theme mocha left $gt_local behind"
 fi
 
 echo
