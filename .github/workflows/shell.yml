@@ -73,7 +73,7 @@ jobs:
         run: |
           # Every sh/bash script; zsh files are syntax-checked below instead.
           files=$(grep -rlE '^#!.*\b(ba|da)?sh\b|^# shellcheck shell=' \
-            install.sh installers bin tmux/scripts herdr/scripts claude tests nvim/scripts shell fzf \
+            install.sh installers bin tmux/scripts herdr/scripts rex/scripts claude tests nvim/scripts shell fzf \
             | grep -vE '\.(zsh|ps1)$')
           echo "$files"
           shellcheck -S warning $files

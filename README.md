@@ -289,8 +289,8 @@ when the app restarts — and it shows each coding agent's state, as herdr does.
 `rex/init.lua` (linked to `~/.config/rex/init.lua`) gives it **the same keys
 as tmux and herdr**: both prefixes (`Ctrl+Space` and `Ctrl+b`), `|` / `-` to
 split, `c n p j k 1-9 , &` for tabs, `x z ; [ ] ?`, herdr's `Shift+R` resize
-mode and `a` / `b` for agents, the scratch-shell, lazygit and getdotfiles
-popups, and `Alt+hjkl` between panes — into nvim's splits when nvim is in the
+mode and `a` / `b` for agents, `f` for an fzf tab picker, the scratch-shell,
+lazygit and getdotfiles popups, and `Alt+hjkl` between panes — into nvim's splits when nvim is in the
 pane, and back out at nvim's edge. Rex's own `Cmd` shortcuts all stay.
 Rex for Mac is a download from its site (macOS 15 or later); there is no
 Homebrew cask, so the macOS installer leaves it to you.
@@ -301,6 +301,13 @@ rex config check     # check rex/init.lua after editing it
 rex config reload    # Rex does not watch the file (Ctrl+b r does the same)
 rex keymap           # every binding Rex actually loaded
 ```
+
+`Ctrl+b f` is an fzf picker over the session's tabs, the Rex twin of
+tmux-fzf and herdr-navigator: each tab by number and name (● marks the one you
+are on), a live preview of its screen underneath, Enter to go there,
+`Ctrl+/` to hide the preview. It wears the active Rex theme. Rex's own Go to
+Anything — every session, tab, pane and agent — stays on `Cmd+P`, and is what
+`Ctrl+b f` opens instead if it cannot read the tab list.
 
 Once on a new Mac, run **"SD: Apply dotfiles settings"** from Rex's command
 palette (`Cmd+Shift+P`): Option as Alt (needed for `Alt+hjkl`), the key-hint
@@ -429,6 +436,7 @@ herdr/
 rex/
   init.lua                      # Rex keys = tmux + herdr's; cheatsheet at the top
   gen-themes                    # writes the pastel themes from the palettes
+  scripts/rex-tabs              # the Ctrl+b f fzf tab picker (preview + jump)
   themes/                       # Ghostty theme files Rex imports: Ghostty's
                                 # mocha + Crust, Midnight, Deep Ocean, Dragon
 git/  ai/skills/  installers/  tests/
