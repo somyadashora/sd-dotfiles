@@ -219,9 +219,8 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # its ~/.claude link, wide and narrow; the Claude themes linked and
                                 # matching claude/gen-themes; rex/init.lua parsing (where a
                                 # luac exists), its mocha theme matching ghostty/config's colours,
-                                # the pastel themes matching rex/gen-themes, every theme the
-                                # picker lists having a file, and rex/scripts/rex-tabs (under a
-                                # fake fzf) previewing and focusing the picked tab.
+                                # the pastel themes matching rex/gen-themes, and every theme the
+                                # picker lists having a file.
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -1129,38 +1128,14 @@ chunk's `debug.getinfo` source when absolute, else the XDG default; getdotfiles
 and the theme import `readlink` it into the repo. The commands run on the
 focused session's machine, so these popups assume a local session.
 
-**Tab picker** (`prefix+f`, `sd_tabs` → `rex/scripts/rex-tabs`): fzf over the
-CURRENT session's tabs with a `rex capture` preview of each, Enter → `rex
-window focus -s SESSION WINDOW` — the tmux-fzf / herdr-navigator key. Rex's
-Go to Anything (`pane.go_to`, which `prefix+f` used to open) keeps its own
-`Cmd+P`. Facts it rests on:
-
-- **The list comes from Lua, not the CLI.** `rex window ls`'s table is
-  undocumented ("meant for reading") and its `--json` shape is too; Lua's
-  `rex.session.view{}` is documented only as far as `.label` and
-  `.windows`. So `sd_tabs` reads each window defensively — id from
-  `window_id`, else `id`, else any `window:…` string in it; `label`, else
-  `tab N` — and passes one tab-separated line per tab as an argv string
-  (control characters in a label become spaces). The tab number is the
-  window's position in `.windows`, the order `rex window ls` documents.
-- **Unreadable means Go to Anything**: no `.windows` list, a window with no
-  id, no script, or no session id, and `sd_tabs` queues `pane.go_to`, so the
-  key never goes dead; no fzf in the popup prints a pointer to `Cmd+P`.
-- **The current tab is previewed by block, not window.** `rex capture -w` is
-  the window's focused block, and in the tab the popup floats over that IS
-  the popup. The current tab is the one whose view subtree holds
-  `ctx.block_id` (a deep search, since the layout shape is undocumented), and
-  its line says `b` + that block instead of `w` + the window.
-- **Only this session**: `rex window focus -s` in another session would
-  change that session's active window while the app went on showing this
-  one; switching the app's session has no CLI. Other sessions: `prefix+w`
-  or `Cmd+P`.
-- The script adds `/opt/homebrew/bin` / `/usr/local/bin` when fzf is not on
-  the popup's PATH (a login environment), uses `$REX_BIN_DIR/rex` first
-  (Perl's Rex is also `rex`), and colours fzf in ANSI names (`magenta`
-  accent, `black` selection, `-1` backgrounds) so it wears the active Rex
-  theme instead of fzf.sh's fixed mocha hex. The preview's `-{2}` relies on
-  fzf quoting `{2}` as `'w'`, which the shell joins to `-w`.
+**No fzf tab picker.** One was built (`prefix+f` → fzf over the session's
+tabs, with a `rex capture` preview) and removed: Rex documents a window in
+`rex.session.view` only as far as `.label`, the ids had to be guessed, and
+on the real Mac it failed in a tab with split panes. Nobody has a working
+one to borrow either (2026-12): sesh drives Rex sessions through fzf, but its
+`sesh window` is tmux-only, and resh / sex are session managers too. So
+`prefix+f` is Rex's own Go to Anything (`pane.go_to`, also `Cmd+P`), which
+already lists sessions, tabs, panes and agents.
 
 **Themes** live in `rex/themes/`, Ghostty theme files, which Rex imports AND
 selects in one step (`client.theme.import`); an imported one also joins
