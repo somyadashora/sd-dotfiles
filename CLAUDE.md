@@ -1057,6 +1057,16 @@ Mac actions reference, no key is both a binding and a sequence prefix, and
 Alt+hjkl and the custom actions behave as below. Before trusting a change, run
 `rex config check` and `rex keymap` on the Mac.
 
+The first load on the real Mac (2026-12) reported exactly one unknown action
+and accepted everything else: **Rex's docs run ahead of the app**, and
+`client.key_hints.show` is in the Mac actions reference but not in the
+installed Rex, so `prefix+?` opens our own `sd_cheatsheet` instead. An unknown
+action costs that key and a warning at load, nothing more. Rex reports a
+`pbind` problem at the `rex.bind` line inside `pbind`, once per prefix ("2
+problems in init.lua", `init.lua:125`), so the line number never says which
+call: grep for the action name. Prefer an action the app already has, or one
+of ours, to a newly documented one.
+
 **Keys mirror tmux and herdr**, same rule as herdr's config: tmux wins where
 they disagree, herdr's key where tmux has none, nothing invented that neither
 has. `pbind(key, action, args)` binds a key behind BOTH prefixes
