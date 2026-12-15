@@ -166,6 +166,11 @@ resume_agents_on_restore = true
 # palette's darkest surface, not herdr's default ANSI 8: across all five
 # themes text keeps at least 4.7:1 on ANSI 0, against 1.8:1 on ANSI 8 in
 # Deep Ocean.
+#
+# Don't pick a theme in herdr's own theme picker: herdr saves the pick into
+# this file, which is the repo's (install.sh links it), and the next update
+# that touches these lines meets it as a merge conflict. getdotfiles then
+# says so and prints the fix, but herdr loads no config until it is fixed.
 
 [theme]
 name = "terminal"
@@ -388,7 +393,7 @@ height = "90%"
 [[keys.command]]
 key = "prefix+alt+d"
 type = "popup"
-command = '''cd "$(dirname "$(dirname "$(readlink "$HOME/.config/herdr/config.toml")")")" && git pull --rebase --autostash; printf '\npress enter to close '; read -r _'''
+command = '''cd "$(dirname "$(dirname "$(readlink "$HOME/.config/herdr/config.toml")")")" && ./bin/getdotfiles; printf '\npress enter to close '; read -r _'''
 description = "getdotfiles"
 width = "80%"
 height = "60%"

@@ -351,7 +351,7 @@ rex.action({
   category = "SD dotfiles",
   run = function(ctx, args)
     sh_popup([[d=$(readlink "$1") || d=$1
-cd "${d%/*}/.." && git pull --rebase --autostash
+cd "${d%/*}/.." && ./bin/getdotfiles
 printf '\npress enter to close '; read -r _]], config_file(), 0.8, 0.6)
   end,
 })

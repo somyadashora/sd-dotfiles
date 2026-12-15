@@ -1,0 +1,82 @@
+#!/bin/sh
+# getdotfiles — pull this repo (git pull --rebase --autostash), and say so
+# plainly when the pull left something broken.
+#
+# The case it exists for: a program that writes into its own config file
+# writes into THIS repo, because install.sh links the file here. herdr does
+# (picking a theme in herdr saves `[theme] name`, and its sound / toast
+# toggles save too). --autostash puts that local change back on top of the
+# update, and when both touched the same lines git leaves conflict markers
+# in the file, which the program then refuses to load ("config.toml
+# invalid"). Git does print a warning, but in a popup that closes on exit it
+# is gone before anyone reads it.
+#
+# So after the pull this lists any file left in conflict with the commands
+# that fix it, runs `herdr config check` when herdr reads its config from
+# this repo, and exits non-zero if either went wrong, so the tmux / herdr /
+# Rex popups stay open on failure.
+#
+# One script for every entry point: the shell (bin/ is on PATH), tmux's
+# prefix+g d f, herdr's prefix+Alt+d and Rex's "SD: getdotfiles".
+# POSIX sh; no readlink -f (old BSD has none).
+set -u
+
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self") || break
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+repo=$(cd "$(dirname "$self")/.." && pwd -P) || exit 1
+
+echo "Getting dotfiles ($repo) . . ."
+rc=0
+git -C "$repo" pull --rebase --autostash || rc=$?
+
+conflicts=$(git -C "$repo" diff --name-only --diff-filter=U 2>/dev/null)
+if [ -n "$conflicts" ]; then
+  rc=1
+  echo
+  echo "getdotfiles: the update and your local changes touched the same lines in:"
+  printf '%s\n' "$conflicts" | sed 's/^/    /'
+  echo "Those files now hold conflict markers (<<<<<<< ... >>>>>>>), so the"
+  echo "programs that read them will refuse them until you fix that. Your own"
+  echo "version is kept in the stash (git -C \"$repo\" stash list)."
+  echo
+  echo "  Take the update's version of a file (usual for a config that a program"
+  echo "  wrote to, such as herdr/config.toml):"
+  printf '%s\n' "$conflicts" | while IFS= read -r f; do
+    echo "    git -C \"$repo\" checkout HEAD -- \"$f\""
+  done
+  echo "  See what your local change was, then drop it once you have looked:"
+  echo "    git -C \"$repo\" stash show -p"
+  echo "    git -C \"$repo\" stash drop"
+fi
+
+# herdr refuses a whole config.toml it cannot parse and falls back to its
+# defaults, so check the one it will load — only when it is this repo's.
+herdr_conf=$HOME/.config/herdr/config.toml
+herdr_bin=${HERDR_BIN_PATH:-herdr}
+if [ -z "$conflicts" ] && [ -L "$herdr_conf" ] &&
+  command -v "$herdr_bin" >/dev/null 2>&1; then
+  case $(readlink "$herdr_conf") in
+    "$repo"/*)
+      if ! out=$("$herdr_bin" config check 2>&1); then
+        rc=1
+        echo
+        echo "getdotfiles: herdr cannot load herdr/config.toml (herdr config check):"
+        printf '%s\n' "$out" | sed 's/^/    /'
+      fi
+      ;;
+  esac
+fi
+
+if [ "$rc" = 0 ]; then
+  echo "Done"
+else
+  echo
+  echo "getdotfiles: finished with problems (above)."
+fi
+exit "$rc"

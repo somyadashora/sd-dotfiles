@@ -8,7 +8,11 @@
 # `pwd -P` resolves that symlink without needing GNU readlink -f.
 here=$(cd "$(dirname "$0")" && pwd -P) || exit 1
 repo=$(dirname "$(dirname "$here")")
-echo "Getting Dot Files . . ."
-git -C "$repo" pull --rebase --autostash
-echo "Done"
-sleep 1
+# bin/getdotfiles does the pull and reports anything it left broken; on
+# failure the popup waits for Enter, so the report can be read.
+if "$repo/bin/getdotfiles"; then
+  sleep 1
+else
+  printf '\npress enter to close '
+  read -r _
+fi

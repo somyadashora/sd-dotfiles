@@ -372,7 +372,7 @@ tmux-cs                  # print the tmux keybinding cheatsheet
 herdr-cs                 # print the herdr cheatsheet (keys + plugin usage)
 rex-cs                   # print the Rex cheatsheet (the same keys, in Rex)
 git-cs                   # print the git aliases
-getdotfiles              # git pull --rebase on this repo
+getdotfiles              # pull this repo; says so if the pull left a file broken
 prompt-check             # verify Nerd Font glyphs render correctly
 ```
 

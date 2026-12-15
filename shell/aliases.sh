@@ -79,7 +79,8 @@ function watchtty {
   fi
 }
 
-abbrev-alias getdotfiles="git -C $DOTFILES_DIR pull --rebase --autostash"
+# getdotfiles is bin/getdotfiles (on PATH): the pull, plus a plain report when
+# it left a file in conflict or herdr's config unloadable.
 
 # herdr session handling. Bare `herdr` already starts-or-attaches the default
 # session, so hdr is the one you actually use; the other two are for the case
