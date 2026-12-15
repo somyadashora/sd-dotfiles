@@ -1,0 +1,67 @@
+#!/bin/sh
+# rex-tabs SESSION_ID LIST — fzf over one Rex session's tabs, with a live
+# preview of each, the Rex twin of tmux-fzf's window switcher and herdr's
+# navigator. rex/init.lua's "SD: Tabs (fzf)" action (prefix+f) builds LIST
+# from rex.session.view and runs this in a popup; Enter goes to the tab.
+#
+# LIST is one line per tab, fields separated by a tab character:
+#   1 window id   2 w|b   3 window id | block id   4 what fzf shows
+# Field 2/3 is what the preview captures: `rex capture -w <window>` prints the
+# focused pane of that window, but in the tab this popup floats over, the
+# focused pane IS the popup, so that tab is previewed by the block that had
+# focus when the key was pressed (`-b <block>`).
+#
+# Runs in a Rex terminal: REX_BIN_DIR is set there, and is used first, since
+# Perl's Rex deploy tool is also called `rex` on many Macs.
+
+sid=${1:-}
+list=${2:-}
+tab=$(printf '\t')
+
+REX=${REX_BIN_DIR:+$REX_BIN_DIR/}rex
+REX_TABS_SESSION=$sid
+export REX REX_TABS_SESSION
+
+hold() {
+  printf '%s\n\npress enter to close ' "$*"
+  read -r _
+  exit 1
+}
+
+if [ -z "$sid" ] || [ -z "$list" ]; then
+  hold "rex-tabs: no tabs were passed in"
+fi
+
+# A popup gets a login shell's environment; Homebrew's bin may still be
+# missing from PATH when the login files never add it.
+if ! command -v fzf >/dev/null 2>&1; then
+  for d in /opt/homebrew/bin /usr/local/bin "$HOME/.fzf/bin"; do
+    [ -x "$d/fzf" ] && PATH="$PATH:$d"
+  done
+fi
+command -v fzf >/dev/null 2>&1 ||
+  hold "rex-tabs: fzf is not installed. Cmd+P (Rex's Go to Anything) lists the tabs too."
+
+# The look of fzf/fzf.sh (rounded border, reverse, ❯), but in ANSI colour
+# names, so the picker wears whichever Rex theme is active: magenta is the
+# accent (mauve in SD Crust), black the selection row (each theme's surface).
+# --height=100% comes after any inherited FZF_DEFAULT_OPTS height, to fill
+# the popup.
+# shellcheck disable=SC2016  # the preview's $REX expands when fzf runs it
+pick=$(printf '%s\n' "$list" | fzf \
+  --delimiter="$tab" --with-nth=4 --no-sort --cycle \
+  --layout=reverse --border=rounded --info=inline-right --height=100% \
+  --prompt='❯ ' --pointer='❯' --border-label=' Rex tabs ' \
+  --header='Enter: go to tab   Esc: cancel   Ctrl+/: preview' \
+  --color='fg:-1,bg:-1,gutter:-1,bg+:black,fg+:-1,hl:yellow,hl+:yellow' \
+  --color='prompt:magenta,pointer:magenta,border:bright-black' \
+  --color='label:magenta,header:cyan,info:bright-black' \
+  --preview-window='down,65%,border-top' \
+  --bind='ctrl-/:toggle-preview' \
+  --preview='"$REX" capture -s "$REX_TABS_SESSION" -{2} {3} --trim 2>/dev/null | tail -n "${FZF_PREVIEW_LINES:-40}"') ||
+  exit 0
+
+wid=$(printf '%s\n' "$pick" | cut -f1)
+[ -n "$wid" ] || exit 0
+"$REX" window focus -s "$sid" "$wid" ||
+  hold "rex-tabs: rex window focus $wid failed"

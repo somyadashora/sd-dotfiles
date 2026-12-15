@@ -42,8 +42,11 @@
 --
 -- SESSIONS (Rex's sessions are herdr's workspaces: a project holding tabs):
 --   Ctrl+b + w              - Session picker
---   Ctrl+b + f              - Go to anything: one fuzzy list of sessions, tabs,
---                             panes and agents (tmux-fzf / herdr-navigator)
+--   Ctrl+b + f              - fzf over this session's tabs, with a live
+--                             preview of each; Enter goes there (tmux-fzf /
+--                             herdr-navigator). Ctrl+/ hides the preview
+--   Cmd+P                   - Go to anything: one fuzzy list of every
+--                             session, tab, pane and agent (Rex's own)
 --   Ctrl+b + Alt+b          - Jump back to where you were (same as ;)
 --   Ctrl+b + ( / )          - Previous / next session
 --   Ctrl+b + Shift+n        - New session
@@ -241,7 +244,6 @@ end
 -- Sessions and agents
 -- ----------------------------------------------------------------------------
 pbind("w", "session.switch")
-pbind("f", "pane.go_to")
 pbind("alt+b", "client.navigate.back")
 pbind("shift+9", "session.previous") -- (
 pbind("shift+0", "session.next") -- )
@@ -376,6 +378,88 @@ rm -f "$f"]], ctx.block_id, 0.9, 0.9)
   end,
 })
 
+-- prefix+f: fzf over this session's tabs (rex/scripts/rex-tabs), in a popup.
+-- The tab list comes from rex.session.view, whose per-window fields Rex does
+-- not document beyond `windows` and `label`, so they are read defensively: a
+-- window's id is `window_id`, else `id`, else any "window:…" string in it,
+-- and the current tab is the one whose subtree holds the focused block's id.
+-- Anything it cannot read, it hands to Rex's own Go to Anything (Cmd+P)
+-- instead, so the key never goes dead.
+local function holds(t, needle, depth)
+  if depth > 16 then
+    return false
+  end
+  for _, v in pairs(t) do
+    if v == needle or (type(v) == "table" and holds(v, needle, depth + 1)) then
+      return true
+    end
+  end
+  return false
+end
+
+local function window_id(w)
+  for _, k in ipairs({ "window_id", "id" }) do
+    if type(w[k]) == "string" and w[k] ~= "" then
+      return w[k]
+    end
+  end
+  for _, v in pairs(w) do
+    if type(v) == "string" and v:match("^window:") then
+      return v
+    end
+  end
+end
+
+-- One line per tab for rex-tabs: window id, preview kind, preview target,
+-- and what fzf shows. nil when the view cannot be read.
+local function tab_lines(view, focused)
+  local windows = type(view) == "table" and view.windows
+  if type(windows) ~= "table" or #windows == 0 then
+    return nil
+  end
+  local lines = {}
+  for i, w in ipairs(windows) do
+    local id = type(w) == "table" and window_id(w)
+    if not id or id:find("[%c]") then
+      return nil
+    end
+    local label = type(w.label) == "string" and w.label:gsub("%c", " ") or ""
+    if label == "" then
+      label = "tab " .. i
+    end
+    local here = focused and holds(w, focused, 0)
+    lines[#lines + 1] = table.concat({
+      id,
+      here and "b" or "w",
+      here and focused or id,
+      ("%d  %s%s"):format(i, label, here and "  ●" or ""),
+    }, "\t")
+  end
+  return table.concat(lines, "\n")
+end
+
+rex.action({
+  name = "sd_tabs",
+  title = "SD: Tabs (fzf)",
+  description = "fzf over this session's tabs with a live preview; Enter goes there",
+  category = "SD dotfiles",
+  run = function(ctx, args)
+    local view = rex.session.view({})
+    local list = tab_lines(view, ctx.block_id)
+    local dir = rex_dir()
+    local script = dir and dir .. "/scripts/rex-tabs"
+    local f = script and io.open(script, "r")
+    if f then
+      f:close()
+    end
+    if not (list and f and ctx.session_id) then
+      rex.client.queue("pane.go_to")
+      return
+    end
+    popup({ "sh", script, ctx.session_id, list }, 0.9, 0.85)
+  end,
+})
+
 pbind("shift+t", "pane.new_floating")
 pbind("alt+g", "sd_lazygit")
 pbind("alt+d", "sd_getdotfiles")
@@ -385,6 +469,7 @@ pbind("alt+c", "sd_cheatsheet")
 -- list it, the app on the Mac (2026-12) calls it an unknown action.
 pbind("shift+[Slash]", "sd_cheatsheet") -- ?
 pbind("e", "sd_scrollback")
+pbind("f", "sd_tabs")
 
 -- ----------------------------------------------------------------------------
 -- One-time settings

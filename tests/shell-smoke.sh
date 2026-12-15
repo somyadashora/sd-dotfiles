@@ -11,7 +11,8 @@
 #   6. Claude Code's themes: committed files match claude/gen-themes
 #   7. Rex: init.lua parses (when a Lua is installed), its mocha theme has
 #      exactly ghostty/config's colours, the generated pastel themes match
-#      rex/gen-themes, and every theme the picker lists has a file
+#      rex/gen-themes, every theme the picker lists has a file, and the tab
+#      picker (rex/scripts/rex-tabs, under a fake fzf) previews and focuses
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -318,6 +319,38 @@ elif "$rex_luac" -p "$repo/rex/init.lua" >"$work/rexlua.log" 2>&1; then
   pass "rex/init.lua parses ($rex_luac)"
 else
   fail "rex/init.lua does not parse"; sed 's/^/      | /' "$work/rexlua.log"
+fi
+# rex/scripts/rex-tabs, the prefix+f tab picker: a fake fzf picks the third
+# tab and runs the --preview it was handed for that line, with {2} and {3}
+# quoted the way fzf quotes them; a fake rex records what it is asked.
+rt="$work/rextabs"
+mkdir -p "$rt/bin"
+cat >"$rt/bin/rex" <<'REXEOF'
+#!/bin/sh
+echo "rex $*" >>"$RT_LOG"
+[ "$1" = capture ] && echo screen
+exit 0
+REXEOF
+cat >"$rt/bin/fzf" <<'FZFEOF'
+#!/bin/sh
+for a; do case $a in --preview=*) prev=${a#--preview=} ;; esac; done
+line=$(sed -n 3p)
+f2=$(printf '%s\n' "$line" | cut -f2)
+f3=$(printf '%s\n' "$line" | cut -f3)
+prev=$(printf '%s' "$prev" | sed "s|{2}|'$f2'|; s|{3}|'$f3'|")
+FZF_PREVIEW_LINES=5 sh -c "$prev" >"$RT_PREVIEW"
+printf '%s\n' "$line"
+FZFEOF
+chmod +x "$rt/bin/rex" "$rt/bin/fzf"
+rt_list=$(printf 'window:W1\tw\twindow:W1\t1  editor\nwindow:W2\tb\tblock:B2\t2  tab 2\nwindow:W3\tw\twindow:W3\t3  logs')
+if PATH="$rt/bin:$PATH" REX_BIN_DIR="$rt/bin" RT_LOG="$rt/log" RT_PREVIEW="$rt/preview" \
+     sh "$repo/rex/scripts/rex-tabs" session:S1 "$rt_list" </dev/null >"$rt/out" 2>&1 &&
+   grep -qx 'rex capture -s session:S1 -w window:W3 --trim' "$rt/log" &&
+   grep -qx 'rex window focus -s session:S1 window:W3' "$rt/log" &&
+   [ "$(cat "$rt/preview")" = screen ]; then
+  pass "rex-tabs previews and focuses the picked tab"
+else
+  fail "rex-tabs"; cat "$rt/log" "$rt/out" 2>/dev/null | sed 's/^/      | /'
 fi
 
 echo
