@@ -75,7 +75,8 @@
 --   Ctrl+b + Alt+c          - This cheatsheet (rex-cs in the shell)
 --
 -- HELP / CONFIG:
---   Ctrl+b + ?              - Every key that can follow the prefix
+--   Ctrl+b + ?              - This cheatsheet (same as Ctrl+b + Alt+c); the
+--                             pill after a bare prefix lists the keys too
 --   Ctrl+b + :              - Command palette (every action; Cmd+Shift+P too)
 --   Ctrl+b + s              - Settings
 --   Ctrl+b + r              - Reload this file (rex config reload does the same)
@@ -120,6 +121,9 @@ local SHELL = "com.superlogical.terminal.shell"
 -- Keyboard Shortcuts > Input Sources (the same note as ghostty/config).
 local PREFIXES = { "ctrl+space", "ctrl+b" }
 
+-- Rex reports a problem with any of these bindings at the rex.bind line
+-- inside pbind, not at the pbind call, and once per prefix ("2 problems"):
+-- grep this file for the action it names.
 local function pbind(key, action, args)
   for _, p in ipairs(PREFIXES) do
     rex.bind(p .. ">" .. key, action, args)
@@ -260,7 +264,6 @@ pbind("]", "pane.paste")
 -- ----------------------------------------------------------------------------
 -- Help, palette, config
 -- ----------------------------------------------------------------------------
-pbind("shift+[Slash]", "client.key_hints.show") -- ?
 pbind("shift+;", "client.palette.toggle") -- :
 pbind("s", "client.settings")
 pbind("r", "client.config.reload")
@@ -378,6 +381,9 @@ pbind("alt+g", "sd_lazygit")
 pbind("alt+d", "sd_getdotfiles")
 pbind("g>d>f", "sd_getdotfiles")
 pbind("alt+c", "sd_cheatsheet")
+-- tmux's prefix+? lists the keys. Not Rex's client.key_hints.show: the docs
+-- list it, the app on the Mac (2026-12) calls it an unknown action.
+pbind("shift+[Slash]", "sd_cheatsheet") -- ?
 pbind("e", "sd_scrollback")
 
 -- ----------------------------------------------------------------------------
