@@ -7,6 +7,10 @@
 -- Like tmux, Rex owns both prefixes: Ctrl+b Ctrl+b sends a literal Ctrl+b
 -- (a tmux or herdr running INSIDE a Rex pane, readline's back-one-char) and
 -- Ctrl+b Ctrl+Space sends Ctrl+Space (nvim-cmp's manual completion).
+-- After a prefix Rex pops up a pill of the keys that can follow: that is the
+-- "prefix is waiting" sign (tmux turns its session pill red instead). Esc
+-- cancels the prefix. The pill is a Rex setting that "SD: Apply dotfiles
+-- settings" turns on (HELP / CONFIG below).
 --
 -- TABS (tmux windows):
 --   Ctrl+b + c              - New tab
@@ -77,10 +81,15 @@
 --   Ctrl+b + r              - Reload this file (rex config reload does the same)
 --   rex config check        - Check this file for mistakes
 --   rex keymap              - What Rex actually loaded, key by key
+--   Ctrl+b + Alt+t          - Theme: Catppuccin Mocha (Ghostty's colours), or
+--                             a pastel one on a near-black background: Crust
+--                             (catppuccin), Midnight (tokyonight), Deep Ocean
+--                             (material), Dragon (kanagawa, the softest)
 --   Palette > "SD: Apply dotfiles settings" - one time, on a new Mac: Option
 --                             as Alt (Alt+hjkl needs it), the key-hint popup
 --                             after a prefix, the MesloLGS Nerd Font and the
---                             same Catppuccin Mocha colours as Ghostty
+--                             same Catppuccin Mocha colours as Ghostty (run
+--                             again, it puts Mocha back over a picked theme)
 --
 -- NO REX EQUIVALENT (stay in tmux or herdr for these):
 --   synchronize-panes, tmux-pad (Ctrl+b + P), tmux-watch (Ctrl+b + W),
@@ -286,6 +295,16 @@ local function config_file()
   return xdg .. "/rex/init.lua"
 end
 
+-- The repo's rex/ directory: this file's link (install.sh makes an absolute
+-- one) followed with plain readlink, or the file's own directory when Rex was
+-- pointed straight at the repo. rex.exec, since io.popen raises in Rex.
+local function rex_dir()
+  local cfg = config_file()
+  local r = rex.exec({ "readlink", cfg })
+  local target = r and r.ok and r.stdout:gsub("%s+$", "") or cfg
+  return target:match("^(/.*)/[^/]*$")
+end
+
 local function popup(argv, w, h)
   local _, err = rex.session.new_layer({
     bounds = { (1 - w) / 2, (1 - h) / 2, w, h },
@@ -371,9 +390,10 @@ pbind("e", "sd_scrollback")
 --     (Ghostty's macos-option-as-alt). Costs typing ø, ˙ and friends.
 --   - The key-hint popup after a prefix, which-key style.
 --   - MesloLGS Nerd Font at 14pt, the font the Brewfile installs.
---   - rex/sd-catppuccin-mocha: the colours of ghostty/config, nvim's yellow
---     cursor included (tests/shell-smoke.sh keeps the two files in step).
+--   - rex/themes/sd-catppuccin-mocha: the colours of ghostty/config, nvim's
+--     yellow cursor included (tests/shell-smoke.sh keeps the two in step).
 --     Found through this file's link; without it, Rex's own Catppuccin Mocha.
+--     Running it again puts Mocha back over a theme "SD: Theme…" picked.
 rex.action({
   name = "sd_setup",
   title = "SD: Apply dotfiles settings",
@@ -384,11 +404,8 @@ rex.action({
     rex.client.queue("client.setting.terminal.keyboard.sequence_hints", { value = true })
     rex.client.queue("client.setting.terminal.typography.font", { value = "MesloLGS Nerd Font" })
     rex.client.queue("client.setting.terminal.typography.size", { value = 14 })
-    local cfg = config_file()
-    local r = rex.exec({ "readlink", cfg })
-    local target = r and r.ok and r.stdout:gsub("%s+$", "") or cfg
-    local theme = target:match("^(/.*)/[^/]*$")
-    theme = theme and theme .. "/sd-catppuccin-mocha"
+    local dir = rex_dir()
+    local theme = dir and dir .. "/themes/sd-catppuccin-mocha"
     local f = theme and io.open(theme, "r")
     if f then
       f:close()
@@ -398,3 +415,66 @@ rex.action({
     end
   end,
 })
+
+-- ----------------------------------------------------------------------------
+-- Themes
+-- ----------------------------------------------------------------------------
+-- rex/themes/ holds Ghostty theme files, which Rex imports and selects in one
+-- step (client.theme.import). sd-catppuccin-mocha is ghostty/config's own
+-- colours; the other four are the repo's palettes on each scheme's darkest
+-- background, pastels on near-black, written by rex/gen-themes (edit the
+-- palettes there). An imported theme also joins Rex's own list (Settings >
+-- Themes, or the palette's "Change Theme…").
+local THEMES = {
+  { id = "sd-catppuccin-mocha", title = "SD Catppuccin Mocha",
+    subtitle = "ghostty/config's colours on #1e1e2e" },
+  { id = "sd-crust", title = "SD Crust",
+    subtitle = "catppuccin mocha pastels on crust #11111b" },
+  { id = "sd-midnight", title = "SD Midnight",
+    subtitle = "tokyonight on night's darkest #0c0e14" },
+  { id = "sd-deep-ocean", title = "SD Deep Ocean",
+    subtitle = "material pastels on deep ocean #0f111a" },
+  { id = "sd-dragon", title = "SD Dragon",
+    subtitle = "kanagawa dragon's soft muted pastels on #0d0c0c" },
+}
+
+-- With name= (a key binding's args, or `rex do sd_theme name=sd-crust` with
+-- Remote Control on) it applies that theme; without, it asks in the palette.
+rex.action({
+  name = "sd_theme",
+  title = "SD: Theme…",
+  description = "Catppuccin Mocha, or a pastel theme on a near-black background",
+  category = "SD dotfiles",
+  args = { name = "string?" },
+  run = function(ctx, args)
+    local id = args.name
+    if id == nil or id == "" then
+      id = rex.ui.pick({
+        title = "SD theme",
+        placeholder = "Filter themes",
+        confirm = "Use theme",
+        items = THEMES,
+      })
+      if id == nil then
+        return
+      end
+    end
+    local known = false
+    for _, t in ipairs(THEMES) do
+      known = known or t.id == id
+    end
+    if not known then
+      error("no SD theme named " .. id, 0)
+    end
+    local dir = rex_dir()
+    local path = dir and dir .. "/themes/" .. id
+    local f = path and io.open(path, "r")
+    if not f then
+      error("theme file not found: " .. tostring(path), 0)
+    end
+    f:close()
+    rex.client.queue("client.theme.import", { path = path })
+  end,
+})
+
+pbind("alt+t", "sd_theme")
