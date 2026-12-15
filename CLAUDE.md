@@ -207,7 +207,9 @@ nvim's yellow cursor (`#ffd866`, not the mauve accent — see the herdr cursor
 note), `macos-option-as-alt` (Alt+hjkl and fzf's Alt+C need a real
 Alt), shell integration without `cursor` (nvim-zsh / nvim-bash own the cursor
 shape) and with `ssh-env` (TERM=xterm-256color over ssh, for Linux boxes with
-no xterm-ghostty terminfo).
+no xterm-ghostty terminfo). It ends with `config-file =
+?~/.config/ghostty/theme.local`, the per-machine theme `bin/ghostty-theme`
+writes (see **Themes** under `## Rex`).
 
 ## Tests and CI
 
@@ -220,7 +222,8 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # matching claude/gen-themes; rex/init.lua parsing (where a
                                 # luac exists), its mocha theme matching ghostty/config's colours,
                                 # the pastel themes matching rex/gen-themes, and every theme the
-                                # picker lists having a file.
+                                # picker lists having a file; ghostty-theme writing, listing and
+                                # removing ~/.config/ghostty/theme.local for every theme.
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -957,8 +960,9 @@ custom theme (a built-in `name` plus `[theme.custom]` token overrides; no
 theme files, no includes), so per-scheme RGB themes would mean rewriting the
 tracked config.toml on every switch. Instead it uses herdr's built-in
 `terminal` theme, which names ANSI colours and lets the terminal paint them
-from its palette: Rex's Crust / Midnight / Deep Ocean / Dragon, or Ghostty's
-Mocha, carry over with nothing to switch. Overrides: `accent` and `mauve` =
+from its palette: Rex's Crust / Midnight / Deep Ocean / Dragon, or
+whichever of the same five `ghostty-theme` gave Ghostty, carry over with
+nothing to switch. Overrides: `accent` and `mauve` =
 ANSI magenta, the purple slot (mauve in Crust, the scheme's own purple
 elsewhere, pink in Mocha, whose catppuccin terminal palette has no mauve),
 and `active_row_bg` = ANSI 0 — text keeps at least 4.7:1 on it in all five
@@ -1171,6 +1175,24 @@ file or a colour under its contrast floor (text 7:1, accents 4.5, palette 8
 `rex.ui.pick` over the `THEMES` list in init.lua, or takes `name=`; it
 refuses an id not in that list, and the smoke test checks every listed id
 has a file.
+
+**Ghostty picks from the same files** with `bin/ghostty-theme NAME` (POSIX
+sh, on PATH through `shell/env.sh`). Ghostty has no command that sets a theme
+or reloads, and `ghostty/config`'s own colour lines win over any `theme =`
+line, so the switch is an include: `ghostty/config` ends with `config-file =
+?~/.config/ghostty/theme.local` (`?` = optional; Ghostty expands `~/` there
+and reads every include after the whole file, so the include's colours win),
+and the script writes that file as a marker line plus one `config-file =` the
+absolute path of `rex/themes/sd-NAME`, found from its own location. The
+inner include deliberately has no `?`: after the repo moves, Ghostty reports
+the missing file rather than quietly falling back to Mocha. `mocha` deletes
+the file, since ghostty/config's colours ARE that theme (the smoke test keeps
+them equal). A theme.local without the marker line is someone else's and is
+refused, not overwritten. The script never signals Ghostty — the GTK app
+reloads on SIGUSR2, but an app without that handler dies of it — so it prints
+the reload key, `Cmd+Shift+,` / `Ctrl+Shift+,`. Not tested against a real
+Ghostty here (the container has none); the include rules come from its
+source.
 
 **The prefix indicator is Rex's sequence-hint pill and nothing else.**
 After `Ctrl+b` / `Ctrl+Space`, Rex shows the keys that can follow
@@ -1846,4 +1868,6 @@ italic-check  # print an upright/italic pair — does this terminal really
 watch-ps PROC # live one-process dashboard in the CURRENT terminal (no tmux):
               # ps tree + CPU/RAM/disk-I/O vitals in plain words under watch -d
               # -n 1. Target by pid/name, or no arg = newest process you own
+ghostty-theme NAME  # Ghostty's theme on this machine: crust / midnight /
+              # deep-ocean / dragon / mocha (no arg lists them); then Cmd+Shift+,
 ```

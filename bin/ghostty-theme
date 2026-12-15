@@ -1,0 +1,153 @@
+#!/bin/sh
+# ghostty-theme — switch Ghostty between this repo's themes, the same five
+# files Rex picks from (rex/themes/sd-*).
+#
+#   ghostty-theme            list them, the current one marked with *
+#   ghostty-theme midnight   switch to SD Midnight (sd-midnight works too)
+#   ghostty-theme mocha      back to ghostty/config's own Catppuccin Mocha
+#
+# Ghostty has no command that sets a theme, and ghostty/config's own colour
+# lines would win over a `theme =` line anyway. So ghostty/config ends with an
+# optional include of a per-machine file:
+#
+#   config-file = ?~/.config/ghostty/theme.local
+#
+# Ghostty reads includes after the whole config, so their colours win. This
+# script writes that file — one config-file line naming a theme in this
+# checkout — or removes it for Mocha. Nothing tracked changes, so the choice
+# stays per machine. It never signals Ghostty (no reload command exists, and
+# a signal it does not handle would kill it): reload with Cmd+Shift+, on
+# macOS, Ctrl+Shift+, on Linux. herdr's colours follow the terminal, so a
+# herdr inside Ghostty switches with it.
+#
+# POSIX sh; no readlink -f (old BSD has none).
+set -u
+
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self") || break
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+repo=$(cd "$(dirname "$self")/.." && pwd -P) || exit 1
+themes=$repo/rex/themes
+conf_dir=$HOME/.config/ghostty
+local_file=$conf_dir/theme.local
+marker='# Written by ghostty-theme (sd-dotfiles)'
+
+usage() {
+  sed -n '2,8s/^# \{0,1\}//p' "$self"
+}
+
+# The theme a file of ours points at, else nothing.
+current() {
+  if [ -f "$local_file" ]; then
+    sed -n 's|^config-file = .*/\(sd-[a-z0-9-]*\)$|\1|p' "$local_file" | tail -n 1
+  else
+    echo sd-catppuccin-mocha
+  fi
+}
+
+# The prompt scheme with the same palette, for a full match.
+scheme() {
+  case $1 in
+    sd-catppuccin-mocha | sd-crust) echo catppuccin ;;
+    sd-midnight) echo tokyonight ;;
+    sd-deep-ocean) echo material ;;
+    sd-dragon) echo kanagawa ;;
+  esac
+}
+
+short() {
+  case $1 in
+    sd-catppuccin-mocha) echo mocha ;;
+    *) echo "${1#sd-}" ;;
+  esac
+}
+
+reload_key() {
+  case $(uname -s) in
+    Darwin) echo 'Cmd+Shift+,' ;;
+    *) echo 'Ctrl+Shift+,' ;;
+  esac
+}
+
+list() {
+  cur=$(current)
+  for f in "$themes"/sd-*; do
+    [ -f "$f" ] || continue
+    id=${f##*/}
+    mark=' '
+    [ "$id" = "$cur" ] && mark='*'
+    bg=$(sed -n 's/^background = //p' "$f" | head -n 1)
+    printf '%s %-11s %-8s prompt-tc %s\n' "$mark" "$(short "$id")" "$bg" "$(scheme "$id")"
+  done
+  if [ -f "$local_file" ] && [ -z "$cur" ]; then
+    echo 'note: ~/.config/ghostty/theme.local was not written by ghostty-theme; left alone'
+  fi
+}
+
+# A theme.local we did not write is somebody's own: leave it alone.
+ours() {
+  [ ! -e "$local_file" ] || head -n 1 "$local_file" | grep -qxF "$marker"
+}
+
+case ${1-} in
+  '' | -l | --list) list; exit 0 ;;
+  -h | --help) usage; exit 0 ;;
+  -*) echo "ghostty-theme: unknown option $1" >&2; usage >&2; exit 2 ;;
+  mocha | default | catppuccin | catppuccin-mocha) id=sd-catppuccin-mocha ;;
+  sd-*) id=$1 ;;
+  *) id=sd-$1 ;;
+esac
+
+case $id in
+  *[!a-z0-9-]*) ok=no ;;
+  *) [ -f "$themes/$id" ] && ok=yes || ok=no ;;
+esac
+if [ "$ok" = no ]; then
+  echo "ghostty-theme: no theme '$1'. These exist:" >&2
+  list >&2
+  exit 1
+fi
+
+if ! ours; then
+  echo "ghostty-theme: ~/.config/ghostty/theme.local was not written by ghostty-theme;" >&2
+  echo "  move it aside and run this again." >&2
+  exit 1
+fi
+
+if [ "$id" = sd-catppuccin-mocha ]; then
+  # ghostty/config's own colour lines ARE this theme (the smoke test keeps
+  # them equal), so Mocha is the absence of an override.
+  rm -f "$local_file" || exit 1
+else
+  case $repo in
+    *'
+'*) echo "ghostty-theme: the repo path has a newline in it" >&2; exit 1 ;;
+  esac
+  mkdir -p "$conf_dir" || exit 1
+  tmp=$local_file.tmp.$$
+  {
+    echo "$marker"
+    echo "# Ghostty's theme on this machine. ghostty/config includes this file,"
+    echo "# and an include is read last, so these colours win over its own."
+    echo "# Change it with ghostty-theme NAME; ghostty-theme mocha removes it."
+    echo "config-file = $themes/$id"
+  } >"$tmp" || { rm -f "$tmp"; exit 1; }
+  mv -f "$tmp" "$local_file" || { rm -f "$tmp"; exit 1; }
+fi
+
+title=$(sed -n '1s/^# \([^:,]*\)[:,].*/\1/p' "$themes/$id")
+echo "Ghostty theme: ${title:-$id}. Reload Ghostty to see it: $(reload_key)"
+echo "The prompt to match: prompt-tc $(scheme "$id") (or prompt-sd / -minimal / -maximus)"
+if [ ! -f "$conf_dir/config" ]; then
+  echo "note: no ~/.config/ghostty/config — run ./install.sh to link ghostty/config" >&2
+elif ! grep -q 'theme\.local' "$conf_dir/config"; then
+  echo "note: ~/.config/ghostty/config does not include theme.local, so this has no" >&2
+  echo "  effect until it does: link ghostty/config (./install.sh) or add" >&2
+  echo "  config-file = ?~/.config/ghostty/theme.local" >&2
+fi
+exit 0
