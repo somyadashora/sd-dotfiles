@@ -85,8 +85,9 @@ cat > "$happ/layouts/main.json" <<'JSON'
     "choices": [ { "value": "show", "label": "Show" }, { "value": "folded", "label": "Folded" } ] } },
   "children": [
     { "id": "sidebar", "type": "column", "size": { "px": 268 }, "children": [
-      { "id": "spaces", "type": "block", "content": { "mod": "sheet-side", "props": { "part": "spaces" } } },
-      { "id": "agents", "type": "block", "content": { "mod": "sheet-side", "props": { "part": "agents" } } } ] },
+      { "id": "sidebar-lists", "type": "column", "children": [
+        { "id": "spaces", "type": "block", "content": { "mod": "sheet-side", "props": { "part": "spaces" } } },
+        { "id": "agents", "type": "block", "content": { "mod": "sheet-side", "props": { "part": "agents" } } } ] } ] },
     { "id": "work", "type": "column", "children": [
       { "id": "tabs", "type": "block", "size": { "px": 46 }, "content": { "mod": "sheet-tabs" } },
       { "id": "sheet", "type": "row", "children": [
@@ -465,8 +466,9 @@ problems = [what for what, ok in [
     ("panel shown", "hidden" not in panel),
     ("Files active", body.get("active") == "files"),
     ("Files is sd-tree", mod(find(sd, "files")) == "sd-tree"),
-    ("Changes: git-panel with Power Tools, else Herdr's",
-     find(sd, "changes").get("content") == ({"mod": "git-panel"} if power else {"mod": "changes", "props": {"bare": True}})),
+    ("Changes: gone with Power Tools (the diff and git views replace it), else Herdr's after Files",
+     [c.get("id") for c in body.get("children", [])] == (["files"] if power else ["files", "changes"])
+     and (power or find(sd, "changes").get("content") == {"mod": "changes", "props": {"bare": True}})),
     ("Spaces: spaces-sidebar with Power Tools, else Herdr's",
      mod(find(sd, "spaces")) == ("spaces-sidebar" if power else "sheet-side")),
     ("machine-stats headless in the sidebar, and running (not hidden), only with Power Tools",
@@ -496,12 +498,20 @@ problems = [what for what, ok in [
     ("tab row keeps the tabs' height", row.get("size") == {"px": 46}),
     ("sd-bar side", (bar.get("content") or {}).get("props", {}).get("side") == ("right" if mac else "left")),
     ("sd-nav in work", any(mod(c) == "sd-nav" for c in work["children"])),
+    ("sd-side before Herdr's Spaces and Agents, which are hidden",
+     [(c.get("id"), mod(c), bool(c.get("hidden"))) for c in find(sd, "sidebar-lists")["children"]]
+     == [("sd-side", "sd-side", False), ("spaces", "spaces-sidebar" if power else "sheet-side", True),
+         ("agents", "sheet-side", True)]),
+    ("Sidebar > Herdr's shows Herdr's lists again",
+     opts.get("sidebar", {}).get("default") == "sd"
+     and opts["sidebar"]["set"] == {"herdr": {"sd-side": {"hidden": True}, "spaces": {"hidden": False},
+                                              "agents": {"hidden": False}}}),
 ] if not ok]
 if problems:
     sys.exit("wrong: " + ", ".join(problems))
 PY
   if python3 -I "$work/happ-check.py" "$happ/layouts/sd.json" "$os" >"$work/happ-layout.log" 2>&1; then
-    pass "SD layout written from main.json (sd-tree, sd-bar, sd-nav, sd-open)"
+    pass "SD layout written from main.json (sd-tree, sd-bar, sd-nav, sd-side, sd-open)"
   else
     fail "SD layout"; sed 's/^/      | /' "$work/happ-layout.log"
   fi
@@ -518,8 +528,12 @@ def strip(n):
     head = ((n.get("content") or {}).get("pane") or {}).get("header")
     if head:
         head.update({"content": {"mod": "sheet-pane"}, "height": 32})
+    if n.get("id") in ("spaces", "agents"):
+        n.pop("hidden", None)
     kids = []
     for c in n.get("children", []):
+        if c.get("id") == "sd-side":
+            continue
         if c.get("id") == "sd-tab-row":
             tabs = next(k for k in c["children"] if k.get("id") == "tabs")
             tabs["size"] = c["size"]
@@ -529,6 +543,7 @@ def strip(n):
         n["children"] = kids
     return n
 sd["options"].pop("pane_header")
+sd["options"].pop("sidebar")
 sd["terminal_padding"] = [6, 18]
 json.dump(strip(sd), open(sys.argv[2], "w"), indent=2)
 PY

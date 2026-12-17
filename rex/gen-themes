@@ -22,6 +22,14 @@ selection, cursor, ansi[16], colors}), which install.sh links into
 `colors.accent` is each scheme's purple (Mocha's mauve, though its terminal
 magenta is pink), the repo's accent, as herdr/config.toml's accent is.
 
+One more is the Herdr app's alone, herdr-app/themes/sd-pastel.json: "SD
+Pastel", bright pastels FILLED into the window rather than only its text,
+after the LCARS layout of jkuepker/herdr-layouts (MIT): the sidebar and
+bars a violet slate instead of near-black, a pastel orange accent with dark
+text on it, and the states as LCARS colours them (working blue, needs-you
+red, done gold, idle violet). Its `colors` set every panel token
+(APP_SCHEMES), and --check holds them to the same floors on the chrome.
+
 Only the palettes below are hand-written. The bright colours 9-14 are each
 accent lightened 18% toward white, so they stay pastel and stay distinct.
 
@@ -73,6 +81,30 @@ SCHEMES = {
 }
 
 ACCENTS = ("red", "green", "yellow", "blue", "magenta", "cyan")
+
+# The Herdr app's own: a palette as above plus `app`, the panel tokens
+# (herdr-app src/settings.rs resolve(): chrome = sidebars and bars, canvas
+# behind cards, raised / popover the panels on them, muted / dim text,
+# accent with accent_foreground on it, the four agent states).
+APP_SCHEMES = {
+    "sd-pastel": dict(
+        label="SD Pastel", source="LCARS-style filled pastels",
+        bg="#14121c", fg="#f4e6d8", black="#3a3556", grey="#8f87ad",
+        white="#f0dcc8", bright="#fff1e2", sel="#4d3f66",
+        red="#ff8273", green="#a6dc8c", yellow="#ffd27a", blue="#8ec5ff",
+        magenta="#d9a6e8", cyan="#9fe6ec",
+        app={
+            "chrome": "#3a3556", "canvas": "#322e4b", "surface": "#14121c",
+            "popover": "#2c2842", "raised": "#4a4470",
+            "hover": "#ffffff14", "selected": "#ffb36640", "border": "#ffffff1f",
+            "input": "#ffffff26",
+            "foreground": "#fbf6ff", "muted": "#cfc6ea", "dim": "#a9a0c9",
+            "accent": "#ffb366", "accent_foreground": "#1d1727",
+            "solid": "#ffdcae", "solid_foreground": "#1d1727", "ring": "#ffb366",
+            "working": "#8ec5ff", "blocked": "#ff8273", "done": "#ffd27a",
+            "idle": "#b0acff", "unknown": "#8f87ad",
+        }),
+}
 
 
 def rgb(h):
@@ -144,11 +176,17 @@ def read_ghostty(path):
             "ansi": t["ansi"]}
 
 
-def render_herdr_app(bg, fg, sel, cursor, ansi, accent):
+def render_herdr_app(bg, fg, sel, cursor, ansi, accent, app=None):
     """A Herdr app theme (themes/<name>.json). JSON has no comments: where
     it comes from is said in this file and in CLAUDE.md."""
     def row(cs):
         return "    " + ", ".join('"%s"' % c for c in cs)
+    if app:
+        colors = ['  "colors": {'] + [
+            '    "%s": "%s"%s' % (k, v, "," if i < len(app) - 1 else "")
+            for i, (k, v) in enumerate(app.items())] + ["  }"]
+    else:
+        colors = ['  "colors": { "accent": "%s" }' % accent]
     return "\n".join([
         "{",
         '  "background": "%s",' % bg,
@@ -159,7 +197,7 @@ def render_herdr_app(bg, fg, sel, cursor, ansi, accent):
         row(ansi[:8]) + ",",
         row(ansi[8:]),
         "  ],",
-        '  "colors": { "accent": "%s" }' % accent,
+        *colors,
         "}",
         "",
     ])
@@ -173,6 +211,10 @@ def outputs():
         out.append((os.path.join(HERDR_APP, slug + ".json"),
                     render_herdr_app(p["bg"], p["fg"], p["sel"], p["yellow"],
                                      palette(p), p["magenta"])))
+    for slug, p in APP_SCHEMES.items():
+        out.append((os.path.join(HERDR_APP, slug + ".json"),
+                    render_herdr_app(p["bg"], p["fg"], p["sel"], p["yellow"],
+                                     palette(p), p["app"]["accent"], p["app"])))
     m = read_ghostty(MOCHA)
     out.append((os.path.join(HERDR_APP, "sd-catppuccin-mocha.json"),
                 render_herdr_app(m["bg"], m["fg"], m["sel"], m["cursor"],
@@ -194,6 +236,24 @@ def check(slug, p):
              ("cursor text", bg, p["yellow"], 4.5)]
     tests += [("palette %d" % i, pal[i], bg, 4.5)
               for i in list(range(1, 7)) + list(range(9, 15))]
+    app = p.get("app")
+    if app:
+        # The panels: text on the chrome and on the panels on it, the states
+        # as marks there, and dark text on the filled accent / solid.
+        ch = app["chrome"]
+        tests += [("ui text on chrome", app["foreground"], ch, 7.0),
+                  ("muted on chrome", app["muted"], ch, 4.5),
+                  ("dim on chrome", app["dim"], ch, 3.0),
+                  ("ui text on raised", app["foreground"], app["raised"], 7.0),
+                  ("ui text on popover", app["foreground"], app["popover"], 7.0),
+                  ("accent on chrome", app["accent"], ch, 4.5),
+                  ("text on accent", app["accent_foreground"], app["accent"], 7.0),
+                  ("text on solid", app["solid_foreground"], app["solid"], 7.0)]
+        tests += [("%s on chrome" % k, app[k], ch, 3.0)
+                  for k in ("working", "blocked", "done", "idle")]
+        # Filled slabs (sd-side): dark text on each accent.
+        tests += [("text on palette %d" % i, app["accent_foreground"], pal[i], 7.0)
+                  for i in range(1, 7)]
     for name, a, b, need in tests:
         c = contrast(a, b)
         if c < need:
@@ -207,7 +267,7 @@ def main(argv):
     if argv[1:] and not check_only:
         sys.exit("usage: gen-themes [--check]")
     problems, stale = [], []
-    for slug, p in SCHEMES.items():
+    for slug, p in list(SCHEMES.items()) + list(APP_SCHEMES.items()):
         problems += check(slug, p)
     for path, text in outputs():
         try:

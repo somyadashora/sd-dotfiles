@@ -492,6 +492,14 @@ const FNS = {
     }
   },
 
+  // Changes: Herdr's Changes panel where the layout has one; in SD with
+  // Herdr Power Tools, which has none, the full-size diff view.
+  changes(self, cx) {
+    const root = layout();
+    if (!findNode(root, "changes") && hostsMod(root, "sd-bar") && findNode(root, "sd-diff")) return FNS.big(self, "diff", cx);
+    return FNS.panel(self, "changes");
+  },
+
   // The SD layout's tab-bar buttons, from the keyboard: nvim or lazygit over
   // the work area, or back to the background; git and diff, the full-size
   // views (Herdr Power Tools), or back to the terminals. Without sd-bar, nvim

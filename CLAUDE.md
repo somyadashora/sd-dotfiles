@@ -1095,8 +1095,8 @@ only puts the config in place, and none of it does anything until the app
 runs. What the app adds over the TUI is **mods**: JavaScript views docked in
 the window or opened as popups, which is how its Files panel (the focused
 pane's folder) and Changes panel (git diff) are made. Those two ship with
-the app; this repo adds six mods of its own (sd-prefix, sd-nav, sd-open,
-sd-bar, sd-tree, sd-pane), four of Herdr Power Tools (fetched, pinned and
+the app; this repo adds seven mods of its own (sd-prefix, sd-nav, sd-open,
+sd-bar, sd-tree, sd-pane, sd-side), four of Herdr Power Tools (fetched, pinned and
 patched, never vendored) and the keys, themes and layout around them. **Written from the app's source and docs, not against a
 running app window** — the container has no display. `herdr-app check`
 loads a mod headless and is the check to run after changing one.
@@ -1164,7 +1164,10 @@ places: the right panel **shown**, on the Files tab; the Files block's mod
 swapped for **sd-tree** (same id, so the app's Files button and per-space
 panel memory still work); the tab bar wrapped in a row `sd-tab-row` with an
 **sd-bar** block beside it; an invisible 0px **sd-nav** block in the work
-column; **sd-open first among the link handlers**; the pane header's mod
+column; **sd-side** before the Spaces block, with Spaces and Agents
+**hidden** (a hidden block's mod does not run, so they cost nothing) and a
+`sidebar` choice option (Settings → Look → Sidebar → "Herdr's") that hides
+sd-side and shows them; **sd-open first among the link handlers**; the pane header's mod
 swapped for **sd-pane** at **24px** (main's is 32) and the root's
 `terminal_padding` cut from main's `[6, 18]` to `[6, 4]` — the 18px above
 the text read as a band between header and terminal (the app also centres
@@ -1173,8 +1176,9 @@ choice option (Settings → Look → Pane header) whose "normal" `set` puts back
 both, main's padding recorded there (which is also how a second run knows
 the padding is done; options live in settings.json, so the file's own tree
 stays the "thin" one whatever is picked); and,
-**where Power Tools is installed**, git-panel in the Changes block (same id,
-`prefix+C`), spaces-sidebar in the Spaces block, a 0px machine-stats
+**where Power Tools is installed**, the Changes block **taken out** of the
+panel (the git and diff views replace it; sd-bar hides its button, below),
+spaces-sidebar in the (hidden) Spaces block, a 0px machine-stats
 block in the sidebar column — **not hidden**: a hidden block's mod never
 runs, so the first cut, hidden like Power Tools' own layout has it (their
 status row un-hides it), drew no stats at all — the terminals block `main`
@@ -1187,12 +1191,13 @@ main changes from release to release, so the repo keeps the recipe rather
 than a copy. It writes nothing until the app has started once (no
 main.json yet; it says so, and install.sh carries on). An existing sd.json
 is **updated, not replaced**: one that lacks any of sd-nav / sd-bar /
-sd-tree / sd-pane gains what it lacks (`add_ours` is idempotent), the old
+sd-tree / sd-pane / sd-side gains what it lacks (`add_ours` is idempotent), the old
 file kept as `sd.json.old-<time>`; one that already has them, or that gains
 nothing (a layout with no tab bar to attach to), is left alone, so a second
 install.sh writes nothing. The Power Tools blocks **follow what is
 installed** (`mods/<name>/mod.json` in the app home): taken in when the mods
-appear, given back to the app's own `changes` / `sheet-side` when they go,
+appear, given back to the app's own `changes` (put back after Files) /
+`sheet-side` when they go,
 so the layout never names a mod that is not there. `--force` rewrites it from main after a Herdr
 update. Pick it with `Ctrl+Shift+L` (`Cmd+Shift+L`) or Settings → Look.
 
@@ -1279,6 +1284,17 @@ a beat: it must be on screen first); J/K step through the files. Facts:
   terminals back (`follow()` in render, deferred out of the draw), or the
   focus would land in a pane nobody can see. Focus going to the view itself
   (no pane) does not count.
+- **No Changes tab.** The bar reads Files, diff, git, nvim, lazygit: Files
+  is the app's own button (sheet-tabs), drawn from shared
+  `workspace.panels` (the welcome screen's choice; unset = both), and that
+  list is global, not per layout. So while SD has no Changes block, sd-bar
+  takes `"changes"` out of it, keeps what was there in
+  `sd-bar.panels-before`, and puts it back in its `async close()` (another
+  layout, a restart), so Herdr's own layout keeps its Changes button.
+  "files" must stay in the list: sheet-tabs restores each space's panel
+  only from it, and hides the panel on a space switch otherwise. On Linux
+  and Windows sd-bar sits left of the tabs, so there Files comes last.
+  `prefix+C` is the diff view where there is no Changes panel.
 
 **The explorer (sd-tree)** replaces the Files panel with nvim-tree: its
 default keys (plus `o` = open and stay, as the nvim config maps it), its
@@ -1350,14 +1366,42 @@ terminal into the pane (`shared("sd-bar.shown")`), the header describes that
 one. Herdr's `sheet-pane` (Apache-2.0) is what it follows for colours on a
 program's own background.
 
+**The sidebar (sd-side)** is one tree in place of Herdr's two lists (Spaces,
+then Agents), after [herdr-nightglass](https://github.com/PickleHik3/herdr-nightglass)
+(MIT): machines (a header only when there is more than one), their spaces,
+each space's tabs, the panes of a tab with more than one, the agents where
+they run. Guides are nvim-tree's markers drawn as 1px lines in 14px
+columns (fixed row heights, so they meet), not box-drawing text, which
+would need a mono font. Spaces are LCARS-style slabs after
+[jkuepker/herdr-layouts](https://github.com/jkuepker/herdr-layouts) (MIT):
+the shown one filled with its colour, the others a filled chip; colours
+are Herdr's own `shared("space.colors")` (the space menu's picker), else
+one by position from ansi 5/4/6/2/3 — never red, which is "needs you". A
+line on top names the agent that needs you (then the one that is done) and
+goes there on click; otherwise "All clear · N working · M idle". Unfolded:
+the shown space, one with an agent blocked or done, the active tab, a tab
+with an agent; a chevron click overrides and is kept in localStorage. A
+one-pane tab is one row, named by its pane when nobody named it (its
+position is already on the chip). Settled tabs are left out, unless an
+agent there needs you. Right-click opens the app's own menus (sheet-side's
+space popup, the `menu` mod's tab / pane), so rename, colour and close
+are Herdr's. It calls `setAgentOrder` with the tree's order (only when it
+changes), so `prefix+a` walks agents top to bottom. Machine stats come
+from Power Tools' machine-stats (`shared("machine-stats")`, figures older
+than 3 min ignored) as bars for the focused space's machine; nothing is
+read here, and the only timer is a 30s redraw for the ages. Under 120px
+wide (the sidebar button's rail) it is a column of space chips.
+
 **Herdr Power Tools** ([stefanoginella/herdr-powertools](https://github.com/stefanoginella/herdr-powertools),
-Apache-2.0): four of its mods. **git-panel** (Changes: commit graph,
-branches, stage, commit, fetch / pull / push; palette "Git: …") opens
+Apache-2.0): four of its mods. **git-panel** (commit graph, branches,
+stage, commit, fetch / pull / push; palette "Git: …"; in SD only the
+full-size git view) opens
 **git-diff**, the full side-by-side diff, as a pane beside the terminals
 (J/K files, S side by side, W whole file, V viewed, H history, O editor);
-**spaces-sidebar** is the Spaces list with folders and per-space branches;
-**machine-stats** is headless and feeds spaces-sidebar's CPU / RAM / disk
-rows. `herdr-app/powertools` (bash 3.2) installs them: one shallow `git
+**spaces-sidebar** is the Spaces list with folders and per-space branches
+(hidden behind sd-side; Sidebar → Herdr's shows it);
+**machine-stats** is headless and feeds sd-side's (and spaces-sidebar's)
+CPU / RAM / disk rows. `herdr-app/powertools` (bash 3.2) installs them: one shallow `git
 fetch --depth 1` of the pinned commit (`PIN`) into
 `$OPT_DIR/herdr-powertools`, `herdr-app/powertools.patch` applied once
 (`git apply --reverse --check` says whether it already is), each mod linked
@@ -1402,7 +1446,19 @@ reading the change and re-making the patch. Facts it rests on:
 (`{background, foreground, selection, cursor, ansi[16], colors.accent}`),
 generated by the same `rex/gen-themes` from the same palettes (mocha from
 `rex/themes/sd-catppuccin-mocha`, i.e. `ghostty/config`'s colours), so its
-`--check` covers them. They join the app's theme list; `install.sh` sets
+`--check` covers them. A sixth is the app's alone: **SD Pastel**
+(`sd-pastel`, `APP_SCHEMES` in gen-themes), bright pastels FILLED into the
+window after the LCARS layout of jkuepker/herdr-layouts — the sidebar and
+bars a violet slate (`chrome` #3a3556) rather than near-black, a pastel
+orange accent with dark text on it, the states as LCARS colours them
+(working blue, needs-you red, done gold, idle violet). An app theme's
+`colors` can set ANY resolved token (herdr-app `src/settings.rs`
+`resolve()`: chrome, canvas, surface, popover, raised, hover, selected,
+border, input, foreground, muted, dim, accent, accent_foreground, solid,
+solid_foreground, ring and the four states), so it sets them all, and
+`--check` holds them to floors on the chrome too (text 7:1, muted 4.5,
+dim 3, states 3, dark text on the accent and on each of ansi 1-6 7:1,
+which is what sd-side's filled slabs need). They join the app's theme list; `install.sh` sets
 `theme` = `sd-catppuccin-mocha` and `font` = `MesloLGS Nerd Font` in
 `settings.json` **only where the file has none** (jq, else python3, merged
 like Claude Code's settings.json): the app writes that file itself, so it is

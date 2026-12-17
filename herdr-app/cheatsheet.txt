@@ -59,12 +59,12 @@ AGENTS:
   Ctrl+b + o                 - The agent that needs you (blocked, then done)
 
 READ WHAT AGENTS WROTE:
+  Ctrl+b + Shift+e           - Explorer, nvim-tree keys (again: put away)
+  Ctrl+b + =                 - diff, full size: all changes (again: back)
+  Ctrl+b + l                 - git, full size: graph and commits (again: back)
   Ctrl+b + v                 - nvim, full size (again: back to the background)
   Ctrl+b + Alt+g             - lazygit, full size (again: background)
-  Ctrl+b + l                 - git, full size: graph and commits (again: back)
-  Ctrl+b + =                 - diff, full size: all changes (again: back)
-  Ctrl+b + Shift+e           - Explorer, nvim-tree keys (again: put away)
-  Ctrl+b + Shift+c           - Changes panel (git diff)
+  Ctrl+b + Shift+c           - Changes (the diff view in SD, else the panel)
   Ctrl+b + Alt+f             - Go to file → nvim
   Ctrl+b + /                 - Search the project (live ripgrep) → nvim
   Ctrl+b + Alt+o             - Pick a file from this pane's output → nvim
@@ -112,9 +112,10 @@ EXPLORER (Ctrl+b + E; nvim-tree's keys):
   s Ctrl+k                   - System open, file info
   g? q Esc                   - Help, close, back to the panes
 
-GIT + DIFF (Herdr Power Tools, herdr-app/powertools): the git and diff
-buttons (Ctrl+b l, Ctrl+b =) fill the work area, as nvim's does; again,
-or nvim's or lazygit's, and the terminals are back. Also Ctrl+b C, narrow.
+GIT + DIFF (Herdr Power Tools, herdr-app/powertools): the bar reads Files,
+diff, git, nvim, lazygit. diff and git (Ctrl+b =, Ctrl+b l) fill the work
+area, as nvim's does; again, or nvim's or lazygit's, and the terminals are
+back. They replace Herdr's Changes panel, which SD then drops.
   click a commit             - Its message and the files it changed
   click a file               - Its diff, in the full-size diff view
   J K / Down Up              - Next / previous file (in a history: commit)
@@ -123,6 +124,16 @@ or nvim's or lazygit's, and the terminals are back. Also Ctrl+b C, narrow.
   O                          - Open it in the full-size nvim, at the change
   H B                        - The file's history, back from it
   Ctrl+Shift+P "Git:"        - Fetch, pull, push, switch branch
+
+SIDEBAR (sd-side): machines, spaces, tabs and their panes as one tree;
+agents sit where they run, Ctrl+b a walks them in that order.
+  the top line               - Who needs you, else what is working (click: go)
+  click a row                - Show that space or tab, focus that pane
+  chevron                    - Fold / unfold (kept)
+  right-click                - Its menu: rename, colour, close
+  Settings > Look > Sidebar > Herdr's: Herdr's own Spaces and Agents.
+
+THEME: SD Pastel, bright pastels filled into the window (Ctrl+b Alt+t).
 
 PANE HEADER: 1/2 (pane / panes in the tab), the program in front and its
 pid, the folder and branch; right: tty | PID (the shell), as tmux shows it.

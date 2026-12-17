@@ -1,4 +1,4 @@
-// sd-bar — the nvim and lazygit buttons beside Files / Changes.
+// sd-bar — the diff, git, nvim and lazygit buttons after the tab bar's Files.
 //
 // Each is ONE program per space, running in the background: click (or
 // Ctrl+b v / Ctrl+b Alt+g) and it fills the work area — the sidebar, the tab
@@ -27,6 +27,12 @@
 // The diff button asks git-diff for the working tree of the focused pane's
 // repository; git-panel's own "open in the diff" lands in the same view
 // (herdr-app/powertools.patch: shared git-diff.open, then sd-bar.show-diff).
+//
+// With those two views the SD layout has no Changes panel, so while it is
+// shown sd-bar keeps "changes" out of shared("workspace.panels"), the list
+// the app's tab bar draws its Files / Changes buttons from, and puts back
+// what was there when it closes (another layout, a restart). The bar reads
+// Files (the tab bar's own), diff, git, nvim, lazygit.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -73,6 +79,11 @@ const hasView = (name) => Boolean(work()?.children?.some((c) => c.id === VIEWS[n
 // "main" (the terminals) unless a view has the work area.
 const activeView = () => work()?.active ?? "main";
 const select = (child) => run("layout.select", { stack: WORK, child });
+
+// The app's panel list (defaults/frame/welcome): undefined means both.
+const PANELS = "workspace.panels";
+const BEFORE = "sd-bar.panels-before";
+const panelList = () => shared(PANELS) ?? ["files", "changes"];
 
 // nvim's server, as sd-open/open.js reaches it: on the machine nvim runs on.
 const REMOTE = 'sock="$HOME/.cache/sd-herdr-app/nvim-$1.sock"; [ -S "$sock" ] || exit 3; '
@@ -123,6 +134,33 @@ export default class SdBar extends View {
       }
     });
     cx.timer.every(5000, () => this.sweep());
+  }
+
+  // No Changes block in this layout: no Changes button either. The list as
+  // it was is kept once (null for "never set"), for close() to put back.
+  panels(cx) {
+    if (checking() || findNode(layout(), "changes") || !findNode(layout(), "panel-body")) return;
+    const list = panelList();
+    if (!list.includes("changes")) return;
+    cx.spawn(async (cx) => {
+      await cx.sleep(0);
+      const now = panelList();
+      if (!now.includes("changes")) return;
+      if (shared(BEFORE) === undefined || shared(BEFORE) === null) setShared(BEFORE, { panels: shared(PANELS) ?? null });
+      setShared(PANELS, now.filter((p) => p !== "changes"));
+    });
+  }
+
+  // The lifecycle hook (another layout, a restart): the panel list back.
+  async close(_cx) {
+    const before = shared(BEFORE);
+    if (checking() || !before || typeof before !== "object") return;
+    const now = shared(PANELS);
+    const was = Array.isArray(before.panels) ? before.panels : null;
+    // Only "changes" went; keep any other choice made since.
+    if (was === null) setShared(PANELS, null);
+    else if (Array.isArray(now) && was.includes("changes") && !now.includes("changes")) setShared(PANELS, [...now, "changes"]);
+    setShared(BEFORE, null);
   }
 
   // One thing at a time, in order: an open that arrives while nvim starts
@@ -419,12 +457,14 @@ export default class SdBar extends View {
       const on = active === "main" && Boolean(st && st.kind === kind && this.visibleIn(st, f?.tab));
       return pill(kind, KINDS[kind], on, Boolean(running) && !on, "the background");
     };
-    const views = Object.keys(VIEWS).filter(hasView);
+    this.panels(cx);
+    // After the tab bar's Files: diff, git, nvim, lazygit.
+    const views = ["diff", "git"].filter(hasView);
     return h_flex().id("sd-bar").size_full().items_end()
       .when(side === "right", (el) => el.pr(12))
       .when(side === "left", (el) => el.pl(11))
       .child(h_flex().h(35).flex_none().items_center()
-        .child(button("nvim")).child(button("lazygit"))
-        .children(views.map((name) => pill(name, VIEWS[name], active === VIEWS[name].child, false, "the terminals"))));
+        .children(views.map((name) => pill(name, VIEWS[name], active === VIEWS[name].child, false, "the terminals")))
+        .child(button("nvim")).child(button("lazygit")));
   }
 }

@@ -2,11 +2,14 @@
 """Write the Herdr app's "SD" layout: Herdr's own main layout, plus
 
   - sd-tree, the nvim-tree-style explorer, in place of Herdr's Files panel
-    (same place, same Files button; showing on the right; Changes, Herdr's
-    own, one click / Ctrl+b Shift+c away)
-  - sd-bar's nvim and lazygit buttons in the tab bar: right after Files /
-    Changes on macOS; on Linux and Windows, where the tab bar ends with the
-    window's own buttons, at its left end
+    (same place, same Files button; showing on the right)
+  - sd-bar's buttons in the tab bar: right after Files on macOS; on Linux
+    and Windows, where the tab bar ends with the window's own buttons, at
+    its left end
+  - sd-side, one indented tree of machines, spaces, tabs and the panes and
+    agents in them, in place of Herdr's two lists (Spaces, Agents), which
+    stay in the file, hidden (a hidden block's mod does not run):
+    Settings > Look > Sidebar > Herdr's shows them again
   - an invisible sd-nav block, which is what makes Alt+hjkl nvim-aware
     (keys.json binds them to sd-nav only in "layout:sd")
   - sd-open as the link handler: Ctrl/Cmd-click a path -> nvim
@@ -16,11 +19,12 @@
     the shell's pid. Settings > Look > Pane header > Normal puts back
     Herdr's 32 px header and main's own spacing
   - where herdr-app/powertools has installed them, Herdr Power Tools:
-    git-panel (with git-diff) as the Changes panel, spaces-sidebar as the
-    Spaces list, and machine-stats, headless, for the sidebar's stats rows;
-    and the terminals ("main") in a stack, "sd-work", beside full-size
-    copies of git-panel ("sd-git") and git-diff ("sd-diff"), which sd-bar's
-    git and diff buttons select, as its nvim button swaps nvim in.
+    the terminals ("main") in a stack, "sd-work", beside full-size
+    git-panel ("sd-git") and git-diff ("sd-diff"), which sd-bar's git and
+    diff buttons select, as its nvim button swaps nvim in; Herdr's Changes
+    panel goes, since those two replace it (sd-bar hides its button);
+    spaces-sidebar as the Spaces list, and machine-stats, headless, for the
+    sidebar's stats rows.
     Each is used only while it is in the app's mods/, and taken out again
     when it is not, so the layout always matches what is installed
 
@@ -53,7 +57,18 @@ NAV = {"id": "sd-nav", "type": "block", "size": {"px": 0}, "content": {"mod": "s
 BAR_WIDTH = 176   # nvim and lazygit
 BAR_WIDE = 300    # and git and diff, with Herdr Power Tools
 # What an SD layout has; one that lacks any of them is brought up to date.
-OURS = ("sd-nav", "sd-bar", "sd-tree")
+OURS = ("sd-nav", "sd-bar", "sd-tree", "sd-side")
+SIDE = {"id": "sd-side", "type": "block", "size": {"weight": 1}, "content": {"mod": "sd-side"}}
+# Herdr's own lists, hidden while sd-side shows; the Sidebar option swaps.
+LISTS = ("spaces", "agents")
+SIDEBAR_OPTION = {
+    "kind": "choice", "label": "Sidebar",
+    "description": "SD: machines, spaces, tabs and agents as one indented tree. "
+                   "Herdr's: its Spaces and Agents lists.",
+    "default": "sd",
+    "choices": [{"value": "sd", "label": "SD tree"}, {"value": "herdr", "label": "Herdr's"}],
+    "set": {"herdr": {"sd-side": {"hidden": True}, "spaces": {"hidden": False}, "agents": {"hidden": False}}},
+}
 HEADER_PX = 24
 # Space above and below the terminal text, px. main has 18, which leaves a
 # band between the pane header and the first line; Herdr's default is 6.
@@ -63,9 +78,11 @@ APP_PAD = [10, 6]  # Herdr's own terminal_padding, for a layout that sets none
 # Herdr Power Tools (herdr-app/powertools): block id -> (its mod, Herdr's own
 # content to go back to).
 POWER = {
-    "changes": ("git-panel", {"mod": "changes", "props": {"bare": True}}),
     "spaces": ("spaces-sidebar", {"mod": "sheet-side", "props": {"part": "spaces"}}),
 }
+# Herdr's Changes panel, which the git and diff views replace: taken out of
+# panel-body with them, and put back (after Files) without them.
+CHANGES = {"id": "changes", "type": "block", "content": {"mod": "changes", "props": {"bare": True}}}
 # Not hidden: a hidden block's mod does not run at all (Power Tools' own layout
 # starts it hidden and has its status row show it), and 0 px already keeps
 # it out of sight.
@@ -213,7 +230,9 @@ def power(sd, have):
         elif not use[block] and now == mod:
             node["content"] = copy.deepcopy(theirs)
     views(sd, use["changes"])
-    stats = "machine-stats" in have and use["spaces"]
+    changes(sd, not use["changes"])
+    # sd-side draws them, as spaces-sidebar does under Herdr's lists.
+    stats = "machine-stats" in have
     if stats and not hosts(sd, "machine-stats"):
         host = find(sd, "sidebar")
         if host is not None and "children" in host:
@@ -230,6 +249,27 @@ def power(sd, have):
                 opts.setdefault(key, copy.deepcopy(value))
             else:
                 opts.pop(key, None)
+
+
+def changes(sd, on):
+    """Herdr's Changes panel in panel-body when `on`, else out of it."""
+    body = find(sd, "panel-body")
+    if body is None or not isinstance(body.get("children"), list):
+        return
+    kids = body["children"]
+    here = any(isinstance(c, dict) and c.get("id") == "changes" for c in kids)
+    if on and not here:
+        i = next((n + 1 for n, c in enumerate(kids) if isinstance(c, dict) and c.get("id") == "files"), len(kids))
+        kids.insert(i, copy.deepcopy(CHANGES))
+    elif on:
+        # An older SD had git-panel there.
+        node = find(body, "changes")
+        if (node.get("content") or {}).get("mod") != "changes":
+            node["content"] = copy.deepcopy(CHANGES["content"])
+    elif not on and here:
+        body["children"] = [c for c in kids if not (isinstance(c, dict) and c.get("id") == "changes")]
+        if body.get("active") == "changes":
+            body["active"] = "files"
 
 
 def views(sd, on):
@@ -329,6 +369,7 @@ def add_ours(sd, platform, have=frozenset()):
             mac = platform == "darwin"
             row["children"] = [tabs, bar("right")] if mac else [bar("left"), tabs]
             kids[i] = row
+    side(sd)
     if not hosts(sd, "sd-nav"):
         host = find(sd, "work")
         if host is None or "children" not in host:
@@ -337,6 +378,26 @@ def add_ours(sd, platform, have=frozenset()):
     header(sd)
     power(sd, have)
     return sd
+
+
+def side(sd):
+    """sd-side before Herdr's Spaces list, which it hides with Agents."""
+    if not hosts(sd, "sd-side"):
+        parent = parent_of(sd, "spaces")
+        if parent is None:
+            return
+        kids = parent["children"]
+        i = next(n for n, c in enumerate(kids) if isinstance(c, dict) and c.get("id") == "spaces")
+        kids.insert(i, copy.deepcopy(SIDE))
+        for list_id in LISTS:
+            node = find(sd, list_id)
+            if node is not None:
+                node["hidden"] = True
+    if find(sd, "spaces") is not None:
+        opts = sd.setdefault("options", {})
+        opts["sidebar"] = copy.deepcopy(SIDEBAR_OPTION)
+        if find(sd, "agents") is None:
+            opts["sidebar"]["set"]["herdr"].pop("agents")
 
 
 def make(main, platform=sys.platform, have=frozenset()):
@@ -355,10 +416,12 @@ def current(layout, have):
     if not all(hosts(layout, m) for m in OURS) or not thin(layout):
         return False
     want = {"git-panel": {"git-panel", "git-diff"} <= have, "spaces-sidebar": "spaces-sidebar" in have}
-    want["machine-stats"] = want["spaces-sidebar"] and "machine-stats" in have
+    want["machine-stats"] = "machine-stats" in have
     if want["machine-stats"] and (find(layout, "machine-stats") or {}).get("hidden"):
         return False
     if (hosts(layout, "git-diff") and find(layout, "sd-diff") is not None) != want["git-panel"]:
+        return False
+    if find(layout, "panel-body") is not None and (find(layout, "changes") is None) != want["git-panel"]:
         return False
     return all(hosts(layout, m) == on for m, on in want.items())
 
