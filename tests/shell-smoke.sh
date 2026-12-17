@@ -15,10 +15,11 @@
 #   8. ghostty-theme: ghostty/config's optional theme.local include, and the
 #      command writing, listing and removing that file for every theme
 #   9. getdotfiles: a pull that leaves herdr/config.toml in conflict fails,
-#      naming the file and the fix
+#      naming the file and the fix; so does one that brings a Herdr app mod
+#      or theme not linked yet
 #  10. the Herdr app: keys, mods and themes linked into its home, settings.json
 #      merged, the SD layout written from a main.json (and an older SD one
-#      brought up to date, once), keys.json and the
+#      brought up to date, once; what is not linked yet named), keys.json and the
 #      Ctrl+b table matching herdr-app/gen-keys, every JSON file parsing, and
 #      the mods' JavaScript parsing (when node is installed)
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
@@ -585,6 +586,18 @@ PY
     fail "SD layout with Herdr Power Tools"
     sed 's/^/      | /' "$work"/happ-pt[1-4].log 2>/dev/null
   fi
+  # install.sh links each mod and theme one by one, so after a pull that
+  # brings one, sd-layout (which herdr-app/powertools also runs) names what
+  # is not linked and the install.sh that links it; the linked home is quiet.
+  # (An unlinked sd-side only greys out Settings > Sidebar > SD tree, but a
+  # theme is just absent from the list, which says nothing.)
+  if grep -q 'not linked yet: .*mods/sd-side.*themes/sd-pastel.json.*install.sh' "$work/happ-up1.log" \
+      && HERDR_APP_HOME="$happ" python3 -I "$repo/herdr-app/sd-layout" >"$work/happ-nl.log" 2>&1 \
+      && ! grep -q 'not linked yet' "$work/happ-nl.log"; then
+    pass "sd-layout names the Herdr app mods and themes not linked yet, and install.sh"
+  else
+    fail "sd-layout's not-linked hint"; sed 's/^/      | /' "$work/happ-up1.log" "$work/happ-nl.log" 2>/dev/null
+  fi
   if command -v git >/dev/null 2>&1 && git -C "$repo" apply --stat "$repo/herdr-app/powertools.patch" >/dev/null 2>&1; then
     pass "herdr-app/powertools.patch is a readable patch"
   elif command -v git >/dev/null 2>&1; then
@@ -646,6 +659,34 @@ elif grep -q 'checkout HEAD -- "herdr/config.toml"' "$gd/conflict.log"; then
   pass "getdotfiles: a conflicted herdr/config.toml fails, with the fix printed"
 else
   fail "getdotfiles: no fix printed for the conflict"; sed 's/^/      | /' "$gd/conflict.log"
+fi
+# The Herdr app's mods and themes are linked one by one, so a pull that
+# brings a new one must say so (the app greys out what needs a missing mod,
+# or drops the layout; a theme is just not listed): only where the app's
+# keys.json links into this checkout.
+mkdir -p "$gd/up/herdr-app/mods/sd-a" "$gd/up/herdr-app/mods/sd-b" "$gd/up/herdr-app/themes"
+printf '{}\n' > "$gd/up/herdr-app/keys.json"
+printf '{}\n' > "$gd/up/herdr-app/mods/sd-a/mod.json"
+printf '{}\n' > "$gd/up/herdr-app/mods/sd-b/mod.json"
+printf '{}\n' > "$gd/up/herdr-app/themes/sd-t.json"
+gdgit -C "$gd/up" add . && gdgit -C "$gd/up" commit -qm c
+git clone -q "$gd/up" "$gd/app-down"
+mkdir -p "$gd/app/mods"
+ln -s "$gd/app-down/herdr-app/keys.json" "$gd/app/keys.json"
+ln -s "$gd/app-down/herdr-app/mods/sd-a" "$gd/app/mods/sd-a"
+if HERDR_APP_HOME="$gd/app" "$gd/app-down/bin/getdotfiles" >"$gd/app.log" 2>&1; then
+  fail "getdotfiles exited 0 with a Herdr app mod not linked"; sed 's/^/      | /' "$gd/app.log"
+elif grep -q '^    mods/sd-b$' "$gd/app.log" && grep -q '^    themes/sd-t.json$' "$gd/app.log" \
+    && ! grep -q 'mods/sd-a' "$gd/app.log" && grep -q 'install.sh' "$gd/app.log"; then
+  ln -s "$gd/app-down/herdr-app/mods/sd-b" "$gd/app/mods/sd-b"
+  mkdir -p "$gd/app/themes" && ln -s "$gd/app-down/herdr-app/themes/sd-t.json" "$gd/app/themes/sd-t.json"
+  if HERDR_APP_HOME="$gd/app" "$gd/app-down/bin/getdotfiles" >"$gd/app2.log" 2>&1; then
+    pass "getdotfiles: names Herdr app mods and themes not linked yet, quiet once they are"
+  else
+    fail "getdotfiles: still failing with every Herdr app file linked"; sed 's/^/      | /' "$gd/app2.log"
+  fi
+else
+  fail "getdotfiles: unlinked Herdr app files not named"; sed 's/^/      | /' "$gd/app.log"
 fi
 
 echo

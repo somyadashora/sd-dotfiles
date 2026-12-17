@@ -230,10 +230,12 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # the pastel themes matching rex/gen-themes, and every theme the
                                 # picker lists having a file; ghostty-theme writing, listing and
                                 # removing ~/.config/ghostty/theme.local for every theme; getdotfiles
-                                # failing, with the fix, on a pull that leaves a file in conflict;
+                                # failing, with the fix, on a pull that leaves a file in conflict
+                                # or brings a Herdr app mod / theme not linked yet;
                                 # the Herdr app's links, settings.json merge, SD layout (and an
                                 # older one brought up to date; Power Tools taken in where
-                                # installed and given back where not), its keys matching
+                                # installed and given back where not; what is not linked
+                                # yet named, with install.sh), its keys matching
                                 # herdr-app/gen-keys, its JSON and (with node) JS parsing.
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
@@ -942,8 +944,10 @@ is one script, `bin/getdotfiles`, behind every entry point (shell, tmux
 `g d f`, herdr `prefix+alt+d`, Rex `sd_getdotfiles`): after the pull it lists
 any unmerged file with the `git checkout HEAD -- FILE` / `stash show -p` /
 `stash drop` lines that fix it, runs `herdr config check` (it exits 1 on a
-bad file) when `~/.config/herdr/config.toml` links into the repo, and exits
-non-zero so the popups stay open. The config tells you to pick themes in the
+bad file) when `~/.config/herdr/config.toml` links into the repo, names any
+Herdr app mod or theme in the repo with no link in the app's home (only
+where the app's `keys.json` links into this checkout; see **A missing mod**
+under `## Herdr app`), and exits non-zero so the popups stay open. The config tells you to pick themes in the
 terminal rather than in herdr.
 
 **herdr joins the seamless `Alt+hjkl` navigation** that tmux and nvim share
@@ -1200,6 +1204,27 @@ appear, given back to the app's own `changes` (put back after Files) /
 `sheet-side` when they go,
 so the layout never names a mod that is not there. `--force` rewrites it from main after a Herdr
 update. Pick it with `Ctrl+Shift+L` (`Cmd+Shift+L`) or Settings → Look.
+
+**A missing mod, and what keeps SD listed.** Every new mod and theme is
+linked one by one by `./install.sh` alone, so a `getdotfiles` that brings
+one leaves it out of the app until install.sh runs again — which is how
+sd-side and SD Pastel first reached the Mac: the theme simply was not in the
+list, and Settings → Look → Sidebar showed "SD tree" greyed out. The app's
+rule (`missing_mods()` in `src/window.rs`, `required_option_mods()` in
+`src/layout/option_sets.rs`): a layout that **needs** a mod missing from
+`mods/` is left out of its list altogether, and in a layout with option
+sets a mod is only needed when its block is not hidden and **no option's
+`set` can hide it**. One an option can hide is optional: the app picks a
+choice that hides it and draws the choices that would show it dimmed and
+unclickable, the row saying "Requires mod: sd-side." So the `sidebar`
+option is what keeps SD listed while sd-side is unlinked; sd-tree, sd-bar,
+sd-nav and sd-pane (a pane **header** mod always counts as needed) have no
+such option, and an unlinked one of them takes SD out of Settings and
+`Ctrl+Shift+L` without a word. Hence: **a mod added to SD later gets an
+option that can hide it**, as sd-side has; sd-layout's `link_hint` names
+every repo mod and theme with no link in the app home and the `install.sh`
+that links them (powertools runs sd-layout too), and `getdotfiles` does the
+same after a pull, where the app's `keys.json` links into the checkout.
 
 **Alt+hjkl** is the fourth implementation of the seamless navigator (tmux's
 `is_vim`, herdr's `herdr-nav`, Rex's Lua binding). **sd-nav** is a mod with
@@ -2278,7 +2303,8 @@ herdr-app-cs  # print the Herdr app cheatsheet (herdr-app/cheatsheet.txt, genera
 hdr / hdrl / hdra  # herdr / herdr session list / herdr session attach
 sofle-cs      # print the Sofle keymap (generated ASCII diagram, all layers)
 getdotfiles   # bin/getdotfiles: pull this repo; reports a file left in conflict,
-              # or a herdr config.toml herdr cannot load
+              # a herdr config.toml herdr cannot load, or a Herdr app
+              # mod / theme the pull brought that install.sh has not linked
 nvim-zsh      # vi editing mode in THIS zsh, with an I/N pill (emacs-zsh undoes;
               # nvim-bash / emacs-bash are the bash versions, and work in zsh too)
 prompt-check  # verify Nerd Font glyphs render correctly

@@ -13,8 +13,9 @@
 #
 # So after the pull this lists any file left in conflict with the commands
 # that fix it, runs `herdr config check` when herdr reads its config from
-# this repo, and exits non-zero if either went wrong, so the tmux / herdr /
-# Rex popups stay open on failure.
+# this repo, names any Herdr app mod or theme the pull brought that is not
+# linked yet, and exits non-zero if any of that went wrong, so the tmux /
+# herdr / Rex popups stay open on failure.
 #
 # One script for every entry point: the shell (bin/ is on PATH), tmux's
 # prefix+g d f, herdr's prefix+Alt+d and Rex's "SD: getdotfiles".
@@ -71,6 +72,35 @@ if [ -z "$conflicts" ] && [ -L "$herdr_conf" ] &&
       fi
       ;;
   esac
+fi
+
+# The Herdr app's mods and themes are linked one by one (install.sh), so a
+# pull that brings a new one leaves it out of the app until install.sh runs
+# again, and the app says little: a theme is just not in the list, a layout
+# option that needs the mod is greyed out, a layout that needs it outright
+# leaves Settings. Only where install.sh set the app up (its keys.json links
+# here); physical paths, as macOS's /tmp is a link.
+happ=${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}
+if [ -z "$conflicts" ] && [ -L "$happ/keys.json" ]; then
+  keys=$(readlink "$happ/keys.json")
+  case $keys in /*) ;; *) keys=$happ/$keys ;; esac
+  if [ "$(cd "$(dirname "$keys")" 2>/dev/null && pwd -P)" = "$repo/herdr-app" ]; then
+    new=""
+    for f in "$repo"/herdr-app/mods/sd-* "$repo"/herdr-app/themes/*.json; do
+      [ -e "$f" ] || continue
+      case $f in */mods/*) t=mods/${f##*/} ;; *) t=themes/${f##*/} ;; esac
+      [ -e "$happ/$t" ] || [ -L "$happ/$t" ] || new="$new $t"
+    done
+    if [ -n "$new" ]; then
+      rc=1
+      echo
+      echo "getdotfiles: the update brought Herdr app files that are not linked yet:"
+      for t in $new; do echo "    $t"; done
+      echo "  Link them (install.sh is safe to run again), then restart the app"
+      echo "  with Ctrl+b r:"
+      echo "    \"$repo/install.sh\""
+    fi
+  fi
 fi
 
 if [ "$rc" = 0 ]; then

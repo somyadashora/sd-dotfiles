@@ -9,7 +9,11 @@
   - sd-side, one indented tree of machines, spaces, tabs and the panes and
     agents in them, in place of Herdr's two lists (Spaces, Agents), which
     stay in the file, hidden (a hidden block's mod does not run):
-    Settings > Look > Sidebar > Herdr's shows them again
+    Settings > Look > Sidebar > Herdr's shows them again. That option is
+    also what keeps SD in the app's list while mods/sd-side is not linked:
+    a mod an option can hide is optional, so the app only greys out the
+    "SD tree" choice ("Requires mod: sd-side"), where a missing mod the
+    layout cannot hide drops the whole layout from Settings
   - an invisible sd-nav block, which is what makes Alt+hjkl nvim-aware
     (keys.json binds them to sd-nav only in "layout:sd")
   - sd-open as the link handler: Ctrl/Cmd-click a path -> nvim
@@ -186,12 +190,29 @@ def bar(side):
 
 
 POWER_MODS = ("git-panel", "git-diff", "spaces-sidebar", "machine-stats")
+REPO_APP = os.path.dirname(os.path.abspath(__file__))
 
 
 def installed(home=None):
     """The Herdr Power Tools mods in the app's mods/."""
     mods = os.path.join(home or app_home(), "mods")
     return {m for m in POWER_MODS if os.path.isfile(os.path.join(mods, m, "mod.json"))}
+
+
+def link_hint(home=None):
+    """install.sh links each mod and theme one by one, so a pull that brings
+    a new one leaves it out of the app (a theme missing from the list, an
+    option greyed out, or the layout itself gone) until install.sh runs."""
+    home = home or app_home()
+    missing = []
+    for sub, keep in (("mods", lambda n: n.startswith("sd-")), ("themes", lambda n: n.endswith(".json"))):
+        src = os.path.join(REPO_APP, sub)
+        for name in sorted(os.listdir(src)) if os.path.isdir(src) else []:
+            if keep(name) and not os.path.lexists(os.path.join(home, sub, name)):
+                missing.append("%s/%s" % (sub, name))
+    if missing:
+        print("Herdr app: not linked yet: %s. %s links them; then Ctrl+b r restarts the app."
+              % (", ".join(missing), os.path.join(os.path.dirname(REPO_APP), "install.sh")))
 
 
 def power_hint(mods):
@@ -470,6 +491,7 @@ def main(argv):
         else:
             write(dest, new, "updated")
         power_hint(mods)
+        link_hint()
         return 0
     try:
         with open(src, encoding="utf-8") as f:
@@ -483,6 +505,7 @@ def main(argv):
         return 0
     write(dest, layout, "wrote")
     power_hint(mods)
+    link_hint()
     return 0
 
 
