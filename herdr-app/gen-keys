@@ -188,6 +188,8 @@ GROUPS = [
         row("P", "Rename pane", run("pane.rename")),
         row(";", "Last pane (crosses tabs and spaces)", fn("lastPane")),
         row("alt-b", "Last pane (herdr-navigator's key)", fn("lastPane"), short=False),
+        row("ctrl-o", "Back: the pane before (nvim's jump list)", fn("history", -1)),
+        row("ctrl-i", "Forward again", fn("history", 1)),
     ]),
     ("Spaces (herdr's workspaces)", [
         row("w", "Go to… spaces, tabs, agents", run("mod.open", name="picker")),
@@ -208,11 +210,14 @@ GROUPS = [
         row("o", "The agent that needs you (blocked, then done)", fn("attention")),
     ]),
     ("Read what agents wrote", [
-        row("E", "Files panel (this pane's folder)", fn("panel", "files")),
+        row("v", "nvim, full size (again: back to the background)", fn("big", "nvim")),
+        row("alt-g", "lazygit, full size (again: background)", fn("big", "lazygit")),
+        row("E", "Explorer, nvim-tree keys (again: put away)", fn("explorer")),
         row("C", "Changes panel (git diff)", fn("panel", "changes")),
-        row("alt-g", "lazygit", fn("popup", "lazygit")),
-        row("alt-n", "nvim beside this pane", fn("nvimSplit")),
+        row("alt-f", "Go to file → nvim", fn("finder", "files")),
+        row("/", "Search the project (live ripgrep) → nvim", fn("finder", "grep")),
         row("alt-o", "Pick a file from this pane's output → nvim", fn("pickFile")),
+        row("alt-n", "nvim beside this pane", fn("nvimSplit"), short=False),
         row("g", "g f: pick a file → nvim · g d f: getdotfiles", table("g")),
         row("e", "This pane's scrollback in nvim", fn("scrollback")),
         row("[", "Copy mode (v/V select, y copy, q leave)", fn("copy")),
@@ -299,6 +304,8 @@ def show(key):
         return "Shift+" + key.lower()
     if key.startswith("alt-"):
         return "Alt+" + key[4:]
+    if key.startswith("ctrl-"):
+        return "Ctrl+" + key[5:]
     return key
 
 
@@ -336,7 +343,10 @@ def cheatsheet():
         "",
         "NO PREFIX:",
         "  %-*s - %s" % (w, "Alt + h/j/k/l", "Focus pane; in nvim, its splits first (SD layout)"),
-        "  %-*s - %s" % (w, "Ctrl/Cmd + click a path", "Open it in nvim (this tab's, or a new split)"),
+        "  %-*s - %s" % (w, "Ctrl/Cmd + click a path", "Open it in nvim (the full-size one, this tab's"),
+        "  %-*s   %s" % (w, "", "or a new one)"),
+        "  %-*s - %s" % (w, "nvim / lazygit buttons", "Tab bar (SD): full size; again: background."),
+        "  %-*s   %s" % (w, "", "A dot: running in the background. :q ends it"),
         "  %-*s - %s" % (w, "Ctrl+Shift+L / Cmd+Shift+L", "Switch layout (pick \"SD\")"),
         "  %-*s - %s" % (w, "Ctrl+Shift+P / Cmd+Shift+P", "Command palette"),
         "",
@@ -355,6 +365,22 @@ def cheatsheet():
         "  %-*s - %s" % (w, "y / Enter", "Copy and leave"),
         "  %-*s - %s" % (w, "/", "Find bar (leaves copy mode)"),
         "  %-*s - %s" % (w, "q / Esc", "Leave"),
+        "",
+        "EXPLORER (Ctrl+b + E; nvim-tree's keys):",
+        "  %-*s - %s" % (w, "j k gg G Ctrl+u/d", "Move"),
+        "  %-*s - %s" % (w, "Enter / o, Tab", "Open in nvim (o: stay in the tree)"),
+        "  %-*s - %s" % (w, "Ctrl+v / x / t", "Open in a vsplit / split / tab"),
+        "  %-*s - %s" % (w, "l h P BS K J", "Open / close folder, parent, siblings"),
+        "  %-*s - %s" % (w, "- Ctrl+]", "Root up / into this folder"),
+        "  %-*s - %s" % (w, "a r d D", "Create (end in / for a folder), rename, delete, trash"),
+        "  %-*s - %s" % (w, "x c p", "Cut, copy, paste"),
+        "  %-*s - %s" % (w, "y Y gy", "Copy name / relative path / absolute path"),
+        "  %-*s - %s" % (w, "T", "Type the path into the agent (no Enter)"),
+        "  %-*s - %s" % (w, "f / F", "Filter / clear it"),
+        "  %-*s - %s" % (w, "H I R E W", "Dotfiles, ignored, refresh, expand, collapse"),
+        "  %-*s - %s" % (w, "]c [c", "Next / previous git change"),
+        "  %-*s - %s" % (w, "s Ctrl+k", "System open, file info"),
+        "  %-*s - %s" % (w, "g? q Esc", "Help, close, back to the panes"),
         "",
         "NO EQUIVALENT IN THE APP: tmux's synchronize-panes, break-pane (!),",
         "pad/watch/sysmon, paste buffers; herdr's plugins (reviewr, spreader).",

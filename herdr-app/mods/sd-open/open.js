@@ -5,10 +5,13 @@
 // server in every nvim running in a Herdr app terminal, at
 // ~/.cache/sd-herdr-app/nvim-<terminal>.sock (the terminal's address,
 // $HC_TERMINAL_ID), so the file opens in the editor you are already reading
-// in, and that pane takes focus. No such nvim (or one without this repo's
-// config): a new nvim opens to the right of the pane the path came from.
+// in, and that pane takes focus. Where the layout has sd-bar (SD), its big
+// nvim comes before that when it is in view in this tab, and after it
+// otherwise: it is started, or brought forward, with the file. Elsewhere,
+// with no nvim in the tab (or one without this repo's config): a new nvim
+// opens to the right of the pane the path came from.
 
-import { exec, panes, run } from "herdr";
+import { exec, layout, panes, run, setShared, shared, spaces } from "herdr";
 
 // On the machine the nvim runs on (exec's `on`), with that machine's $HOME.
 // PATH gains the usual install places: an app started from the Dock has
@@ -33,7 +36,27 @@ export function editable(path) {
 
 // path: absolute on `machine` (null: this computer). line/column 1-based or
 // null. tab/pane: where the path came from.
+function hostsMod(node, name) {
+  if (!node || typeof node !== "object") return false;
+  if (node.content?.mod === name) return true;
+  return (node.children ?? []).some((c) => hostsMod(c, name));
+}
+
+// sd-bar's big nvim: the request goes in shared state, since a mod command
+// carries no arguments.
+function bigNvim(path, line, column) {
+  setShared("sd-bar.open", { id: `${Date.now()}-${Math.random()}`, path, line: line ?? 0, column: column ?? 0, focus: true });
+  run("sd-bar.open");
+  return "big";
+}
+
 export async function openInNvim({ path, line = null, column = null, tab, pane, machine = null, cwd = null }) {
+  const big = hostsMod(layout(), "sd-bar");
+  if (big) {
+    const space = spaces().find((s) => (s.tabs ?? []).some((t) => t.id === tab))?.id;
+    const st = space ? (shared("sd-bar.shown") ?? {})[space] : null;
+    if (st?.kind === "nvim" && st.tab === tab) return bigNvim(path, line, column);
+  }
   const expr = `luaeval('require("somya.core.herdr_app").open(_A[1], _A[2], _A[3])', [${vimString(path)}, ${line ?? 0}, ${column ?? 0}])`;
   const here = panes().filter((p) => p.tab === tab && p.terminal && p.program?.key === "nvim");
   // The pane the path came from, then the focused one, then the rest.
@@ -51,6 +74,7 @@ export async function openInNvim({ path, line = null, column = null, tab, pane, 
       return "nvim";
     }
   }
+  if (big) return bigNvim(path, line, column);
   const argv = ["nvim"];
   if (line) argv.push(`+call cursor(${line}, ${column || 1})`, "+normal! zz");
   argv.push(path);

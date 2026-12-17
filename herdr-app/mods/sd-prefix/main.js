@@ -15,11 +15,12 @@
 //   copy    a keyboard selection built on terminal.select (the app ships the
 //           primitives and no copy mode): v/V select, y copies, q leaves
 //
-// Popups (lazygit, a shell, getdotfiles, scrollback) are core terminals shown
-// as a dialog that closes when the program exits. They run through the
-// person's own shell, interactively (login on macOS, as the app's own
-// terminals do), so PATH has Homebrew and ~/.local/bin even when Herdr was
-// started from the Dock.
+// Popups (a shell, getdotfiles, scrollback) are core terminals shown as a
+// dialog that closes when the program exits. They run through the person's
+// own shell, interactively (login on macOS, as the app's own terminals do),
+// so PATH has Homebrew and ~/.local/bin even when Herdr was started from the
+// Dock. nvim and lazygit go to sd-bar's big terminals where the layout has
+// sd-bar (SD), and fall back to a split and a popup elsewhere.
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
@@ -57,6 +58,7 @@ export function keycap(key) {
     "down": "↓", "space": "Space", "enter": "Enter", "ctrl-b": "^B", "ctrl-space": "^Space" };
   if (named[key]) return named[key];
   if (key.startsWith("alt-")) return "⌥" + key.slice(4);
+  if (/^ctrl-.$/.test(key)) return "^" + key.slice(5).toUpperCase();
   return key;
 }
 
@@ -84,8 +86,9 @@ export function displayRows(rows, all) {
 
 // The person's shell, interactive (login on macOS), then `exec "$@"`: argv
 // runs with the PATH their rc files set up. Other shells' -c differs, so
-// anything that is not sh-like gets /bin/sh.
-const WRAP = 's=${SHELL:-/bin/sh}; case ${s##*/} in sh|bash|zsh|dash|ksh|mksh) ;; *) s=/bin/sh ;; esac; '
+// anything that is not sh-like gets /bin/sh. The app sets TERM and friends
+// only for its own terminals, and an `hc run` one is not, so they are here.
+const WRAP = 'export TERM=xterm-256color COLORTERM=truecolor TERM_PROGRAM=herdr; s=${SHELL:-/bin/sh}; case ${s##*/} in sh|bash|zsh|dash|ksh|mksh) ;; *) s=/bin/sh ;; esac; '
   + 'f=-ic; [ "$(uname -s)" = Darwin ] && f=-lic; exec "$s" "$f" \'exec "$@"\' "$s" "$@"';
 
 export function inShell(argv) {
@@ -140,7 +143,10 @@ export default class SdPrefix extends View {
     this.all = Boolean(props()?.all);
     this.mode = null; // "resize" | "copy"
     this.busy = null;
-    this.at = focused();
+    // A big nvim or lazygit swapped into the pane (sd-bar) is what you see
+    // there, so it is what Ctrl+b Ctrl+b, copy mode and scrollback act on.
+    const f = focused();
+    this.at = f?.shown ? { ...f, terminal: f.shown } : f;
     if (checking()) return;
     cx.spawn(async (cx) => {
       for (;;) {
@@ -486,6 +492,45 @@ const FNS = {
     }
   },
 
+  // The SD layout's tab-bar buttons, from the keyboard: nvim or lazygit over
+  // the work area, or back to the background. Without sd-bar, nvim opens
+  // beside the pane and lazygit in a popup.
+  big(self, kind, cx) {
+    if (hostsMod(layout(), "sd-bar")) {
+      self.dismiss();
+      run("sd-bar." + kind);
+    } else if (kind === "lazygit") {
+      FNS.popup(self, "lazygit", cx);
+    } else {
+      FNS.nvimSplit(self);
+    }
+  },
+
+  // nvim-tree's toggle: show the explorer and give it the keyboard; from the
+  // explorer itself, put it away. sd-tree decides which, since only it knows
+  // whether it had the keyboard before this popup took it.
+  explorer(self) {
+    const root = layout();
+    if (!hostsMod(root, "sd-tree")) return FNS.panel(self, "files");
+    self.dismiss();
+    const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
+    if (panel && !panel.hidden && (body?.active ?? "files") === "files") {
+      run("sd-tree.toggle");
+      return;
+    }
+    if (body) run("layout.select", { stack: "panel-body", child: "files" });
+    if (panel) run("layout.show", { id: "panel" });
+    run("sd-tree.focus");
+  },
+
+  // Back / forward through the panes you were in, across tabs and spaces
+  // (Ctrl+o / Ctrl+i, as nvim's jump list). sd-nav keeps the list.
+  history(self, dir) {
+    self.dismiss();
+    if (hostsMod(layout(), "sd-nav")) run(dir < 0 ? "sd-nav.older" : "sd-nav.newer");
+    else notify({ title: "Pane history needs the SD layout", body: "Switch with Ctrl+Shift+L (Cmd+Shift+L on a Mac) and pick SD.", level: "info" });
+  },
+
   popup(self, name, cx) {
     const p = POPUPS[name];
     const on = p.local ? null : self.machine();
@@ -498,6 +543,15 @@ const FNS = {
     const args = { argv: ["nvim"], place: "right" };
     if (self.at?.cwd) args.folder = self.at.cwd;
     run("terminal.open", args);
+  },
+
+  // Go to file (fzf over the project's files) or search it (live ripgrep):
+  // sd-open again, which picks in a popup and opens in nvim at the line.
+  finder(self, action) {
+    const at = self.at;
+    self.dismiss();
+    openOverlay({ mod: "sd-open", kind: "window", frame: "none",
+      props: { action, pane: at?.pane, tab: at?.tab, space: at?.space, cwd: at?.cwd, machine: self.machine() } });
   },
 
   // fzf over the file paths in this pane's output, then sd-open opens the

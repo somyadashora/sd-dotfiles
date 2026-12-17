@@ -17,7 +17,8 @@
 #   9. getdotfiles: a pull that leaves herdr/config.toml in conflict fails,
 #      naming the file and the fix
 #  10. the Herdr app: keys, mods and themes linked into its home, settings.json
-#      merged, the SD layout written from a main.json, keys.json and the
+#      merged, the SD layout written from a main.json (and an older SD one
+#      brought up to date, once), keys.json and the
 #      Ctrl+b table matching herdr-app/gen-keys, every JSON file parsing, and
 #      the mods' JavaScript parsing (when node is installed)
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
@@ -72,7 +73,8 @@ printf '{\n  "theme": "dark"\n}\n' > "$HOME/.claude/settings.json"
 # The Herdr app as it is after its first start: a settings.json with a font
 # already chosen (install.sh must add the theme and keep that font) and its
 # main layout, which install.sh makes the SD layout from. A cut-down main
-# with the nodes sd-layout touches: the work column and the hidden panel.
+# with the nodes sd-layout touches: the tab bar and the work column, and the
+# hidden panel with Files in it.
 happ="$HOME/.config/herdr-app"
 mkdir -p "$happ/layouts"
 printf '{\n  "zoom": 1.25,\n  "font": "Iosevka"\n}\n' > "$happ/settings.json"
@@ -81,6 +83,7 @@ cat > "$happ/layouts/main.json" <<'JSON'
   "link_handlers": ["files"],
   "children": [
     { "id": "work", "type": "column", "children": [
+      { "id": "tabs", "type": "block", "size": { "px": 46 }, "content": { "mod": "sheet-tabs" } },
       { "id": "pane", "type": "block", "content": { "terminal": "new" } } ] },
     { "id": "panel", "type": "column", "hidden": true, "size": { "px": 368 }, "children": [
       { "id": "panel-body", "type": "stack", "active": "changes", "children": [
@@ -419,14 +422,17 @@ fi
 
 echo "== herdr-app"
 # The SD layout install.sh wrote from the main.json above: main's tree, plus
-# the Files panel shown, the invisible sd-nav block in the work column and
+# the Files panel shown and turned into sd-tree, sd-bar beside the tab bar
+# (after it on a Mac, before it elsewhere: there the tab bar ends with the
+# window's buttons), the invisible sd-nav block in the work column and
 # sd-open first among the link handlers.
 if ! command -v python3 >/dev/null 2>&1; then
   echo "   no python3: herdr-app/gen-keys, sd-layout and the JSON files not checked"
 else
-  if python3 -I - "$happ/layouts/sd.json" >"$work/happ-layout.log" 2>&1 <<'PY'
+  cat >"$work/happ-check.py" <<'PY'
 import json, sys
 sd = json.load(open(sys.argv[1]))
+mac = sys.argv[2] == "macos"
 def find(n, i):
     if n.get("id") == i:
         return n
@@ -434,22 +440,64 @@ def find(n, i):
         hit = find(c, i)
         if hit:
             return hit
+mod = lambda n: ((n or {}).get("content") or {}).get("mod")
 work, panel, body = find(sd, "work"), find(sd, "panel"), find(sd, "panel-body")
+row = find(sd, "sd-tab-row") or {}
+ids = [c.get("id") for c in row.get("children", [])]
+bar = find(sd, "sd-bar") or {}
 problems = [what for what, ok in [
     ("title SD", sd.get("title") == "SD"),
     ("no cloned_from", "cloned_from" not in sd),
     ("sd-open first, files kept", sd.get("link_handlers") == ["sd-open", "files"]),
     ("panel shown", "hidden" not in panel),
     ("Files active", body.get("active") == "files"),
-    ("sd-nav in work", any((c.get("content") or {}).get("mod") == "sd-nav" for c in work["children"])),
+    ("Files is sd-tree", mod(find(sd, "files")) == "sd-tree"),
+    ("Changes kept", mod(find(sd, "changes")) == "changes"),
+    ("sd-bar beside the tabs", ids == (["tabs", "sd-bar"] if mac else ["sd-bar", "tabs"])),
+    ("tab row keeps the tabs' height", row.get("size") == {"px": 46}),
+    ("sd-bar side", (bar.get("content") or {}).get("props", {}).get("side") == ("right" if mac else "left")),
+    ("sd-nav in work", any(mod(c) == "sd-nav" for c in work["children"])),
 ] if not ok]
 if problems:
     sys.exit("wrong: " + ", ".join(problems))
 PY
-  then
-    pass "SD layout written from main.json (panel, sd-nav, sd-open)"
+  if python3 -I "$work/happ-check.py" "$happ/layouts/sd.json" "$os" >"$work/happ-layout.log" 2>&1; then
+    pass "SD layout written from main.json (sd-tree, sd-bar, sd-nav, sd-open)"
   else
     fail "SD layout"; sed 's/^/      | /' "$work/happ-layout.log"
+  fi
+  # An SD layout from before sd-bar and sd-tree gains them, keeps the old
+  # file beside it, and is left alone the next time.
+  old="$work/happ-old"
+  mkdir -p "$old/layouts"
+  python3 -I - "$happ/layouts/sd.json" "$old/layouts/sd.json" <<'PY'
+import json, sys
+sd = json.load(open(sys.argv[1]))
+def strip(n):
+    if (n.get("content") or {}).get("mod") == "sd-tree":
+        n["content"]["mod"] = "files"
+    kids = []
+    for c in n.get("children", []):
+        if c.get("id") == "sd-tab-row":
+            tabs = next(k for k in c["children"] if k.get("id") == "tabs")
+            tabs["size"] = c["size"]
+            c = tabs
+        kids.append(strip(c))
+    if "children" in n:
+        n["children"] = kids
+    return n
+json.dump(strip(sd), open(sys.argv[2], "w"), indent=2)
+PY
+  HERDR_APP_HOME="$old" python3 -I "$repo/herdr-app/sd-layout" >"$work/happ-up1.log" 2>&1
+  HERDR_APP_HOME="$old" python3 -I "$repo/herdr-app/sd-layout" >"$work/happ-up2.log" 2>&1
+  n_old=$(find "$old/layouts" -name 'sd.json.old-*' | wc -l | tr -d ' ')
+  if grep -q 'updated the SD layout' "$work/happ-up1.log" && grep -q 'already there' "$work/happ-up2.log" \
+      && [ "$n_old" -eq 1 ] \
+      && python3 -I "$work/happ-check.py" "$old/layouts/sd.json" "$os" >"$work/happ-up.log" 2>&1; then
+    pass "an older SD layout is brought up to date once, the old one kept"
+  else
+    fail "SD layout update (backups: $n_old)"
+    sed 's/^/      | /' "$work/happ-up1.log" "$work/happ-up2.log" "$work/happ-up.log" 2>/dev/null
   fi
   # keys.json, keys.macos.json, the Ctrl+b table and the cheatsheet are all
   # generated from one table; a hand edit to any of them is lost on the next

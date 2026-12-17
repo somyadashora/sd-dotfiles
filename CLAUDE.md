@@ -231,9 +231,10 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # picker lists having a file; ghostty-theme writing, listing and
                                 # removing ~/.config/ghostty/theme.local for every theme; getdotfiles
                                 # failing, with the fix, on a pull that leaves a file in conflict;
-                                # the Herdr app's links, settings.json merge and SD layout, its
-                                # keys matching herdr-app/gen-keys, its JSON and (with node) JS
-                                # parsing. SMOKE_BASH=/bin/bash for 3.2
+                                # the Herdr app's links, settings.json merge, SD layout (and an
+                                # older one brought up to date), its keys matching
+                                # herdr-app/gen-keys, its JSON and (with node) JS parsing.
+                                # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
 ```
@@ -1093,8 +1094,8 @@ only puts the config in place, and none of it does anything until the app
 runs. What the app adds over the TUI is **mods**: JavaScript views docked in
 the window or opened as popups, which is how its Files panel (the focused
 pane's folder) and Changes panel (git diff) are made. Those two ship with
-the app; this repo adds three mods of its own and the keys, themes and
-layout around them. **Written from the app's source and docs, not against a
+the app; this repo adds five mods of its own (sd-prefix, sd-nav, sd-open,
+sd-bar, sd-tree) and the keys, themes and layout around them. **Written from the app's source and docs, not against a
 running app window** — the container has no display. `herdr-app check`
 loads a mod headless and is the check to run after changing one.
 
@@ -1132,8 +1133,8 @@ fails a stale one, so edit the table, never the outputs. Facts it rests on:
   over to the app's find bar.
 - **Close your own popup before opening a dialog.** Closing a mod's overlay
   cancels that mod's tasks, and a dialog opened from a popup that then
-  closes gets no keyboard (it goes back to the pane). So popups (lazygit,
-  scratch shell, getdotfiles, scrollback in `nvim -R`) are started with
+  closes gets no keyboard (it goes back to the pane). So popups (scratch
+  shell, getdotfiles, scrollback in `nvim -R`, lazygit outside SD) are started with
   `hc run --bg --rm --no-parent` (a core terminal that dies with its
   program), the prefix popup dismisses itself, and only then
   `openOverlay({kind: "dialog", modal: true, … terminal: address})`. The
@@ -1147,7 +1148,8 @@ fails a stale one, so edit the table, never the outputs. Facts it rests on:
   `-lic` on macOS, as the app's own terminals do): an app started from the
   Dock has PATH `/usr/bin:/bin`, so lazygit or fzf from Homebrew would be
   "not found" without it. A shell that is not sh-like (fish) is replaced by
-  `/bin/sh`.
+  `/bin/sh`. The app sets `TERM`, `COLORTERM` and `TERM_PROGRAM=herdr` only
+  for its own terminals, so every `hc run` wrapper exports them itself.
 - Mods are read at app start: after a change, `prefix+r` (`app.restart`)
   reloads them, and terminals keep running across it.
 
@@ -1155,18 +1157,23 @@ fails a stale one, so edit the table, never the outputs. Facts it rests on:
 and reads personal ones as they are, so a personal layout is the only place
 a change to the window's tree survives. `herdr-app/sd-layout` (python3, run
 by install.sh) writes `layouts/sd.json` from the app's own `layouts/main.json`
-— the clone the app's "duplicate layout" would make — changed in three
-places: the right panel **shown**, on the Files tab (its Changes tab is
-`prefix+C`, both are the app's own mods); an invisible 0px **sd-nav** block
-in the work column; and **sd-open first among the link handlers**. It is
-written, not linked, because the app writes into a personal layout (it
-enrols link handlers into its root) and main changes from release to
-release, so the repo keeps the recipe rather than a copy. It
-writes nothing until the app has started once (no main.json yet; it says
-so, and install.sh carries on), never overwrites an existing sd.json, and
-`--force` rewrites it after a Herdr update, keeping the old file as
-`sd.json.old-<time>`. Pick it with `Ctrl+Shift+L` (`Cmd+Shift+L`) or
-Settings → Look.
+— the clone the app's "duplicate layout" would make — changed in five
+places: the right panel **shown**, on the Files tab; the Files block's mod
+swapped for **sd-tree** (same id, so the app's Files button and per-space
+panel memory still work; Changes stays the app's own, `prefix+C`); the tab
+bar wrapped in a row `sd-tab-row` with an **sd-bar** block beside it; an
+invisible 0px **sd-nav** block in the work column; and **sd-open first
+among the link handlers**. It is written, not linked, because the app
+writes into a personal layout (it enrols link handlers into its root) and
+main changes from release to release, so the repo keeps the recipe rather
+than a copy. It writes nothing until the app has started once (no
+main.json yet; it says so, and install.sh carries on). An existing sd.json
+is **updated, not replaced**: one that lacks any of sd-nav / sd-bar /
+sd-tree gains what it lacks (`add_ours` is idempotent), the old file kept
+as `sd.json.old-<time>`; one that already has them, or that gains nothing
+(a layout with no tab bar to attach to), is left alone, so a second
+install.sh writes nothing. `--force` rewrites it from main after a Herdr
+update. Pick it with `Ctrl+Shift+L` (`Cmd+Shift+L`) or Settings → Look.
 
 **Alt+hjkl** is the fourth implementation of the seamless navigator (tmux's
 `is_vim`, herdr's `herdr-nav`, Rex's Lua binding). **sd-nav** is a mod with
@@ -1178,15 +1185,83 @@ in **`layout:sd` only**: elsewhere the app's own `alt-hjkl` → `pane.go`
 stays (Linux; on macOS the defaults have no Alt+hjkl, and Option must send
 Alt — the app's `option_as_alt` setting, Alt on US layouts by default).
 nvim's edge handler runs `herdr-app do pane.go --direction …`, the CLI the
-macOS app links at `~/.local/bin/herdr-app`. sd-nav also remembers the
-previous pane, which is the prefix's `;` (`last_pane`): it crosses tabs and
-spaces, and a second press comes back.
+macOS app links at `~/.local/bin/herdr-app`. Where sd-bar has swapped a
+terminal into the pane, `focused().shown` names it and that terminal's
+program decides; while the explorer holds the keyboard
+(`shared("sd-tree.keys")`) Alt+hjkl is plain `pane.go`, so `Alt+h` leaves
+it. sd-nav also remembers where you were: `prefix+;` (`last_pane`) is the
+previous pane, crossing tabs and spaces, and a second press comes back;
+`prefix+Ctrl+o` / `prefix+Ctrl+i` walk the whole list (nvim's jump list,
+100 deep). Focusing a pane with `pane.focus` **ends a `terminal.show`
+swap in it**, so sd-nav re-shows whatever sd-bar had there
+(`shared("sd-bar.shown")`) after every jump.
+
+**Full-size nvim and lazygit (sd-bar).** Two buttons in the tab bar, drawn
+as the app's own Files / Changes buttons are (28px, 14px icon, `selected`
+behind the one that is on; the icons are the app's `icons/nvim.svg` and
+`icons/lazygit.svg`), and the same toggle on `prefix+v` / `prefix+alt+g`.
+The first press starts the program for this **space** as a core terminal
+(`hc run --bg --rm --no-parent --label sd.kind=… --label sd.space=…`, in
+the pane's folder, on the pane's machine) and swaps it over the focused
+pane with `terminal.show`, zooming the pane when the tab has more than one
+(a one-pane tab does not zoom). The next press puts it back in the
+background: the pane's own terminal returns and nvim keeps running, its
+buffers intact; a dot on the button says so. `:q` (or quitting lazygit)
+ends it, which ends the swap. The sidebar, tab bar and panel stay
+visible, which is why this is a swap and not a popup. On macOS the bar
+goes after the tabs, like the Files / Changes buttons; on Linux and
+Windows the app draws no title bar (`window().buttons`) and the tab row
+**ends with the window's minimize / maximize / close**, so it goes at the
+left end. Facts it rests on:
+
+- `<mod>.<command>` carries no arguments, and reaches only a copy the
+  layout shows, so arguments travel through `setShared` (`sd-bar.open`:
+  path, line, column, `how`) and the command only says "go".
+- The swap ends when its terminal exits and when `pane.focus` targets the
+  pane (above). `reconcile()` in render drops state whose terminal or pane
+  is gone and unzooms what it zoomed; `publish()` writes
+  `shared("sd-bar.shown")` for sd-nav, sd-open and sd-prefix.
+- An `hc run` terminal without `herdr.space` / `herdr.tab` labels is
+  hidden from the app's lists, which is what keeps these out of the tab
+  bar. A sweep every 5s kills the ones whose space has been gone for 15s,
+  only while that machine's layout is `ready` (a reconnecting remote lists
+  no spaces).
+- Work is serialised through one promise chain: an open that arrives while
+  nvim is still starting waits for it, and a second click on a button that
+  is already starting is dropped.
+
+**The explorer (sd-tree)** replaces the Files panel with nvim-tree: its
+default keys (plus `o` = open and stay, as the nvim config maps it), its
+look (indent markers `│ └`, `+`/`-` arrows, nvim-web-devicons glyphs and
+colours in `icons.js`, git marks `✗ ✓ ★ ➜  ◌` with `show_on_dirs`), the
+same filters (dotfiles shown, git-ignored shown dimmed, `.DS_Store`
+hidden). `prefix+E` shows it and gives it the keyboard (`mod.json`
+`"focusable": true`); pressed from the tree it puts the panel away. Files
+open in the full-size nvim (sd-bar) when the layout has one — `Enter`
+jumps there, `o` / `Tab` / a single click keep the tree; `Ctrl+v/x/t` open
+in a vsplit / split / tab — else in an nvim split. It follows the focused
+pane's folder and machine, except while it holds the keyboard, and keeps
+its open folders and cursor per folder. Lists come from one `sh` script
+per folder (`exec` with `on`, so a remote space works), git from one
+`git status --porcelain=v1 -z --ignored`; local roots are watched
+(`watchFolder`), remote ones polled every 10s, and nothing runs while the
+panel is hidden or the window inactive. The file the big nvim is showing
+(`herdr_app.lua`'s `current()`, polled) is highlighted and revealed. `T`
+types the file's quoted path into the agent pane without Enter, by way of
+the clipboard (`terminal.paste`; `hc send` would submit it). Three traps:
+**never name a mod method `close`** — it is the View lifecycle hook
+(`async close(cx)`), so a `close(path)` ran on teardown; a folder acts on
+the first click only, or a double-click opens and shuts it; and the prefix
+popup takes the keyboard from the tree before `prefix+E` arrives, so the
+tree records when it lost it (`lostAt`) and treats a toggle within 1.5s
+as "from the tree".
 
 **Reading what an agent wrote** — the point of the setup. **sd-open** is a
 link handler: Ctrl-click (Cmd-click) a path in any terminal, `x.sv:120:4`
-included, and it opens in **the nvim already in that tab** at that line,
-which takes focus; with no such nvim, a new nvim split to the right of the
-pane. The first half is `nvim/lua/somya/core/herdr_app.lua`: in an app
+included, and it opens at that line in the first nvim of: the space's
+full-size nvim when it is showing in this tab, an nvim pane in this tab,
+the full-size nvim (started if need be) where the layout has sd-bar, and
+else a new nvim split to the right of the pane. That nvim takes focus. The first half is `nvim/lua/somya/core/herdr_app.lua`: in an app
 terminal (`$HC_TERMINAL_ID` + `TERM_PROGRAM=herdr`, not inside nvim's own
 `:terminal`) nvim listens on `~/.cache/sd-herdr-app/nvim-<terminal>.sock`,
 and sd-open calls its `open()` through `nvim --server … --remote-expr`
@@ -1197,9 +1272,17 @@ file out of the agent's output": the pane's scrollback (`hc read`) → every
 word that looks like a path and exists on that machine (relative ones and
 git's `a/` `b/` resolved in the pane's folder) → fzf with a bat preview at
 the line, newest first (a numbered menu without fzf) → nvim as above.
-`prefix+e` opens the scrollback itself in `nvim -R`; `prefix+alt+n` an nvim
-split beside the pane; `prefix+alt+g` lazygit in a popup at 90% of the
-window, in the pane's folder, and on its machine.
+The same window runs two more pickers, each from the pane's git root (else
+its folder) and on its machine: `prefix+alt+f` **go to file** (fzf over
+`$FZF_DEFAULT_COMMAND`, else fd / rg / `git ls-files` / find, bat preview)
+and `prefix+/` **search the project** (live ripgrep: fzf `--disabled`
+with `change:reload:rg … {q} .`, preview at the line). The `.` is
+load-bearing: rg with no path searches **stdin** whenever stdin is not a
+terminal, and under fzf's reload it is not, so every search came back
+empty. `prefix+e` opens the scrollback itself in `nvim -R`;
+`prefix+alt+n` an nvim split beside the pane. Outside the SD layout
+`prefix+v` is that split and `prefix+alt+g` lazygit in a popup at 90% of
+the window, in the pane's folder, and on its machine.
 
 **Themes** are the five of `## Rex`, as app theme files
 (`{background, foreground, selection, cursor, ansi[16], colors.accent}`),
