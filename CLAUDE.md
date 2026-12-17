@@ -1137,8 +1137,12 @@ fails a stale one, so edit the table, never the outputs. Facts it rests on:
   `hc run --bg --rm --no-parent` (a core terminal that dies with its
   program), the prefix popup dismisses itself, and only then
   `openOverlay({kind: "dialog", modal: true, … terminal: address})`. The
-  file picker, which has to wait for fzf, runs as a separate invisible 1×1
-  **window** copy of sd-open for the same reason, and closes itself.
+  file picker, which has to wait for fzf, runs as a separate **window**
+  copy of sd-open for the same reason, and closes itself. That window is
+  unsized and draws nothing: a window takes **every mouse press over its
+  area**, and an overlay `width`/`height` up to 1 is a **share of the
+  window**, not px — `width: 1, height: 1` was the whole app, and the mouse
+  was dead until the picker finished.
 - Popup commands go through the person's own shell, interactive (`-ic`;
   `-lic` on macOS, as the app's own terminals do): an app started from the
   Dock has PATH `/usr/bin:/bin`, so lazygit or fzf from Homebrew would be

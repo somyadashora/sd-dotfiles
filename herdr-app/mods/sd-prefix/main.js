@@ -503,12 +503,15 @@ const FNS = {
   // fzf over the file paths in this pane's output, then sd-open opens the
   // pick in nvim. sd-open does the waiting in a window of its own: this
   // popup has to close before the picker can take the keyboard, and closing
-  // ends its tasks.
+  // ends its tasks. NO width/height: a window takes every mouse press over
+  // its area, and a size up to 1 is a SHARE of the window, so `width: 1`
+  // was the whole app, its mouse dead until the picker finished. Unsized, a
+  // window is as big as what it draws, and sd-open draws nothing.
   pickFile(self) {
     const at = self.at;
     self.dismiss();
     if (!at?.terminal) return;
-    openOverlay({ mod: "sd-open", kind: "window", frame: "none", width: 1, height: 1, at: { x: 0, y: 0 },
+    openOverlay({ mod: "sd-open", kind: "window", frame: "none",
       props: { action: "pick", terminal: at.terminal, pane: at.pane, tab: at.tab, space: at.space, cwd: at.cwd, machine: self.machine() } });
   },
 

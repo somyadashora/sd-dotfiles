@@ -1,7 +1,7 @@
 // sd-open's picker: Ctrl+b Alt+o (or Ctrl+b g f) — the herdr-nvim plugin's
 // "pick a file out of the agent's output". sd-prefix opens this mod as an
-// invisible 1x1 window with props {action: "pick", terminal, pane, tab, cwd,
-// machine}; it reads that pane's scrollback, offers every path in it that
+// unsized window (so as big as what it draws: nothing) with props
+// {action: "pick", terminal, pane, tab, cwd, machine}; it reads that pane's scrollback, offers every path in it that
 // exists (newest first) in fzf in a dialog, and opens the pick in nvim the
 // way a Ctrl-click does (open.js). A window, because the waiting has to
 // outlive sd-prefix's popup, which closes before the dialog can take the
@@ -123,6 +123,8 @@ export default class SdOpen extends View {
     await openInNvim({ ...pick, tab: p.tab, pane: p.pane, machine: on, cwd: p.cwd ?? null });
   }
 
+  // Nothing, ever: a window takes the mouse over its whole area, so anything
+  // drawn here would be a dead spot in the app while the picker waits.
   render() {
     return div();
   }
