@@ -17,7 +17,10 @@
     Herdr's 32 px header and main's own spacing
   - where herdr-app/powertools has installed them, Herdr Power Tools:
     git-panel (with git-diff) as the Changes panel, spaces-sidebar as the
-    Spaces list, and machine-stats, headless, for the sidebar's stats rows.
+    Spaces list, and machine-stats, headless, for the sidebar's stats rows;
+    and the terminals ("main") in a stack, "sd-work", beside full-size
+    copies of git-panel ("sd-git") and git-diff ("sd-diff"), which sd-bar's
+    git and diff buttons select, as its nvim button swaps nvim in.
     Each is used only while it is in the app's mods/, and taken out again
     when it is not, so the layout always matches what is installed
 
@@ -47,7 +50,8 @@ import sys
 import time
 
 NAV = {"id": "sd-nav", "type": "block", "size": {"px": 0}, "content": {"mod": "sd-nav"}}
-BAR_WIDTH = 176
+BAR_WIDTH = 176   # nvim and lazygit
+BAR_WIDE = 300    # and git and diff, with Herdr Power Tools
 # What an SD layout has; one that lacks any of them is brought up to date.
 OURS = ("sd-nav", "sd-bar", "sd-tree")
 HEADER_PX = 24
@@ -62,8 +66,20 @@ POWER = {
     "changes": ("git-panel", {"mod": "changes", "props": {"bare": True}}),
     "spaces": ("spaces-sidebar", {"mod": "sheet-side", "props": {"part": "spaces"}}),
 }
-STATS = {"id": "machine-stats", "type": "block", "size": {"px": 0}, "hidden": True,
+# Not hidden: a hidden block's mod does not run at all (Power Tools' own layout
+# starts it hidden and has its status row show it), and 0 px already keeps
+# it out of sight.
+STATS = {"id": "machine-stats", "type": "block", "size": {"px": 0},
          "content": {"mod": "machine-stats", "props": {"headless": True}}}
+# The full-size git and diff views: siblings of the terminals ("main") in a
+# stack, which sd-bar switches with layout.select, as nvim's button swaps
+# nvim in. git-diff takes requests for one tab; "sd-diff" is the view's.
+WORK = "sd-work"
+VIEWS = [
+    {"id": "sd-git", "type": "block", "background": "background", "content": {"mod": "git-panel"}},
+    {"id": "sd-diff", "type": "block", "background": "background",
+     "content": {"mod": "git-diff", "props": {"tab": "sd-diff"}}},
+]
 
 # Settings > Look switches. Read by the mods through layoutOptions() when no
 # powertools-settings mod manages them (none here).
@@ -196,11 +212,14 @@ def power(sd, have):
             node["content"] = {"mod": mod}
         elif not use[block] and now == mod:
             node["content"] = copy.deepcopy(theirs)
+    views(sd, use["changes"])
     stats = "machine-stats" in have and use["spaces"]
     if stats and not hosts(sd, "machine-stats"):
         host = find(sd, "sidebar")
         if host is not None and "children" in host:
             host["children"].append(copy.deepcopy(STATS))
+    elif stats:
+        (find(sd, "machine-stats") or {}).pop("hidden", None)
     elif not stats and hosts(sd, "machine-stats"):
         remove(sd, "machine-stats")
     opts = sd.setdefault("options", {})
@@ -211,6 +230,42 @@ def power(sd, have):
                 opts.setdefault(key, copy.deepcopy(value))
             else:
                 opts.pop(key, None)
+
+
+def views(sd, on):
+    """The terminals in a stack with the git and diff views when `on`, else
+    back on their own (the stack goes when only the terminals are left)."""
+    parent = parent_of(sd, "main")
+    if parent is None:
+        return
+    stack = parent if parent.get("id") == WORK else None
+    if on and stack is None:
+        kids = parent["children"]
+        i = next(n for n, c in enumerate(kids) if isinstance(c, dict) and c.get("id") == "main")
+        main = kids[i]
+        stack = {"id": WORK, "type": "stack", "active": "main", "children": [main]}
+        if "size" in main:
+            stack["size"] = main.pop("size")
+        kids[i] = stack
+    if stack is None:
+        return
+    have = {c.get("id") for c in stack["children"] if isinstance(c, dict)}
+    for view in VIEWS:
+        if on and view["id"] not in have:
+            stack["children"].append(copy.deepcopy(view))
+        elif not on and view["id"] in have:
+            remove(stack, view["id"])
+    if stack.get("active") not in {c.get("id") for c in stack["children"] if isinstance(c, dict)}:
+        stack["active"] = "main"
+    bar_node = find(sd, "sd-bar")
+    if bar_node is not None and bar_node.get("size") in ({"px": BAR_WIDTH}, {"px": BAR_WIDE}):
+        bar_node["size"] = {"px": BAR_WIDE if on else BAR_WIDTH}
+    if not on and [c.get("id") for c in stack["children"]] == ["main"]:
+        grand = parent_of(sd, WORK)
+        main = stack["children"][0]
+        if "size" in stack:
+            main["size"] = stack["size"]
+        grand["children"] = [main if c is stack else c for c in grand["children"]]
 
 
 def pane_of(sd):
@@ -301,6 +356,10 @@ def current(layout, have):
         return False
     want = {"git-panel": {"git-panel", "git-diff"} <= have, "spaces-sidebar": "spaces-sidebar" in have}
     want["machine-stats"] = want["spaces-sidebar"] and "machine-stats" in have
+    if want["machine-stats"] and (find(layout, "machine-stats") or {}).get("hidden"):
+        return False
+    if (hosts(layout, "git-diff") and find(layout, "sd-diff") is not None) != want["git-panel"]:
+        return False
     return all(hosts(layout, m) == on for m, on in want.items())
 
 

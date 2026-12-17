@@ -18,11 +18,20 @@
 // (sd-open's Ctrl-click and pickers, sd-tree): they put the request in
 // shared("sd-bar.open") and run sd-bar.open, since a mod's command carries no
 // arguments.
+//
+// And the git and diff buttons, where Herdr Power Tools is installed: the
+// layout keeps the terminals ("main") in a stack, "sd-work", beside two
+// full-size views, git-panel (graph, commits, the files each changed) and
+// git-diff (every changed file and its patch). A button selects its view,
+// and again the terminals: the sidebar, tab bar and panel stay, as for nvim.
+// The diff button asks git-diff for the working tree of the focused pane's
+// repository; git-panel's own "open in the diff" lands in the same view
+// (herdr-app/powertools.patch: shared git-diff.open, then sd-bar.show-diff).
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import {
-  checking, exec, focused, hc, machines, nextCommand, notify, panes, props, run,
+  checking, exec, focused, hc, layout, machines, nextCommand, notify, panes, props, run,
   setShared, shared, spaces, terminals, theme,
 } from "herdr";
 
@@ -41,6 +50,29 @@ export const KINDS = {
   nvim: { label: "nvim", icon: "icons/nvim.svg", key: "Ctrl+b v", script: missing("nvim") + 'exec nvim "$@"' },
   lazygit: { label: "lazygit", icon: "icons/lazygit.svg", key: "Ctrl+b Alt+g", script: missing("lazygit") + "exec lazygit" },
 };
+
+// The full-size views: a child of the WORK stack each (herdr-app/sd-layout).
+export const VIEWS = {
+  git: { label: "git", icon: "icons/git.svg", key: "Ctrl+b l", child: "sd-git" },
+  diff: { label: "diff", icon: "mods/git-diff/split.svg", key: "Ctrl+b =", child: "sd-diff" },
+};
+const WORK = "sd-work";
+const DIFF_TAB = "sd-diff";
+
+function findNode(node, id) {
+  if (!node || typeof node !== "object") return null;
+  if (node.id === id) return node;
+  for (const c of node.children ?? []) {
+    const hit = findNode(c, id);
+    if (hit) return hit;
+  }
+  return null;
+}
+const work = () => findNode(layout(), WORK);
+const hasView = (name) => Boolean(work()?.children?.some((c) => c.id === VIEWS[name].child));
+// "main" (the terminals) unless a view has the work area.
+const activeView = () => work()?.active ?? "main";
+const select = (child) => run("layout.select", { stack: WORK, child });
 
 // nvim's server, as sd-open/open.js reaches it: on the machine nvim runs on.
 const REMOTE = 'sock="$HOME/.cache/sd-herdr-app/nvim-$1.sock"; [ -S "$sock" ] || exit 3; '
@@ -96,7 +128,7 @@ export default class SdBar extends View {
   // One thing at a time, in order: an open that arrives while nvim starts
   // waits for it. A second click on a button already starting is dropped.
   async guard(what, cx, body) {
-    if (KINDS[what] && this.busy === what) return;
+    if ((KINDS[what] || VIEWS[what]) && this.busy === what) return;
     const step = this.chain.then(async () => {
       this.busy = what;
       cx.notify();
@@ -116,6 +148,8 @@ export default class SdBar extends View {
 
   async command(command, cx) {
     if (KINDS[command]) return this.toggle(command, cx);
+    if (VIEWS[command]) return this.view(command, cx);
+    if (command === "show-diff") return this.showView("diff", cx);
     if (command === "open") return this.open(shared("sd-bar.open"), cx);
     if (command === "hide") {
       const space = focused()?.space;
@@ -156,7 +190,13 @@ export default class SdBar extends View {
     const ctx = this.context();
     if (!ctx) return;
     const st = this.shown.get(ctx.space);
-    if (st?.kind === kind && this.visibleIn(st, ctx.tab)) return this.hide(ctx.space);
+    const on = st?.kind === kind && this.visibleIn(st, ctx.tab);
+    // From the git or diff view: the terminals again, and this program in
+    // them (already there: done).
+    if (activeView() !== "main") {
+      select("main");
+      if (on) return;
+    } else if (on) return this.hide(ctx.space);
     const address = bigTerminal(kind, ctx.space) ?? await this.start(kind, ctx, [], cx);
     this.show(address, kind, ctx);
   }
@@ -257,9 +297,51 @@ export default class SdBar extends View {
       address = await this.start("nvim", ctx, extra, cx);
     }
     const st = this.shown.get(ctx.space);
-    if (req.focus === false && st?.kind === "nvim" && st.address === address && this.visibleIn(st, ctx.tab)) return;
+    const away = activeView() !== "main";
+    if (away) select("main");
+    if (req.focus === false && !away && st?.kind === "nvim" && st.address === address && this.visibleIn(st, ctx.tab)) return;
     this.show(address, "nvim", ctx);
     if (req.focus === false && req.refocus) run(`${req.refocus}.focus`);
+  }
+
+  // A git or diff button: its view over the terminals, or (shown already)
+  // the terminals again.
+  async view(name, cx) {
+    if (!hasView(name)) {
+      notify({ title: `No ${VIEWS[name].label} view in this layout`,
+        body: "It comes with Herdr Power Tools: run herdr-app/powertools, then Ctrl+b r.", level: "info" });
+      return;
+    }
+    if (activeView() === VIEWS[name].child) return select("main");
+    if (name === "diff") await this.askDiff();
+    return this.showView(name, cx);
+  }
+
+  async showView(name, cx) {
+    if (!hasView(name)) return;
+    select(VIEWS[name].child);
+    // git-diff reads J/K/V/S/W from the keyboard: give it the keyboard once
+    // it is on screen. git-panel is mouse-first and takes none.
+    if (name === "diff") {
+      await cx.sleep(80);
+      run("git-diff.focus");
+    }
+  }
+
+  // What the diff view shows from the button: everything not committed in
+  // the focused pane's repository, on its machine. git-diff wants the
+  // repository's top folder (its paths are relative to it).
+  async askDiff() {
+    const ctx = this.context();
+    if (!ctx?.cwd) return;
+    const r = await exec("git", ["-C", ctx.cwd, "rev-parse", "--show-toplevel"], { on: ctx.machine, timeout: 4000 })
+      .catch(() => null);
+    const root = r?.code === 0 ? r.stdout.trim() : "";
+    if (!root) {
+      notify({ title: "Not in a git repository", body: ctx.cwd, level: "info" });
+      return;
+    }
+    setShared("git-diff.open", { tab: DIFF_TAB, root, on: ctx.machine, source: { kind: "work" }, at: Date.now() });
   }
 
   // A space closed with its big programs still running: end them, once its
@@ -287,12 +369,33 @@ export default class SdBar extends View {
   }
 
   clicked(kind, cx) {
-    cx.spawn(async (cx) => this.guard(kind, cx, () => this.toggle(kind, cx)));
+    cx.spawn(async (cx) => this.guard(kind, cx, () => this.command(kind, cx)));
   }
 
   // The tab bar's own Files / Changes buttons, copied in style: 28px pills,
   // a 14px icon, 12.5 text, `selected` behind the one that is on. A dot in
   // the accent colour: running in the background.
+  // A view has the work area and another pane gets focus (an agent clicked
+  // in the sidebar, the next tab, Ctrl+b ;, git-panel's "Go to Open
+  // Checkout"): the terminals come back, or the focus would go to a pane no
+  // one can see. Focus that goes to the view itself (null) does not count.
+  follow(active, f, cx) {
+    if (active === "main") {
+      this.viewPane = undefined;
+      return;
+    }
+    const pane = f?.pane ?? null;
+    if (this.viewPane === undefined || this.viewPane === null) {
+      this.viewPane = pane;
+    } else if (pane && pane !== this.viewPane) {
+      this.viewPane = undefined;
+      cx.spawn(async (cx) => {
+        await cx.sleep(0);
+        if (activeView() !== "main") select("main");
+      });
+    }
+  }
+
   render(cx) {
     this.reconcile();
     const t = theme();
@@ -300,23 +403,28 @@ export default class SdBar extends View {
     const space = f?.space ?? null;
     const st = space ? this.shown.get(space) : null;
     const side = props()?.side === "left" ? "left" : "right";
+    const active = activeView();
+    this.follow(active, f, cx);
     const stop = (_e, cx) => cx.stop_propagation();
+    const pill = (id, k, on, dot, back) => h_flex().id(`sd-bar-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
+      .accessibility_label(k.label).tooltip(`${k.label}: show / back to ${back} (${k.key})`)
+      .text_size(12.5).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
+      .hover((s) => s.bg(t.hover)).cursor_pointer().on_mouse_down("left", stop)
+      .on_click((_e, cx) => this.clicked(id, cx))
+      .child(svg(k.icon).size(14))
+      .child(this.busy === id ? "…" : k.label)
+      .when(dot, (el) => el.child(div().size(5).rounded(3).bg(t.accent)));
     const button = (kind) => {
-      const k = KINDS[kind];
       const running = space ? bigTerminal(kind, space) : null;
-      const on = Boolean(st && st.kind === kind && this.visibleIn(st, f?.tab));
-      return h_flex().id(`sd-bar-${kind}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
-        .accessibility_label(k.label).tooltip(`${k.label}: show / back to the background (${k.key})`)
-        .text_size(12.5).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
-        .hover((s) => s.bg(t.hover)).cursor_pointer().on_mouse_down("left", stop)
-        .on_click((_e, cx) => this.clicked(kind, cx))
-        .child(svg(k.icon).size(14))
-        .child(this.busy === kind ? "…" : k.label)
-        .when(Boolean(running) && !on, (el) => el.child(div().size(5).rounded(3).bg(t.accent)));
+      const on = active === "main" && Boolean(st && st.kind === kind && this.visibleIn(st, f?.tab));
+      return pill(kind, KINDS[kind], on, Boolean(running) && !on, "the background");
     };
+    const views = Object.keys(VIEWS).filter(hasView);
     return h_flex().id("sd-bar").size_full().items_end()
       .when(side === "right", (el) => el.pr(12))
       .when(side === "left", (el) => el.pl(11))
-      .child(h_flex().h(35).flex_none().items_center().child(button("nvim")).child(button("lazygit")));
+      .child(h_flex().h(35).flex_none().items_center()
+        .child(button("nvim")).child(button("lazygit"))
+        .children(views.map((name) => pill(name, VIEWS[name], active === VIEWS[name].child, false, "the terminals"))));
   }
 }

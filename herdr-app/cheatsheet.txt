@@ -61,6 +61,8 @@ AGENTS:
 READ WHAT AGENTS WROTE:
   Ctrl+b + v                 - nvim, full size (again: back to the background)
   Ctrl+b + Alt+g             - lazygit, full size (again: background)
+  Ctrl+b + l                 - git, full size: graph and commits (again: back)
+  Ctrl+b + =                 - diff, full size: all changes (again: back)
   Ctrl+b + Shift+e           - Explorer, nvim-tree keys (again: put away)
   Ctrl+b + Shift+c           - Changes panel (git diff)
   Ctrl+b + Alt+f             - Go to file → nvim
@@ -110,8 +112,11 @@ EXPLORER (Ctrl+b + E; nvim-tree's keys):
   s Ctrl+k                   - System open, file info
   g? q Esc                   - Help, close, back to the panes
 
-GIT PANEL + DIFF (Ctrl+b + C; Herdr Power Tools, herdr-app/powertools):
-  click a file               - Its full diff, in a pane beside the terminals
+GIT + DIFF (Herdr Power Tools, herdr-app/powertools): the git and diff
+buttons (Ctrl+b l, Ctrl+b =) fill the work area, as nvim's does; again,
+or nvim's or lazygit's, and the terminals are back. Also Ctrl+b C, narrow.
+  click a commit             - Its message and the files it changed
+  click a file               - Its diff, in the full-size diff view
   J K / Down Up              - Next / previous file (in a history: commit)
   S W                        - Side by side or not, the whole file
   V                          - Viewed, and on to the next one not viewed

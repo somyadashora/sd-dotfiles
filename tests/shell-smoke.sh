@@ -89,12 +89,13 @@ cat > "$happ/layouts/main.json" <<'JSON'
       { "id": "agents", "type": "block", "content": { "mod": "sheet-side", "props": { "part": "agents" } } } ] },
     { "id": "work", "type": "column", "children": [
       { "id": "tabs", "type": "block", "size": { "px": 46 }, "content": { "mod": "sheet-tabs" } },
-      { "id": "main", "type": "block", "content": { "tab": "active", "pane": { "gap": 1,
-        "header": { "content": { "mod": "sheet-pane" }, "program_background": true, "height": 32 } } } } ] },
-    { "id": "panel", "type": "column", "hidden": true, "size": { "px": 368 }, "children": [
-      { "id": "panel-body", "type": "stack", "active": "changes", "children": [
-        { "id": "files", "type": "block", "content": { "mod": "files" } },
-        { "id": "changes", "type": "block", "content": { "mod": "changes", "props": { "bare": true } } } ] } ] } ] }
+      { "id": "sheet", "type": "row", "children": [
+        { "id": "main", "type": "block", "content": { "tab": "active", "pane": { "gap": 1,
+          "header": { "content": { "mod": "sheet-pane" }, "program_background": true, "height": 32 } } } },
+        { "id": "panel", "type": "column", "hidden": true, "size": { "px": 368 }, "children": [
+          { "id": "panel-body", "type": "stack", "active": "changes", "children": [
+            { "id": "files", "type": "block", "content": { "mod": "files" } },
+            { "id": "changes", "type": "block", "content": { "mod": "changes", "props": { "bare": true } } } ] } ] } ] } ] } ] }
 JSON
 
 echo "== install.sh ($("$SMOKE_BASH" -c 'echo "bash $BASH_VERSION"'), $os)"
@@ -468,9 +469,18 @@ problems = [what for what, ok in [
      find(sd, "changes").get("content") == ({"mod": "git-panel"} if power else {"mod": "changes", "props": {"bare": True}})),
     ("Spaces: spaces-sidebar with Power Tools, else Herdr's",
      mod(find(sd, "spaces")) == ("spaces-sidebar" if power else "sheet-side")),
-    ("machine-stats headless in the sidebar only with Power Tools",
+    ("machine-stats headless in the sidebar, and running (not hidden), only with Power Tools",
      (stats is not None and (stats.get("content") or {}).get("props") == {"headless": True}
+      and not stats.get("hidden")
       and any(c is stats for c in find(sd, "sidebar")["children"])) if power else stats is None),
+    ("the terminals in a stack with the full-size git and diff views only with Power Tools",
+     ([c.get("id") for c in (find(sd, "sd-work") or {}).get("children", [])] == ["main", "sd-git", "sd-diff"]
+      and find(sd, "sd-work").get("active") == "main"
+      and mod(find(sd, "sd-git")) == "git-panel"
+      and find(sd, "sd-diff").get("content") == {"mod": "git-diff", "props": {"tab": "sd-diff"}}
+      and any(c.get("id") == "sd-work" for c in find(sd, "sheet")["children"]))
+     if power else (find(sd, "sd-work") is None and any(c.get("id") == "main" for c in find(sd, "sheet")["children"]))),
+    ("sd-bar wide enough for its buttons", bar.get("size") == {"px": 300 if power else 176}),
     ("Power Tools switches only with Power Tools",
      all((k in opts) == power for k in ("machine_stats", "stats_interval", "container_discovery"))),
     ("Docker scans off by default", not power or opts["container_discovery"]["default"] is False),

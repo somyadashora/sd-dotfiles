@@ -62,6 +62,8 @@ export const TABLES = {
     {"key": "o", "label": "The agent that needs you (blocked, then done)", "action": {"fn": "attention"}, "short": true, "group": "Agents"},
     {"key": "v", "label": "nvim, full size (again: back to the background)", "action": {"fn": "big", "arg": "nvim"}, "short": true, "group": "Read what agents wrote"},
     {"key": "alt-g", "label": "lazygit, full size (again: background)", "action": {"fn": "big", "arg": "lazygit"}, "short": true, "group": "Read what agents wrote"},
+    {"key": "l", "label": "git, full size: graph and commits (again: back)", "action": {"fn": "big", "arg": "git"}, "short": true, "group": "Read what agents wrote"},
+    {"key": "=", "label": "diff, full size: all changes (again: back)", "action": {"fn": "big", "arg": "diff"}, "short": true, "group": "Read what agents wrote"},
     {"key": "E", "label": "Explorer, nvim-tree keys (again: put away)", "action": {"fn": "explorer"}, "short": true, "group": "Read what agents wrote"},
     {"key": "C", "label": "Changes panel (git diff)", "action": {"fn": "panel", "arg": "changes"}, "short": true, "group": "Read what agents wrote"},
     {"key": "alt-f", "label": "Go to file → nvim", "action": {"fn": "finder", "arg": "files"}, "short": true, "group": "Read what agents wrote"},

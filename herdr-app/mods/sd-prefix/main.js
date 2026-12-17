@@ -493,12 +493,16 @@ const FNS = {
   },
 
   // The SD layout's tab-bar buttons, from the keyboard: nvim or lazygit over
-  // the work area, or back to the background. Without sd-bar, nvim opens
-  // beside the pane and lazygit in a popup.
+  // the work area, or back to the background; git and diff, the full-size
+  // views (Herdr Power Tools), or back to the terminals. Without sd-bar, nvim
+  // opens beside the pane, lazygit in a popup, git and diff in the Changes
+  // panel.
   big(self, kind, cx) {
     if (hostsMod(layout(), "sd-bar")) {
       self.dismiss();
       run("sd-bar." + kind);
+    } else if (kind === "git" || kind === "diff") {
+      FNS.panel(self, "changes");
     } else if (kind === "lazygit") {
       FNS.popup(self, "lazygit", cx);
     } else {

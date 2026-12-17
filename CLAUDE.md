@@ -1174,8 +1174,14 @@ both, main's padding recorded there (which is also how a second run knows
 the padding is done; options live in settings.json, so the file's own tree
 stays the "thin" one whatever is picked); and,
 **where Power Tools is installed**, git-panel in the Changes block (same id,
-`prefix+C`), spaces-sidebar in the Spaces block and a hidden 0px
-machine-stats block in the sidebar column, plus their switches (below). It is written, not linked, because the app
+`prefix+C`), spaces-sidebar in the Spaces block, a 0px machine-stats
+block in the sidebar column — **not hidden**: a hidden block's mod never
+runs, so the first cut, hidden like Power Tools' own layout has it (their
+status row un-hides it), drew no stats at all — the terminals block `main`
+moved into a stack `sd-work` beside full-size copies of git-panel
+(`sd-git`) and git-diff (`sd-diff`, props `{tab: "sd-diff"}`), sd-bar
+widened from 176 to 300px for their buttons, plus their switches (below).
+It is written, not linked, because the app
 writes into a personal layout (it enrols link handlers into its root) and
 main changes from release to release, so the repo keeps the recipe rather
 than a copy. It writes nothing until the app has started once (no
@@ -1244,6 +1250,35 @@ left end. Facts it rests on:
 - Work is serialised through one promise chain: an open that arrives while
   nvim is still starting waits for it, and a second click on a button that
   is already starting is dropped.
+
+**Full-size git and diff (sd-bar, Power Tools).** Two more buttons where
+the layout has the `sd-work` stack: **git** (`prefix+l`; the app's
+`icons/git.svg`) and **diff** (`prefix+=`; git-diff's `split.svg`). Each
+`layout.select`s its child of the stack over the terminals, and again
+selects `main`; nvim's and lazygit's buttons select `main` too, and from a
+view they show their program rather than toggle it off. The app supports a
+tab block in a stack beside a mod (its own test is a home page there) and
+gives the focused pane the keyboard back when the tab is shown again. The
+git view is git-panel at full width: the graph, a commit's message and the
+files it changed. The diff button asks git-diff for the working tree of
+the focused pane's repository (`git rev-parse --show-toplevel` there, since
+git-diff's paths are relative to the top) through shared `git-diff.open`
+with `tab: "sd-diff"`, then gives it the keyboard (`git-diff.focus`, after
+a beat: it must be on screen first); J/K step through the files. Facts:
+
+- git-diff is made for a pane in one tab: it takes only requests for its
+  `tab`, and refreshes only while that tab is on screen. So the view's copy
+  has the made-up tab `sd-diff`, and the patch makes `shown()` true while
+  the stack shows it.
+- A file clicked in git-panel (either copy) would split a git-diff pane into
+  the tab, hidden under the git view; the patch sends it to the diff view
+  instead (`sdDiff()`: `git-diff.open`, then `sd-bar.show-diff`).
+- The stack's choice is the window's, not a space's, so while a view is up
+  focus moving to another pane (an agent clicked in the sidebar, another
+  space or tab, `prefix+;`, git-panel's "Go to Open Checkout") brings the
+  terminals back (`follow()` in render, deferred out of the draw), or the
+  focus would land in a pane nobody can see. Focus going to the view itself
+  (no pane) does not count.
 
 **The explorer (sd-tree)** replaces the Files panel with nvim-tree: its
 default keys (plus `o` = open and stay, as the nvim config maps it), its
@@ -1334,10 +1369,14 @@ sd-layout ends with one line naming the script whenever a Power Tools mod is
 missing — without it a Mac that ran only `./install.sh` gets the thin
 header and keeps the app's own Changes and Spaces with no word why. New
 mods need `prefix+r`; a rewritten sd.json does not (the app watches it, and
-an outside edit wins over its own unsaved copy). The patch is small and marked: git-panel's and git-diff's `edit()`
-call a new `sd-nvim.js` that sends the file, at the changed line, to
-sd-bar's big nvim when the layout has sd-bar, instead of splitting a
-powertools `file-editor` pane (which is not installed). Bumping `PIN` means
+an outside edit wins over its own unsaved copy). The patch is small and
+marked (first line of each changed file), and every helper is in one new
+`sd-nvim.js`, the same file in both mods: git-panel's and git-diff's
+`edit()` send the file, at the changed line, to sd-bar's big nvim when the
+layout has sd-bar, instead of splitting a powertools `file-editor` pane
+(which is not installed); git-panel's `pane()` sends a diff to the
+full-size diff view; git-diff's `shown()` counts that view. A checkout
+with an older patch is reset and patched again by the script. Bumping `PIN` means
 reading the change and re-making the patch. Facts it rests on:
 
 - Mod icons are `mods/<name>/x.svg` from the app root, so a mod must live at
