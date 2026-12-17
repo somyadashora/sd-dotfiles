@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Herdr Power Tools (github.com/stefanoginella/herdr-powertools, by Stefano
+# Ginella, Apache-2.0) for the Herdr app: four of its mods, at a pinned
+# commit, for the SD layout.
+#
+#   git-panel       the Changes panel: commit graph, branches, stage, commit,
+#                   fetch / pull / push
+#   git-diff        the full side-by-side diff, a pane beside the terminals,
+#                   opened from git-panel
+#   spaces-sidebar  the Spaces list, with folders, per-space branches and
+#                   machine stats
+#   machine-stats   CPU / RAM / disk (GPU where there is one) of every
+#                   machine, which spaces-sidebar draws; no view of its own
+#
+# The checkout goes to $OPT_DIR/herdr-powertools (the installers' sd-tools
+# dir), is patched with herdr-app/powertools.patch — "open in editor" in
+# git-panel and git-diff goes to the SD layout's full-size nvim instead of
+# powertools' file-editor — and each mod is linked into the app's mods/.
+# Then herdr-app/sd-layout puts them in the SD layout: the layout uses each
+# one only where it is installed, so without this script SD keeps Herdr's own
+# Changes panel and Spaces list.
+#
+#   herdr-app/powertools        install, or bring to the pin; safe to re-run
+#
+# Never vendored: third-party code is pinned and fetched, as the installers
+# do for every plugin. Bump PIN after reading the change, and check that the
+# patch still applies (the script stops if it does not).
+#
+# Not removed by anything: delete the four links in the app's mods/ and run
+# herdr-app/sd-layout, and SD goes back to Herdr's own panels.
+set -euo pipefail
+
+PIN=5b698f57a68e86d279f06847f166fff4ce347603
+REPO=https://github.com/stefanoginella/herdr-powertools.git
+MODS="git-panel git-diff spaces-sidebar machine-stats"
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+patch="$here/powertools.patch"
+OPT_DIR="${OPT_DIR:-$HOME/.somyadashora/sd-tools}"
+dest="$OPT_DIR/herdr-powertools"
+if [ -n "${HERDR_APP_HOME:-}" ]; then
+  app="$HERDR_APP_HOME"
+else
+  app="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app"
+fi
+
+say() { printf 'Herdr app: %s\n' "$*"; }
+fail() { printf 'Herdr app: %s\n' "$*" >&2; exit 1; }
+
+command -v git >/dev/null 2>&1 || fail "git is needed to fetch Herdr Power Tools."
+[ -f "$patch" ] || fail "missing $patch (run this from the repo checkout)."
+
+# The pinned commit: one shallow fetch, no history.
+head=""
+[ -d "$dest/.git" ] && head=$(git -C "$dest" rev-parse -q --verify HEAD 2>/dev/null || true)
+if [ "$head" != "$PIN" ]; then
+  say "fetching Herdr Power Tools ${PIN:0:7}"
+  mkdir -p "$dest"
+  [ -d "$dest/.git" ] || git -C "$dest" init -q
+  git -C "$dest" remote remove origin >/dev/null 2>&1 || true
+  git -C "$dest" remote add origin "$REPO"
+  git -C "$dest" fetch -q --depth 1 origin "$PIN" || fail "could not fetch $REPO at $PIN."
+  git -C "$dest" checkout -q --force --detach FETCH_HEAD
+fi
+
+# Our patch, once: a checkout that has it already is left as it is; one with
+# anything else is put back to the pin first.
+if git -C "$dest" apply --reverse --check "$patch" >/dev/null 2>&1; then
+  :
+else
+  git -C "$dest" checkout -q --force HEAD -- .
+  git -C "$dest" clean -q -f -- packages >/dev/null
+  git -C "$dest" apply "$patch" || fail "powertools.patch does not apply to ${PIN:0:7}."
+fi
+
+# Each mod linked into the app's mods/. A mod there that is not our link
+# (powertools installed some other way) is left alone.
+mkdir -p "$app/mods"
+for m in $MODS; do
+  src="$dest/packages/$m/mods/$m"
+  link="$app/mods/$m"
+  [ -d "$src" ] || fail "no $m in Herdr Power Tools ${PIN:0:7}."
+  if [ -L "$link" ]; then
+    if [ "$(readlink "$link")" = "$src" ]; then
+      continue
+    fi
+    case "$(readlink "$link")" in
+      "$dest"/*) ;;
+      *) say "keeping $link, which points elsewhere"; continue ;;
+    esac
+  elif [ -e "$link" ]; then
+    say "keeping $link, which this script did not make"
+    continue
+  fi
+  ln -sfn "$src" "$link"
+  say "linked $m"
+done
+say "Herdr Power Tools ${PIN:0:7} is in place ($dest)."
+
+if command -v python3 >/dev/null 2>&1; then
+  python3 "$here/sd-layout" || true
+else
+  say "no python3: run herdr-app/sd-layout once it is there, to add them to the SD layout."
+fi
+say "Ctrl+b r (app.restart) loads new mods."

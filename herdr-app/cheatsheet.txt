@@ -110,5 +110,17 @@ EXPLORER (Ctrl+b + E; nvim-tree's keys):
   s Ctrl+k                   - System open, file info
   g? q Esc                   - Help, close, back to the panes
 
+GIT PANEL + DIFF (Ctrl+b + C; Herdr Power Tools, herdr-app/powertools):
+  click a file               - Its full diff, in a pane beside the terminals
+  J K / Down Up              - Next / previous file (in a history: commit)
+  S W                        - Side by side or not, the whole file
+  V                          - Viewed, and on to the next one not viewed
+  O                          - Open it in the full-size nvim, at the change
+  H B                        - The file's history, back from it
+  Ctrl+Shift+P "Git:"        - Fetch, pull, push, switch branch
+
+PANE HEADER: 1/2 (pane / panes in the tab), the program in front and its
+pid, the folder and branch; right: tty | PID (the shell), as tmux shows it.
+
 NO EQUIVALENT IN THE APP: tmux's synchronize-panes, break-pane (!),
 pad/watch/sysmon, paste buffers; herdr's plugins (reviewr, spreader).

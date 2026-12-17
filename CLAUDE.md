@@ -232,7 +232,8 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # removing ~/.config/ghostty/theme.local for every theme; getdotfiles
                                 # failing, with the fix, on a pull that leaves a file in conflict;
                                 # the Herdr app's links, settings.json merge, SD layout (and an
-                                # older one brought up to date), its keys matching
+                                # older one brought up to date; Power Tools taken in where
+                                # installed and given back where not), its keys matching
                                 # herdr-app/gen-keys, its JSON and (with node) JS parsing.
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
@@ -1094,8 +1095,9 @@ only puts the config in place, and none of it does anything until the app
 runs. What the app adds over the TUI is **mods**: JavaScript views docked in
 the window or opened as popups, which is how its Files panel (the focused
 pane's folder) and Changes panel (git diff) are made. Those two ship with
-the app; this repo adds five mods of its own (sd-prefix, sd-nav, sd-open,
-sd-bar, sd-tree) and the keys, themes and layout around them. **Written from the app's source and docs, not against a
+the app; this repo adds six mods of its own (sd-prefix, sd-nav, sd-open,
+sd-bar, sd-tree, sd-pane), four of Herdr Power Tools (fetched, pinned and
+patched, never vendored) and the keys, themes and layout around them. **Written from the app's source and docs, not against a
 running app window** — the container has no display. `herdr-app check`
 loads a mod headless and is the check to run after changing one.
 
@@ -1157,22 +1159,29 @@ fails a stale one, so edit the table, never the outputs. Facts it rests on:
 and reads personal ones as they are, so a personal layout is the only place
 a change to the window's tree survives. `herdr-app/sd-layout` (python3, run
 by install.sh) writes `layouts/sd.json` from the app's own `layouts/main.json`
-— the clone the app's "duplicate layout" would make — changed in five
+— the clone the app's "duplicate layout" would make — changed in these
 places: the right panel **shown**, on the Files tab; the Files block's mod
 swapped for **sd-tree** (same id, so the app's Files button and per-space
-panel memory still work; Changes stays the app's own, `prefix+C`); the tab
-bar wrapped in a row `sd-tab-row` with an **sd-bar** block beside it; an
-invisible 0px **sd-nav** block in the work column; and **sd-open first
-among the link handlers**. It is written, not linked, because the app
+panel memory still work); the tab bar wrapped in a row `sd-tab-row` with an
+**sd-bar** block beside it; an invisible 0px **sd-nav** block in the work
+column; **sd-open first among the link handlers**; the pane header's mod
+swapped for **sd-pane** at **24px** (main's is 32), with a `pane_header`
+choice option (Settings → Look → Pane header) whose `set` puts back 32; and,
+**where Power Tools is installed**, git-panel in the Changes block (same id,
+`prefix+C`), spaces-sidebar in the Spaces block and a hidden 0px
+machine-stats block in the sidebar column, plus their switches (below). It is written, not linked, because the app
 writes into a personal layout (it enrols link handlers into its root) and
 main changes from release to release, so the repo keeps the recipe rather
 than a copy. It writes nothing until the app has started once (no
 main.json yet; it says so, and install.sh carries on). An existing sd.json
 is **updated, not replaced**: one that lacks any of sd-nav / sd-bar /
-sd-tree gains what it lacks (`add_ours` is idempotent), the old file kept
-as `sd.json.old-<time>`; one that already has them, or that gains nothing
-(a layout with no tab bar to attach to), is left alone, so a second
-install.sh writes nothing. `--force` rewrites it from main after a Herdr
+sd-tree / sd-pane gains what it lacks (`add_ours` is idempotent), the old
+file kept as `sd.json.old-<time>`; one that already has them, or that gains
+nothing (a layout with no tab bar to attach to), is left alone, so a second
+install.sh writes nothing. The Power Tools blocks **follow what is
+installed** (`mods/<name>/mod.json` in the app home): taken in when the mods
+appear, given back to the app's own `changes` / `sheet-side` when they go,
+so the layout never names a mod that is not there. `--force` rewrites it from main after a Herdr
 update. Pick it with `Ctrl+Shift+L` (`Cmd+Shift+L`) or Settings → Look.
 
 **Alt+hjkl** is the fourth implementation of the seamless navigator (tmux's
@@ -1283,6 +1292,61 @@ empty. `prefix+e` opens the scrollback itself in `nvim -R`;
 `prefix+alt+n` an nvim split beside the pane. Outside the SD layout
 `prefix+v` is that split and `prefix+alt+g` lazygit in a popup at 90% of
 the window, in the pane's folder, and on its machine.
+
+**The pane header (sd-pane)** is tmux's `pane-border-format`: a ` 1/2 `
+pill (accent on the focused pane, as tmux's is mauve; position among
+`panes()` of the tab), the foreground program and its pid; on the right
+`pts/3 | PID: <shell pid>`; between them the app's own folder · branch, zoom
+pill and agent state, and on hover the split / zoom / close buttons (the
+app's `mods/pane/*.svg`; `svg()` paths resolve against the app root, not
+the mod). The pids cost nothing: the app keeps every terminal's shell `pid`
+and a `foreground: {pid, name, argv, cwd}` from herdr-core's events in each
+`terminals()` record. **The tty is not in any record**, so it is one
+`ps -o tty= -p <pid>` per shell, on the pane's machine (`exec`'s `on`, from
+the address prefix `vps/t7`), cached for good — a terminal's tty never
+changes — and never run under `herdr-app check`. Where sd-bar has swapped its
+terminal into the pane (`shared("sd-bar.shown")`), the header describes that
+one. Herdr's `sheet-pane` (Apache-2.0) is what it follows for colours on a
+program's own background.
+
+**Herdr Power Tools** ([stefanoginella/herdr-powertools](https://github.com/stefanoginella/herdr-powertools),
+Apache-2.0): four of its mods. **git-panel** (Changes: commit graph,
+branches, stage, commit, fetch / pull / push; palette "Git: …") opens
+**git-diff**, the full side-by-side diff, as a pane beside the terminals
+(J/K files, S side by side, W whole file, V viewed, H history, O editor);
+**spaces-sidebar** is the Spaces list with folders and per-space branches;
+**machine-stats** is headless and feeds spaces-sidebar's CPU / RAM / disk
+rows. `herdr-app/powertools` (bash 3.2) installs them: one shallow `git
+fetch --depth 1` of the pinned commit (`PIN`) into
+`$OPT_DIR/herdr-powertools`, `herdr-app/powertools.patch` applied once
+(`git apply --reverse --check` says whether it already is), each mod linked
+into the app's `mods/` (one that is not our link is left alone), then
+sd-layout. The Linux and macOS installers run it (`install_herdr_powertools`,
+under `--skip-herdr`) only where the app is installed; it can also be run by
+itself. The patch is small and marked: git-panel's and git-diff's `edit()`
+call a new `sd-nvim.js` that sends the file, at the changed line, to
+sd-bar's big nvim when the layout has sd-bar, instead of splitting a
+powertools `file-editor` pane (which is not installed). Bumping `PIN` means
+reading the change and re-making the patch. Facts it rests on:
+
+- Mod icons are `mods/<name>/x.svg` from the app root, so a mod must live at
+  exactly `mods/<name>/` — hence a link per mod, never a copy elsewhere.
+- **Their settings come from `layoutOptions()`** when no
+  `powertools-settings` mod publishes `shared("powertools.features")`, and a
+  layout declares options of kind `switch` (boolean) or `choice` (string).
+  So sd-layout declares three, shown in Settings → Look: `machine_stats`
+  (on), `stats_interval` (10 / 30 / 60 s) and `container_discovery` — Docker
+  Compose / DDEV scans — **off**, since it runs docker and ddev every 15s per
+  machine and a chip-design box has neither.
+- What each costs, all of it paused while the app is in the background or
+  the panel hidden, and backed off when a read is slow: git-panel reads git
+  every 15s (8s remote), its `gh` look-ups every 60s; git-diff looks again
+  every 2s (8s remote), for the shown diff only; machine-stats one shell
+  collector per machine every interval (`nvidia-smi` / `macmon` where
+  present); spaces-sidebar ref-only `git` reads for a space when something
+  there changes, and `hc machine ls` every 15s. Agent task lists (a 4s log
+  read) run only with agents listed under their spaces, which this layout
+  does not do.
 
 **Themes** are the five of `## Rex`, as app theme files
 (`{background, foreground, selection, cursor, ansi[16], colors.accent}`),

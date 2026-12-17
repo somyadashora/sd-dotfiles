@@ -81,14 +81,20 @@ printf '{\n  "zoom": 1.25,\n  "font": "Iosevka"\n}\n' > "$happ/settings.json"
 cat > "$happ/layouts/main.json" <<'JSON'
 { "id": "root", "type": "row", "title": "Main", "cloned_from": "x",
   "link_handlers": ["files"],
+  "options": { "helpers": { "kind": "choice", "label": "Helpers", "default": "show",
+    "choices": [ { "value": "show", "label": "Show" }, { "value": "folded", "label": "Folded" } ] } },
   "children": [
+    { "id": "sidebar", "type": "column", "size": { "px": 268 }, "children": [
+      { "id": "spaces", "type": "block", "content": { "mod": "sheet-side", "props": { "part": "spaces" } } },
+      { "id": "agents", "type": "block", "content": { "mod": "sheet-side", "props": { "part": "agents" } } } ] },
     { "id": "work", "type": "column", "children": [
       { "id": "tabs", "type": "block", "size": { "px": 46 }, "content": { "mod": "sheet-tabs" } },
-      { "id": "pane", "type": "block", "content": { "terminal": "new" } } ] },
+      { "id": "main", "type": "block", "content": { "tab": "active", "pane": { "gap": 1,
+        "header": { "content": { "mod": "sheet-pane" }, "program_background": true, "height": 32 } } } } ] },
     { "id": "panel", "type": "column", "hidden": true, "size": { "px": 368 }, "children": [
       { "id": "panel-body", "type": "stack", "active": "changes", "children": [
         { "id": "files", "type": "block", "content": { "mod": "files" } },
-        { "id": "changes", "type": "block", "content": { "mod": "changes" } } ] } ] } ] }
+        { "id": "changes", "type": "block", "content": { "mod": "changes", "props": { "bare": true } } } ] } ] } ] }
 JSON
 
 echo "== install.sh ($("$SMOKE_BASH" -c 'echo "bash $BASH_VERSION"'), $os)"
@@ -425,7 +431,9 @@ echo "== herdr-app"
 # the Files panel shown and turned into sd-tree, sd-bar beside the tab bar
 # (after it on a Mac, before it elsewhere: there the tab bar ends with the
 # window's buttons), the invisible sd-nav block in the work column and
-# sd-open first among the link handlers.
+# sd-open first among the link handlers; sd-pane as the pane header, 24 px.
+# Herdr Power Tools only where its mods are installed (none here, so Herdr's
+# own Changes and Spaces), checked below with stand-in mods.
 if ! command -v python3 >/dev/null 2>&1; then
   echo "   no python3: herdr-app/gen-keys, sd-layout and the JSON files not checked"
 else
@@ -433,6 +441,7 @@ else
 import json, sys
 sd = json.load(open(sys.argv[1]))
 mac = sys.argv[2] == "macos"
+power = len(sys.argv) > 3 and sys.argv[3] == "power"
 def find(n, i):
     if n.get("id") == i:
         return n
@@ -445,6 +454,9 @@ work, panel, body = find(sd, "work"), find(sd, "panel"), find(sd, "panel-body")
 row = find(sd, "sd-tab-row") or {}
 ids = [c.get("id") for c in row.get("children", [])]
 bar = find(sd, "sd-bar") or {}
+head = (((find(sd, "main") or {}).get("content") or {}).get("pane") or {}).get("header") or {}
+opts = sd.get("options") or {}
+stats = find(sd, "machine-stats")
 problems = [what for what, ok in [
     ("title SD", sd.get("title") == "SD"),
     ("no cloned_from", "cloned_from" not in sd),
@@ -452,7 +464,19 @@ problems = [what for what, ok in [
     ("panel shown", "hidden" not in panel),
     ("Files active", body.get("active") == "files"),
     ("Files is sd-tree", mod(find(sd, "files")) == "sd-tree"),
-    ("Changes kept", mod(find(sd, "changes")) == "changes"),
+    ("Changes: git-panel with Power Tools, else Herdr's",
+     find(sd, "changes").get("content") == ({"mod": "git-panel"} if power else {"mod": "changes", "props": {"bare": True}})),
+    ("Spaces: spaces-sidebar with Power Tools, else Herdr's",
+     mod(find(sd, "spaces")) == ("spaces-sidebar" if power else "sheet-side")),
+    ("machine-stats headless in the sidebar only with Power Tools",
+     (stats is not None and (stats.get("content") or {}).get("props") == {"headless": True}
+      and any(c is stats for c in find(sd, "sidebar")["children"])) if power else stats is None),
+    ("Power Tools switches only with Power Tools",
+     all((k in opts) == power for k in ("machine_stats", "stats_interval", "container_discovery"))),
+    ("Docker scans off by default", not power or opts["container_discovery"]["default"] is False),
+    ("pane header is sd-pane, 24 px", head.get("content") == {"mod": "sd-pane"} and head.get("height") == 24),
+    ("pane header option", opts.get("pane_header", {}).get("default") == "thin"
+     and "helpers" in opts),
     ("sd-bar beside the tabs", ids == (["tabs", "sd-bar"] if mac else ["sd-bar", "tabs"])),
     ("tab row keeps the tabs' height", row.get("size") == {"px": 46}),
     ("sd-bar side", (bar.get("content") or {}).get("props", {}).get("side") == ("right" if mac else "left")),
@@ -476,6 +500,9 @@ sd = json.load(open(sys.argv[1]))
 def strip(n):
     if (n.get("content") or {}).get("mod") == "sd-tree":
         n["content"]["mod"] = "files"
+    head = ((n.get("content") or {}).get("pane") or {}).get("header")
+    if head:
+        head.update({"content": {"mod": "sheet-pane"}, "height": 32})
     kids = []
     for c in n.get("children", []):
         if c.get("id") == "sd-tab-row":
@@ -486,6 +513,7 @@ def strip(n):
     if "children" in n:
         n["children"] = kids
     return n
+sd["options"].pop("pane_header")
 json.dump(strip(sd), open(sys.argv[2], "w"), indent=2)
 PY
   HERDR_APP_HOME="$old" python3 -I "$repo/herdr-app/sd-layout" >"$work/happ-up1.log" 2>&1
@@ -498,6 +526,35 @@ PY
   else
     fail "SD layout update (backups: $n_old)"
     sed 's/^/      | /' "$work/happ-up1.log" "$work/happ-up2.log" "$work/happ-up.log" 2>/dev/null
+  fi
+  # Herdr Power Tools (herdr-app/powertools fetches it; stand-ins here): the
+  # layout takes git-panel, spaces-sidebar and machine-stats once their mods
+  # are in mods/, and gives them back to Herdr's own when they are gone.
+  pt="$work/happ-pt"
+  mkdir -p "$pt/layouts"
+  cp "$happ/layouts/sd.json" "$pt/layouts/sd.json"
+  for m in git-panel git-diff spaces-sidebar machine-stats; do
+    mkdir -p "$pt/mods/$m" && printf '{}\n' > "$pt/mods/$m/mod.json"
+  done
+  HERDR_APP_HOME="$pt" python3 -I "$repo/herdr-app/sd-layout" >"$work/happ-pt1.log" 2>&1
+  HERDR_APP_HOME="$pt" python3 -I "$repo/herdr-app/sd-layout" >"$work/happ-pt2.log" 2>&1
+  python3 -I "$work/happ-check.py" "$pt/layouts/sd.json" "$os" power >"$work/happ-pt3.log" 2>&1
+  pt_in=$?
+  mv "$pt/mods" "$pt/mods.off"
+  HERDR_APP_HOME="$pt" python3 -I "$repo/herdr-app/sd-layout" >"$work/happ-pt4.log" 2>&1
+  python3 -I "$work/happ-check.py" "$pt/layouts/sd.json" "$os" >>"$work/happ-pt3.log" 2>&1
+  pt_out=$?
+  if grep -q 'updated the SD layout' "$work/happ-pt1.log" && grep -q 'already there' "$work/happ-pt2.log" \
+      && grep -q 'updated the SD layout' "$work/happ-pt4.log" && [ "$pt_in" -eq 0 ] && [ "$pt_out" -eq 0 ]; then
+    pass "SD layout takes Herdr Power Tools where installed and gives them back"
+  else
+    fail "SD layout with Herdr Power Tools"
+    sed 's/^/      | /' "$work"/happ-pt[1-4].log 2>/dev/null
+  fi
+  if command -v git >/dev/null 2>&1 && git -C "$repo" apply --stat "$repo/herdr-app/powertools.patch" >/dev/null 2>&1; then
+    pass "herdr-app/powertools.patch is a readable patch"
+  elif command -v git >/dev/null 2>&1; then
+    fail "herdr-app/powertools.patch does not parse"
   fi
   # keys.json, keys.macos.json, the Ctrl+b table and the cheatsheet are all
   # generated from one table; a hand edit to any of them is lost on the next

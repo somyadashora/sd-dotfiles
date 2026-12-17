@@ -50,7 +50,7 @@ Options:
                  packages are upgraded whenever they are outdated, with or
                  without it.
   --skip-casks   Do not install the casks in the Brewfile (fonts, Ghostty).
-  --skip-herdr   Do not install herdr or its plugins.
+  --skip-herdr   Do not install herdr, its plugins or the Herdr app's powertools.
   --skip-rustup  Do not bootstrap Rust/cargo via rustup; the two herdr plugins
                  that build from source are then skipped.
   --no-log       Do not write a transcript of this run to LOG_FILE.
@@ -646,6 +646,17 @@ install_herdr_plugins() {
   fi
 }
 
+# Herdr Power Tools for the Herdr app (git panel + full diff, spaces sidebar,
+# machine stats): herdr-app/powertools fetches it at its pinned commit, patches
+# it, links the mods and updates the SD layout. Only where the app is here.
+install_herdr_powertools() {
+  if ! have herdr-app && [[ ! -d /Applications/Herdr.app && ! -d "$HOME/Applications/Herdr.app" ]]; then
+    ok "No Herdr app here; skipping its powertools mods (herdr-app/powertools adds them later)."
+    return 0
+  fi
+  OPT_DIR="$OPT_DIR" bash "$SCRIPT_DIR/../herdr-app/powertools"
+}
+
 # zsh/.zshrc runs `compinit -i`, which silently SKIPS completion directories
 # that group or others can write — and Homebrew's share/zsh is group-writable
 # when Homebrew was set up for more than one user, so every brew tool's
@@ -740,9 +751,10 @@ main() {
   run_step install_verible
   run_step install_slang_server
   if [[ "$SKIP_HERDR" == 1 ]]; then
-    warn "Skipping herdr and its plugins (--skip-herdr)."
+    warn "Skipping herdr, its plugins and the Herdr app powertools (--skip-herdr)."
   else
     run_step install_herdr_plugins
+    run_step install_herdr_powertools
   fi
   run_step fix_zsh_completion_dirs
 

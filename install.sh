@@ -298,13 +298,17 @@ create_symlink "$DOTFILES_DIR/rex/init.lua" "$REX_DIR/init.lua"
 #                     it, so a change applies at once. Herdr's own keys.json,
 #                     if it had written one, is kept as keys.json.backup.
 #   mods/sd-*         directory links: the Ctrl+b popup, Alt+hjkl, open in nvim,
-#                     the nvim / lazygit buttons, the nvim-tree explorer.
-#                     Herdr reads mods at start: Ctrl+b r restarts it.
+#                     the nvim / lazygit buttons, the nvim-tree explorer, the
+#                     tmux-style pane header. Herdr reads mods at start:
+#                     Ctrl+b r restarts it. (Herdr Power Tools' mods are
+#                     fetched, not linked from here: herdr-app/powertools,
+#                     which the tool installers run.)
 #   themes/sd-*.json  the five terminal themes (rex/gen-themes), file by file
 #   settings.json     the theme and font, only where none is set (merged)
 #   layouts/sd.json   the SD layout, written once from Herdr's own main.json by
 #                     herdr-app/sd-layout — after Herdr has started once; an
-#                     older SD gains the blocks it lacks (the old file kept)
+#                     older SD gains the blocks it lacks (the old file kept),
+#                     and uses the Power Tools mods exactly where installed
 HERDR_APP_DIR="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
 mkdir -p "$HERDR_APP_DIR/mods" "$HERDR_APP_DIR/themes"
 herdr_app_keys=keys.json
