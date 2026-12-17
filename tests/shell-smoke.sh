@@ -80,7 +80,7 @@ mkdir -p "$happ/layouts"
 printf '{\n  "zoom": 1.25,\n  "font": "Iosevka"\n}\n' > "$happ/settings.json"
 cat > "$happ/layouts/main.json" <<'JSON'
 { "id": "root", "type": "row", "title": "Main", "cloned_from": "x",
-  "link_handlers": ["files"],
+  "link_handlers": ["files"], "terminal_padding": [6, 18],
   "options": { "helpers": { "kind": "choice", "label": "Helpers", "default": "show",
     "choices": [ { "value": "show", "label": "Show" }, { "value": "folded", "label": "Folded" } ] } },
   "children": [
@@ -477,6 +477,11 @@ problems = [what for what, ok in [
     ("pane header is sd-pane, 24 px", head.get("content") == {"mod": "sd-pane"} and head.get("height") == 24),
     ("pane header option", opts.get("pane_header", {}).get("default") == "thin"
      and "helpers" in opts),
+    ("terminal close under the header", sd.get("terminal_padding") == [6, 4]),
+    ("Pane header > Normal puts back main's header and padding",
+     (opts.get("pane_header", {}).get("set") or {}).get("normal") == {
+         "main": {"content": {"pane": {"header": {"height": 32}}}},
+         "root": {"terminal_padding": [6, 18]}}),
     ("sd-bar beside the tabs", ids == (["tabs", "sd-bar"] if mac else ["sd-bar", "tabs"])),
     ("tab row keeps the tabs' height", row.get("size") == {"px": 46}),
     ("sd-bar side", (bar.get("content") or {}).get("props", {}).get("side") == ("right" if mac else "left")),
@@ -514,6 +519,7 @@ def strip(n):
         n["children"] = kids
     return n
 sd["options"].pop("pane_header")
+sd["terminal_padding"] = [6, 18]
 json.dump(strip(sd), open(sys.argv[2], "w"), indent=2)
 PY
   HERDR_APP_HOME="$old" python3 -I "$repo/herdr-app/sd-layout" >"$work/happ-up1.log" 2>&1
@@ -544,9 +550,12 @@ PY
   HERDR_APP_HOME="$pt" python3 -I "$repo/herdr-app/sd-layout" >"$work/happ-pt4.log" 2>&1
   python3 -I "$work/happ-check.py" "$pt/layouts/sd.json" "$os" >>"$work/happ-pt3.log" 2>&1
   pt_out=$?
+  # Without them it says what installs them; with them it says nothing.
   if grep -q 'updated the SD layout' "$work/happ-pt1.log" && grep -q 'already there' "$work/happ-pt2.log" \
-      && grep -q 'updated the SD layout' "$work/happ-pt4.log" && [ "$pt_in" -eq 0 ] && [ "$pt_out" -eq 0 ]; then
-    pass "SD layout takes Herdr Power Tools where installed and gives them back"
+      && grep -q 'updated the SD layout' "$work/happ-pt4.log" && [ "$pt_in" -eq 0 ] && [ "$pt_out" -eq 0 ] \
+      && ! grep -q 'Power Tools' "$work/happ-pt1.log" "$work/happ-pt2.log" \
+      && grep -q 'Power Tools are not installed.*herdr-app/powertools' "$work/happ-pt4.log"; then
+    pass "SD layout takes Herdr Power Tools where installed, gives them back, and says what installs them"
   else
     fail "SD layout with Herdr Power Tools"
     sed 's/^/      | /' "$work"/happ-pt[1-4].log 2>/dev/null

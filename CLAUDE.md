@@ -1165,8 +1165,14 @@ swapped for **sd-tree** (same id, so the app's Files button and per-space
 panel memory still work); the tab bar wrapped in a row `sd-tab-row` with an
 **sd-bar** block beside it; an invisible 0px **sd-nav** block in the work
 column; **sd-open first among the link handlers**; the pane header's mod
-swapped for **sd-pane** at **24px** (main's is 32), with a `pane_header`
-choice option (Settings → Look → Pane header) whose `set` puts back 32; and,
+swapped for **sd-pane** at **24px** (main's is 32) and the root's
+`terminal_padding` cut from main's `[6, 18]` to `[6, 4]` — the 18px above
+the text read as a band between header and terminal (the app also centres
+any leftover part-row, so up to half a row more) — with a `pane_header`
+choice option (Settings → Look → Pane header) whose "normal" `set` puts back
+both, main's padding recorded there (which is also how a second run knows
+the padding is done; options live in settings.json, so the file's own tree
+stays the "thin" one whatever is picked); and,
 **where Power Tools is installed**, git-panel in the Changes block (same id,
 `prefix+C`), spaces-sidebar in the Spaces block and a hidden 0px
 machine-stats block in the sidebar column, plus their switches (below). It is written, not linked, because the app
@@ -1323,7 +1329,12 @@ fetch --depth 1` of the pinned commit (`PIN`) into
 into the app's `mods/` (one that is not our link is left alone), then
 sd-layout. The Linux and macOS installers run it (`install_herdr_powertools`,
 under `--skip-herdr`) only where the app is installed; it can also be run by
-itself. The patch is small and marked: git-panel's and git-diff's `edit()`
+itself. `./install.sh` never does (it only links, and this fetches), so
+sd-layout ends with one line naming the script whenever a Power Tools mod is
+missing — without it a Mac that ran only `./install.sh` gets the thin
+header and keeps the app's own Changes and Spaces with no word why. New
+mods need `prefix+r`; a rewritten sd.json does not (the app watches it, and
+an outside edit wins over its own unsaved copy). The patch is small and marked: git-panel's and git-diff's `edit()`
 call a new `sd-nvim.js` that sends the file, at the changed line, to
 sd-bar's big nvim when the layout has sd-bar, instead of splitting a
 powertools `file-editor` pane (which is not installed). Bumping `PIN` means

@@ -10,9 +10,11 @@
   - an invisible sd-nav block, which is what makes Alt+hjkl nvim-aware
     (keys.json binds them to sd-nav only in "layout:sd")
   - sd-open as the link handler: Ctrl/Cmd-click a path -> nvim
-  - sd-pane as the pane header, thinner (24 px; Settings > Look >
-    Pane header puts back Herdr's 32): tmux's pane-border-format, with
-    the foreground program, its pid, the tty and the shell's pid
+  - sd-pane as the pane header, thinner (24 px), with the terminal close
+    under it (4 px above and below the text, where main has 18): tmux's
+    pane-border-format, with the foreground program, its pid, the tty and
+    the shell's pid. Settings > Look > Pane header > Normal puts back
+    Herdr's 32 px header and main's own spacing
   - where herdr-app/powertools has installed them, Herdr Power Tools:
     git-panel (with git-diff) as the Changes panel, spaces-sidebar as the
     Spaces list, and machine-stats, headless, for the sidebar's stats rows.
@@ -49,6 +51,10 @@ BAR_WIDTH = 176
 # What an SD layout has; one that lacks any of them is brought up to date.
 OURS = ("sd-nav", "sd-bar", "sd-tree")
 HEADER_PX = 24
+# Space above and below the terminal text, px. main has 18, which leaves a
+# band between the pane header and the first line; Herdr's default is 6.
+PAD_Y = 4
+APP_PAD = [10, 6]  # Herdr's own terminal_padding, for a layout that sets none
 
 # Herdr Power Tools (herdr-app/powertools): block id -> (its mod, Herdr's own
 # content to go back to).
@@ -61,15 +67,22 @@ STATS = {"id": "machine-stats", "type": "block", "size": {"px": 0}, "hidden": Tr
 
 # Settings > Look switches. Read by the mods through layoutOptions() when no
 # powertools-settings mod manages them (none here).
-OPTIONS = {
-    "pane_header": {
+def pane_header_option(root_id, pad):
+    """Settings > Look > Pane header. "normal" puts back main's header and
+    its terminal padding (pad), recorded here when SD first tightened it."""
+    normal = {"main": {"content": {"pane": {"header": {"height": 32}}}}}
+    if root_id is not None:
+        normal[root_id] = {"terminal_padding": list(pad)}
+    return {
         "kind": "choice", "label": "Pane header",
-        "description": "Thin (24 px), or Herdr's usual height (32 px).",
+        "description": "Thin: a 24 px header with the terminal right under it. "
+                       "Normal: Herdr's 32 px header and its spacing.",
         "default": "thin",
         "choices": [{"value": "thin", "label": "Thin"}, {"value": "normal", "label": "Normal"}],
-        "set": {"normal": {"main": {"content": {"pane": {"header": {"height": 32}}}}}},
-    },
-}
+        "set": {"normal": normal},
+    }
+
+
 POWER_OPTIONS = {
     "machine-stats": {
         "machine_stats": {
@@ -139,11 +152,27 @@ def bar(side):
             "content": {"mod": "sd-bar", "props": {"side": side}}}
 
 
+POWER_MODS = ("git-panel", "git-diff", "spaces-sidebar", "machine-stats")
+
+
 def installed(home=None):
     """The Herdr Power Tools mods in the app's mods/."""
     mods = os.path.join(home or app_home(), "mods")
-    names = ("git-panel", "git-diff", "spaces-sidebar", "machine-stats")
-    return {m for m in names if os.path.isfile(os.path.join(mods, m, "mod.json"))}
+    return {m for m in POWER_MODS if os.path.isfile(os.path.join(mods, m, "mod.json"))}
+
+
+def power_hint(mods):
+    """install.sh runs this, not herdr-app/powertools (which fetches), so say
+    what is missing and what installs it."""
+    missing = [m for m in POWER_MODS if m not in mods]
+    if missing:
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "powertools")
+        if len(missing) == len(POWER_MODS):
+            what = "are not installed, so SD keeps Herdr's own Changes panel and Spaces list"
+        else:
+            what = "lack %s" % ", ".join(missing)
+        print("Herdr app: Herdr Power Tools %s. %s installs them; then Ctrl+b r restarts the app."
+              % (what, script))
 
 
 def remove(node, id_):
@@ -193,8 +222,22 @@ def has_header(sd):
     return isinstance(pane, dict) and ((pane.get("header") or {}).get("content") or {}).get("mod") == "sd-pane"
 
 
+def main_pad(sd):
+    """main's terminal padding as SD recorded it, else None (not tightened yet)."""
+    option = (sd.get("options") or {}).get("pane_header") or {}
+    normal = (option.get("set") or {}).get("normal") or {}
+    return (normal.get(sd.get("id")) or {}).get("terminal_padding")
+
+
+def thin(sd):
+    """SD's header and padding are in place."""
+    return has_header(sd) and (sd.get("id") is None or main_pad(sd) is not None)
+
+
 def header(sd):
-    """sd-pane, thinner, in place of Herdr's pane header."""
+    """sd-pane, thinner, in place of Herdr's pane header, and the terminal
+    closer under it. Once: main's padding is recorded in the Pane header
+    option, which is how a second run knows it is done."""
     pane = pane_of(sd)
     if not isinstance(pane, dict):
         return
@@ -204,8 +247,12 @@ def header(sd):
         head["content"] = {"mod": "sd-pane"}
         if head.get("height", 32) == 32:
             head["height"] = HEADER_PX
-    for key, value in OPTIONS.items():
-        sd.setdefault("options", {}).setdefault(key, copy.deepcopy(value))
+    root_id = sd.get("id")
+    pad = main_pad(sd)
+    if pad is None and root_id is not None:
+        pad = list(sd.get("terminal_padding") or APP_PAD)
+        sd["terminal_padding"] = [pad[0], min(pad[1], PAD_Y)]
+    sd.setdefault("options", {})["pane_header"] = pane_header_option(root_id, pad or APP_PAD)
 
 
 def add_ours(sd, platform, have=frozenset()):
@@ -250,7 +297,7 @@ def make(main, platform=sys.platform, have=frozenset()):
 
 def current(layout, have):
     """Up to date: ours all there, and Power Tools exactly where installed."""
-    if not all(hosts(layout, m) for m in OURS) or not has_header(layout):
+    if not all(hosts(layout, m) for m in OURS) or not thin(layout):
         return False
     want = {"git-panel": {"git-panel", "git-diff"} <= have, "spaces-sidebar": "spaces-sidebar" in have}
     want["machine-stats"] = want["spaces-sidebar"] and "machine-stats" in have
@@ -298,8 +345,9 @@ def main(argv):
         new = add_ours(copy.deepcopy(have), sys.platform, mods)
         if current(have, mods) or new == have:
             print("Herdr app: the SD layout is already there (%s); --force rewrites it." % dest)
-            return 0
-        write(dest, new, "updated")
+        else:
+            write(dest, new, "updated")
+        power_hint(mods)
         return 0
     try:
         with open(src, encoding="utf-8") as f:
@@ -312,7 +360,9 @@ def main(argv):
         sys.stdout.write(json.dumps(layout, indent=2, ensure_ascii=False) + "\n")
         return 0
     write(dest, layout, "wrote")
+    power_hint(mods)
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv))
