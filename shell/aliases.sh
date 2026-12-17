@@ -57,6 +57,10 @@ abbrev-alias herdr-cs="sed -n '/^# HERDR CHEATSHEET/,/^\$/p' \$DOTFILES_DIR/herd
 # stripped, as vim-cs strips vim's `" `.
 abbrev-alias rex-cs="sed -n '/^-- REX CHEATSHEET/,/^\$/p' \$DOTFILES_DIR/rex/init.lua | sed -E 's/^-- ?//' | sed '\$d'"
 
+# The Herdr app's sheet is a whole generated file: herdr-app/gen-keys writes it
+# from the same table as the app's Ctrl+b popup.
+abbrev-alias herdr-app-cs="cat \$DOTFILES_DIR/herdr-app/cheatsheet.txt"
+
 # The keyboard sheet is a generated file, not a comment block inside a config,
 # so this one is a plain cat rather than the sed-extraction the others use.
 # Regenerate with keyboard/scripts/gen-keymap-art after a keymap change.

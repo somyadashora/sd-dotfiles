@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "SD prefix (Ctrl+b)",
+  "overlay": { "kind": "popup", "at": "top", "offset": 48, "width": 760, "height": 560, "frame": "none" },
+  "palette": [
+    { "title": "SD: Prefix keys (Ctrl+b)", "command": "mod.open", "args": { "name": "sd-prefix" }, "words": "tmux herdr keys cheatsheet" }
+  ]
+}

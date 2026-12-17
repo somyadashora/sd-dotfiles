@@ -102,7 +102,7 @@ __smoke_if "FZF_DEFAULT_OPTS set by fzf.sh" test -n "${FZF_DEFAULT_OPTS:-}"
 # The cheatsheet aliases: sed/awk/grep one-liners over repo files, which is
 # exactly where GNU and BSD tools part ways. Each must print a real block and
 # nothing that looks like a tool complaining.
-for __smoke_a in tmux-cs git-cs fzf-cs rg-cs vim-cs herdr-cs rex-cs sofle-cs; do
+for __smoke_a in tmux-cs git-cs fzf-cs rg-cs vim-cs herdr-cs rex-cs herdr-app-cs sofle-cs; do
   __smoke_out=$(eval "$__smoke_a" 2>&1)
   __smoke_n=$(printf '%s\n' "$__smoke_out" | wc -l | tr -d ' ')
   case "$__smoke_out" in

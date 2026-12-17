@@ -15,10 +15,18 @@ the pastels glow on a near-black ground:
 rex/themes/sd-catppuccin-mocha is NOT generated: it is ghostty/config's own
 colour lines, and tests/shell-smoke.sh keeps the two in step.
 
+The same five (Mocha read from that file) are also written as the Herdr
+app's themes, herdr-app/themes/sd-*.json ({background, foreground,
+selection, cursor, ansi[16], colors}), which install.sh links into
+~/.config/herdr-app/themes/: Herdr derives its panels from them, and
+`colors.accent` is each scheme's purple (Mocha's mauve, though its terminal
+magenta is pink), the repo's accent, as herdr/config.toml's accent is.
+
 Only the palettes below are hand-written. The bright colours 9-14 are each
 accent lightened 18% toward white, so they stay pastel and stay distinct.
 
     rex/gen-themes            # rewrite rex/themes/sd-{crust,midnight,...}
+                              # and herdr-app/themes/sd-*.json
     rex/gen-themes --check    # exit 1 if a file is out of date or a colour
                               # fails its contrast floor (the smoke test)
 """
@@ -27,6 +35,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "themes")
+HERDR_APP = os.path.join(os.path.dirname(HERE), "herdr-app", "themes")
+MOCHA = os.path.join(OUT, "sd-catppuccin-mocha")
+MOCHA_ACCENT = "#cba6f7"  # catppuccin mauve: Mocha's palette 5 is pink
 
 # bg, fg, black (palette 0: a surface, visible on bg), grey (palette 8: dim
 # text such as comments and hints), white (palette 7), bright (palette 15),
@@ -115,6 +126,60 @@ def render(slug, p):
     return "\n".join(lines) + "\n"
 
 
+def read_ghostty(path):
+    """A Ghostty theme file's colours: {bg, fg, sel, cursor, ansi[16]}."""
+    t = {"ansi": [None] * 16}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if "=" not in line or line.lstrip().startswith("#"):
+                continue
+            key, val = (x.strip() for x in line.split("=", 1))
+            if key == "palette":
+                i, c = val.split("=", 1)
+                t["ansi"][int(i)] = c.strip()
+            else:
+                t[key] = val
+    return {"bg": t["background"], "fg": t["foreground"],
+            "sel": t["selection-background"], "cursor": t["cursor-color"],
+            "ansi": t["ansi"]}
+
+
+def render_herdr_app(bg, fg, sel, cursor, ansi, accent):
+    """A Herdr app theme (themes/<name>.json). JSON has no comments: where
+    it comes from is said in this file and in CLAUDE.md."""
+    def row(cs):
+        return "    " + ", ".join('"%s"' % c for c in cs)
+    return "\n".join([
+        "{",
+        '  "background": "%s",' % bg,
+        '  "foreground": "%s",' % fg,
+        '  "selection": "%s",' % sel,
+        '  "cursor": "%s",' % cursor,
+        '  "ansi": [',
+        row(ansi[:8]) + ",",
+        row(ansi[8:]),
+        "  ],",
+        '  "colors": { "accent": "%s" }' % accent,
+        "}",
+        "",
+    ])
+
+
+def outputs():
+    """Every generated file: (path, text)."""
+    out = []
+    for slug, p in SCHEMES.items():
+        out.append((os.path.join(OUT, slug), render(slug, p)))
+        out.append((os.path.join(HERDR_APP, slug + ".json"),
+                    render_herdr_app(p["bg"], p["fg"], p["sel"], p["yellow"],
+                                     palette(p), p["magenta"])))
+    m = read_ghostty(MOCHA)
+    out.append((os.path.join(HERDR_APP, "sd-catppuccin-mocha.json"),
+                render_herdr_app(m["bg"], m["fg"], m["sel"], m["cursor"],
+                                 m["ansi"], MOCHA_ACCENT)))
+    return out
+
+
 # Least contrast each may have: body text 7:1, accents and brights 4.5 (they
 # colour words), dim text 3, the selection 4.5 under fg, the cursor 3 on bg
 # and its text 4.5 on it, and palette 0 at least visible as a surface.
@@ -144,8 +209,7 @@ def main(argv):
     problems, stale = [], []
     for slug, p in SCHEMES.items():
         problems += check(slug, p)
-        text = render(slug, p)
-        path = os.path.join(OUT, slug)
+    for path, text in outputs():
         try:
             with open(path, encoding="utf-8") as f:
                 current = f.read()
@@ -156,7 +220,7 @@ def main(argv):
         if check_only:
             stale.append(path)
         else:
-            os.makedirs(OUT, exist_ok=True)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
             print("wrote " + os.path.relpath(path, os.path.dirname(HERE)))

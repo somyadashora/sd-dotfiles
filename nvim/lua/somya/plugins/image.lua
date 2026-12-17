@@ -5,7 +5,7 @@
 -- protocol (kitty/ghostty terminals), while ueberzugpp overlays an X11 window
 -- on top of ANY terminal — so images work on ETX/SLES machines with a DISPLAY,
 -- no special terminal needed. The backend is picked per machine at startup:
---   kitty/ghostty terminal → "kitty" protocol (fastest, clips/scrolls natively)
+--   kitty/ghostty/Herdr app terminal → "kitty" protocol (fastest, clips/scrolls natively)
 --   `ueberzugpp` on PATH   → "ueberzug" X11 overlay (any terminal + $DISPLAY)
 --   neither                → "kitty" escapes, a harmless no-op on dumb terminals
 -- Runtime requirements (none installed by the installers): ImageMagick CLI
@@ -14,7 +14,10 @@
 -- kitty path needs allow-passthrough + focus-events (set in .tmux.conf).
 local function pick_backend()
 	local term = (vim.env.TERM or "") .. " " .. (vim.env.TERM_PROGRAM or "")
-	if vim.env.KITTY_WINDOW_ID or term:lower():match("kitty") or term:lower():match("ghostty") then
+	-- The Herdr app's terminals (TERM_PROGRAM=herdr, with HC_TERMINAL_ID) draw
+	-- kitty graphics too; the herdr TUI's do not, and set neither.
+	local herdr_app = vim.env.HC_TERMINAL_ID and vim.env.TERM_PROGRAM == "herdr"
+	if vim.env.KITTY_WINDOW_ID or herdr_app or term:lower():match("kitty") or term:lower():match("ghostty") then
 		return "kitty"
 	end
 	if vim.fn.executable("ueberzugpp") == 1 then

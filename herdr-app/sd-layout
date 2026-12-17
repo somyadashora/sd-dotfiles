@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Write the Herdr app's "SD" layout: Herdr's own main layout, plus
+
+  - the Files panel showing on the right (Changes one click / Ctrl+b Shift+c
+    away; both are Herdr's own, hidden by default in main)
+  - an invisible sd-nav block, which is what makes Alt+hjkl nvim-aware
+    (keys.json binds them to sd-nav only in "layout:sd")
+  - sd-open as the link handler: Ctrl/Cmd-click a path -> nvim
+
+Herdr replaces its shipped layouts on every start and reads personal ones
+as they are, so SD is a personal layout made FROM main: the clone Herdr's
+own `layout.clone` would make, changed in those three places. It is
+written, not linked: Herdr saves link-handler enrolment into a personal
+layout's file, and main itself changes from release to release, so the repo
+keeps this recipe rather than a copy.
+
+    herdr-app/sd-layout              # write layouts/sd.json unless it exists
+    herdr-app/sd-layout --force      # rewrite it (after a Herdr update; the
+                                     # old one is kept as sd.json.old-<time>)
+    herdr-app/sd-layout --print [--main FILE]   # print it, change nothing
+
+The source is $HERDR_APP_HOME (else $XDG_CONFIG_HOME/herdr-app, else
+~/.config/herdr-app)/layouts/main.json, which Herdr writes on its first
+start. Exit 0 when written or already there, 3 when main.json is missing.
+Switch to it with Ctrl+Shift+L (Cmd+Shift+L) or Settings > Look.
+"""
+import copy
+import json
+import os
+import sys
+import time
+
+NAV = {"id": "sd-nav", "type": "block", "size": {"px": 0}, "content": {"mod": "sd-nav"}}
+
+
+def app_home():
+    env = os.environ.get
+    if env("HERDR_APP_HOME"):
+        return env("HERDR_APP_HOME")
+    base = env("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "herdr-app")
+
+
+def find(node, id_):
+    if not isinstance(node, dict):
+        return None
+    if node.get("id") == id_:
+        return node
+    for c in node.get("children", []) or []:
+        hit = find(c, id_)
+        if hit is not None:
+            return hit
+    return None
+
+
+def hosts(node, mod):
+    if not isinstance(node, dict):
+        return False
+    if (node.get("content") or {}).get("mod") == mod:
+        return True
+    return any(hosts(c, mod) for c in node.get("children", []) or [])
+
+
+def make(main):
+    sd = copy.deepcopy(main)
+    sd.pop("cloned_from", None)
+    sd["title"] = "SD"
+    handlers = [h for h in sd.get("link_handlers", []) if h != "sd-open"]
+    sd["link_handlers"] = ["sd-open"] + handlers
+    panel, body = find(sd, "panel"), find(sd, "panel-body")
+    if panel is not None and body is not None:
+        panel.pop("hidden", None)
+        body["active"] = "files"
+    if not hosts(sd, "sd-nav"):
+        host = find(sd, "work")
+        if host is None or "children" not in host:
+            host = sd
+        host.setdefault("children", []).append(copy.deepcopy(NAV))
+    return sd
+
+
+def main(argv):
+    args = argv[1:]
+    force = "--force" in args
+    show = "--print" in args
+    src = None
+    if "--main" in args:
+        i = args.index("--main")
+        if i + 1 >= len(args):
+            sys.exit("usage: sd-layout [--force] [--print] [--main FILE]")
+        src = args[i + 1]
+        del args[i:i + 2]
+    unknown = [a for a in args if a not in ("--force", "--print")]
+    if unknown:
+        sys.exit("usage: sd-layout [--force] [--print] [--main FILE]")
+    layouts = os.path.join(app_home(), "layouts")
+    src = src or os.path.join(layouts, "main.json")
+    dest = os.path.join(layouts, "sd.json")
+    if not show and os.path.exists(dest) and not force:
+        print("Herdr app: the SD layout is already there (%s); --force rewrites it." % dest)
+        return 0
+    try:
+        with open(src, encoding="utf-8") as f:
+            main_layout = json.load(f)
+    except FileNotFoundError:
+        print("Herdr app: no %s yet. Start Herdr once, then run %s." % (src, argv[0]))
+        return 3
+    text = json.dumps(make(main_layout), indent=2, ensure_ascii=False) + "\n"
+    if show:
+        sys.stdout.write(text)
+        return 0
+    if os.path.exists(dest):
+        old = "%s.old-%d" % (dest, int(time.time()))
+        os.replace(dest, old)
+        print("Herdr app: kept the previous SD layout as %s" % old)
+    tmp = dest + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, dest)
+    print("Herdr app: wrote the SD layout (%s). Pick it with Ctrl+Shift+L (Cmd+Shift+L on a Mac)." % dest)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

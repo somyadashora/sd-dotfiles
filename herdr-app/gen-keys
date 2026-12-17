@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Generate the Herdr app's keys from ONE table: the herdr TUI's prefix keys.
+
+The Herdr app (herdrdev/herdr-app, the desktop app) has no prefix keys of its
+own: keys.json binds single chords. So the prefix is a mod, sd-prefix, that
+Ctrl+b / Ctrl+Space open as a small popup; it shows what can follow and runs
+the next key's action. That table is PREFIX below — the same keys as
+herdr/config.toml (and tmux, and Rex), with the app's commands behind them.
+
+From it this writes four files, all committed:
+
+    herdr-app/keys.json             Linux/Windows: the app's own default keys
+                                    plus ours (keys.json is the WHOLE key set,
+                                    not a merge, so the defaults are carried)
+    herdr-app/keys.macos.json       the same on macOS (Cmd defaults)
+    herdr-app/mods/sd-prefix/table.js   the table, for the popup
+    herdr-app/cheatsheet.txt        what `herdr-app-cs` prints
+
+    herdr-app/gen-keys              # rewrite them
+    herdr-app/gen-keys --check      # exit 1 if one is out of date (smoke test)
+
+DEFAULTS is the app's defaults/keys.json and keys.macos.json as of Herdr
+0.1.21. A Herdr upgrade that adds default keys does NOT reach a personal
+keys.json (any edit makes the file the person's), so when the app gains a
+default worth having, copy it into DEFAULTS and regenerate.
+
+Ours, on top of the defaults:
+  global / terminal   ctrl-b, ctrl-space  -> mod.open:sd-prefix (the popup)
+  mod:sd-prefix       every modified prefix key (alt-g, ctrl-b, ...) routed to
+                      the popup's nextCommand(): while the popup has focus an
+                      app binding would win over its own key handler, so a
+                      chord the app also binds (alt-1 on Linux) would run the
+                      app's action instead
+  layout:sd           alt-h/j/k/l -> sd-nav (nvim-aware, only where the SD
+                      layout hosts it; elsewhere the app's own pane.go stays)
+"""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+
+# ---------------------------------------------------------------------------
+# The app's shipped keys (Herdr 0.1.21, defaults/keys.json + keys.macos.json).
+DEFAULTS = {
+    "linux": {
+        "global": {
+            "alt-1": "space.select:1", "alt-2": "space.select:2", "alt-3": "space.select:3",
+            "alt-4": "space.select:4", "alt-5": "space.select:5", "alt-6": "space.select:6",
+            "alt-7": "space.select:7", "alt-8": "space.select:8", "alt-9": "space.select:9",
+            "alt-h": "pane.go:left", "alt-j": "pane.go:down", "alt-k": "pane.go:up",
+            "alt-l": "pane.go:right", "alt-left": "pane.go:left", "alt-right": "pane.go:right",
+            "alt-shift-h": "pane.swap:left", "alt-shift-j": "pane.swap:down",
+            "alt-shift-k": "pane.swap:up", "alt-shift-l": "pane.swap:right",
+            "ctrl-+": "app.zoom_in", "ctrl--": "app.zoom_out", "ctrl-0": "app.zoom_reset",
+            "ctrl-=": "app.zoom_in",
+            "ctrl-1": "tab.select:1", "ctrl-2": "tab.select:2", "ctrl-3": "tab.select:3",
+            "ctrl-4": "tab.select:4", "ctrl-5": "tab.select:5", "ctrl-6": "tab.select:6",
+            "ctrl-7": "tab.select:7", "ctrl-8": "tab.select:8", "ctrl-9": "tab.select:9",
+            "ctrl-pagedown": "tab.next", "ctrl-pageup": "tab.prev",
+            "ctrl-tab": "tab.next", "ctrl-shift-tab": "tab.prev",
+            "alt-]": "tab.next", "alt-[": "tab.prev",
+            "ctrl-shift-pagedown": "space.next", "ctrl-shift-pageup": "space.prev",
+            "alt-down": "agent.next", "alt-up": "agent.prev",
+            "ctrl-?": "app.help", "ctrl-shift-/": "app.help", "ctrl-shift-?": "app.help",
+            "ctrl-shift-b": "layout.toggle:sidebar",
+            "ctrl-shift-n": "space.new", "ctrl-shift-t": "tab.new",
+            "ctrl-shift-k": "mod.open:picker", "ctrl-shift-p": "app.palette",
+            "ctrl-,": "app.settings",
+            "ctrl-shift-o": "pane.split:right", "ctrl-shift-e": "pane.split:down",
+            "ctrl-shift-w": "tab.close", "ctrl-shift-x": "pane.close",
+            "ctrl-shift-z": "pane.zoom", "ctrl-shift-l": "layout.switch",
+            "f2": "tab.rename", "shift-f2": "space.rename",
+        },
+        "terminal": {
+            "ctrl-backspace": "send:\u0017",
+            "ctrl-left": "send:\u001bb", "ctrl-right": "send:\u001bf",
+            "ctrl-shift-c": "terminal.copy", "ctrl-shift-v": "terminal.paste",
+            "ctrl-shift-f": "terminal.search", "ctrl-v": "terminal.paste_image",
+            "ctrl-insert": "terminal.copy", "shift-insert": "terminal.paste",
+        },
+    },
+    "macos": {
+        "global": {
+            "cmd-q": "app.quit", "cmd-h": "app.hide", "cmd-alt-h": "app.hide_others",
+            "cmd-m": "window.minimize", "cmd-t": "tab.new", "cmd-w": "tab.close",
+            "ctrl-tab": "tab.next", "ctrl-shift-tab": "tab.prev",
+            "cmd-shift-]": "tab.next", "cmd-shift-[": "tab.prev",
+            "cmd-alt-]": "space.next", "cmd-alt-[": "space.prev",
+            "cmd-]": "agent.next", "cmd-[": "agent.prev",
+            "cmd-shift-l": "layout.switch", "cmd-n": "space.new",
+            "cmd-p": "mod.open:picker", "cmd-shift-p": "app.palette", "cmd-,": "app.settings",
+            "cmd-d": "pane.split:right", "cmd-shift-d": "pane.split:down",
+            "cmd-shift-w": "pane.close", "cmd-shift-enter": "pane.zoom",
+            "cmd-alt-left": "pane.go:left", "cmd-alt-right": "pane.go:right",
+            "cmd-alt-up": "pane.go:up", "cmd-alt-down": "pane.go:down",
+            "cmd-alt-shift-left": "pane.swap:left", "cmd-alt-shift-right": "pane.swap:right",
+            "cmd-alt-shift-up": "pane.swap:up", "cmd-alt-shift-down": "pane.swap:down",
+            "f2": "tab.rename", "shift-f2": "space.rename",
+            "cmd-/": "app.help", "cmd-shift-/": "app.help",
+            "cmd-b": "layout.toggle:sidebar",
+            "cmd-=": "app.zoom_in", "cmd-+": "app.zoom_in", "cmd--": "app.zoom_out",
+            "cmd-0": "app.zoom_reset",
+            "cmd-1": "tab.select:1", "cmd-2": "tab.select:2", "cmd-3": "tab.select:3",
+            "cmd-4": "tab.select:4", "cmd-5": "tab.select:5", "cmd-6": "tab.select:6",
+            "cmd-7": "tab.select:7", "cmd-8": "tab.select:8", "cmd-9": "tab.select:9",
+            "ctrl-1": "space.select:1", "ctrl-2": "space.select:2", "ctrl-3": "space.select:3",
+            "ctrl-4": "space.select:4", "ctrl-5": "space.select:5", "ctrl-6": "space.select:6",
+            "ctrl-7": "space.select:7", "ctrl-8": "space.select:8", "ctrl-9": "space.select:9",
+        },
+        "terminal": {
+            "cmd-f": "terminal.search", "cmd-a": "terminal.select_all",
+            "cmd-c": "terminal.copy", "cmd-v": "terminal.paste",
+            "ctrl-v": "terminal.paste_image",
+            "alt-left": "send:\u001bb", "alt-right": "send:\u001bf",
+            "alt-backspace": "send:\u0017",
+            "cmd-left": "send:\u0001", "cmd-right": "send:\u0005",
+            "cmd-backspace": "send:\u0015",
+        },
+    },
+}
+
+PREFIXES = ["ctrl-b", "ctrl-space"]
+SEND = {"ctrl-b": "Ctrl+b", "ctrl-space": "Ctrl+Space"}
+NAV = {"alt-h": "left", "alt-j": "down", "alt-k": "up", "alt-l": "right"}
+
+
+# ---------------------------------------------------------------------------
+# The prefix table. A key is what the popup sees: a typed character as typed
+# ("c", "|", "H", "?"), a named key ("tab", "shift-tab", "left"), or a chord
+# with modifiers ("alt-g", "ctrl-b"). An action is one of
+#   run(cmd, **args)   an app command, as `herdr-app do` / keys.json name it
+#   fn(name, arg)      one of sd-prefix/main.js's own (FNS there)
+#   table(name)        a key table: the next key is looked up in TABLES[name]
+# `short=False` leaves a row out of the popup's first view (? shows all).
+def run(cmd, **args):
+    return {"run": cmd, "args": args} if args else {"run": cmd}
+
+
+def fn(name, arg=None):
+    return {"fn": name, "arg": arg} if arg is not None else {"fn": name}
+
+
+def table(name):
+    return {"table": name}
+
+
+def row(key, label, action, short=True, merge=None):
+    """merge: rows of a group with the same merge text show as one popup row."""
+    r = {"key": key, "label": label, "action": action, "short": short}
+    if merge:
+        r["merge"] = merge
+    return r
+
+
+def digits(fmt, label, make):
+    return [row(fmt % n, label % n, make(n), short=False) for n in range(1, 10)]
+
+
+GROUPS = [
+    ("Tabs", [
+        row("c", "New tab", run("tab.new")),
+        row("n", "Next tab", run("tab.next")),
+        row("p", "Previous tab", run("tab.prev")),
+        row("j", "Next tab (tmux)", run("tab.next")),
+        row("k", "Previous tab (tmux)", run("tab.prev")),
+        *digits("%d", "Tab %d", lambda n: run("tab.select", index=n)),
+        row(",", "Rename tab", run("tab.rename")),
+        row("&", "Close tab", run("tab.close")),
+        row("tab", "Next pane in this tab", fn("cyclePane", 1)),
+        row("shift-tab", "Previous pane in this tab", fn("cyclePane", -1)),
+    ]),
+    ("Panes", [
+        row("|", "Split side by side", run("pane.split", direction="right")),
+        row("-", "Split stacked", run("pane.split", direction="down")),
+        row("left", "Focus pane left", run("pane.go", direction="left"), short=False),
+        row("down", "Focus pane below", run("pane.go", direction="down"), short=False),
+        row("up", "Focus pane above", run("pane.go", direction="up"), short=False),
+        row("right", "Focus pane right", run("pane.go", direction="right"), short=False),
+        row("H", "Swap pane left", run("pane.swap", direction="left"), merge="Swap pane (H J K L)"),
+        row("J", "Swap pane down", run("pane.swap", direction="down"), merge="Swap pane (H J K L)"),
+        row("K", "Swap pane up", run("pane.swap", direction="up"), merge="Swap pane (H J K L)"),
+        row("L", "Swap pane right", run("pane.swap", direction="right"), merge="Swap pane (H J K L)"),
+        row("x", "Close pane", run("pane.close")),
+        row("z", "Zoom / unzoom pane", run("pane.zoom")),
+        row("R", "Resize mode (hjkl/arrows; Shift: x3)", fn("resize")),
+        row("P", "Rename pane", run("pane.rename")),
+        row(";", "Last pane (crosses tabs and spaces)", fn("lastPane")),
+        row("alt-b", "Last pane (herdr-navigator's key)", fn("lastPane"), short=False),
+    ]),
+    ("Spaces (herdr's workspaces)", [
+        row("w", "Go to… spaces, tabs, agents", run("mod.open", name="picker")),
+        row("f", "Go to… (herdr-navigator's key)", run("mod.open", name="picker")),
+        row("N", "New space", run("space.new")),
+        row("W", "Rename space", run("space.rename")),
+        row("D", "Close space", run("space.close")),
+        row("G", "New git worktree", fn("worktree")),
+        row("(", "Previous space", run("space.prev")),
+        row(")", "Next space", run("space.next")),
+        row("b", "Toggle sidebar", run("layout.toggle", id="sidebar")),
+        row("S", "Toggle sidebar", run("layout.toggle", id="sidebar"), short=False),
+    ]),
+    ("Agents", [
+        row("a", "Next agent", run("agent.next")),
+        row("alt-a", "Previous agent", run("agent.prev")),
+        *digits("alt-%d", "Agent %d", lambda n: run("agent.select", index=n)),
+        row("o", "The agent that needs you (blocked, then done)", fn("attention")),
+    ]),
+    ("Read what agents wrote", [
+        row("E", "Files panel (this pane's folder)", fn("panel", "files")),
+        row("C", "Changes panel (git diff)", fn("panel", "changes")),
+        row("alt-g", "lazygit", fn("popup", "lazygit")),
+        row("alt-n", "nvim beside this pane", fn("nvimSplit")),
+        row("alt-o", "Pick a file from this pane's output → nvim", fn("pickFile")),
+        row("g", "g f: pick a file → nvim · g d f: getdotfiles", table("g")),
+        row("e", "This pane's scrollback in nvim", fn("scrollback")),
+        row("[", "Copy mode (v/V select, y copy, q leave)", fn("copy")),
+    ]),
+    ("Popups & app", [
+        row("T", "Scratch shell", fn("popup", "shell")),
+        row("alt-d", "getdotfiles (pull the dotfiles)", fn("popup", "getdotfiles")),
+        row("alt-c", "This cheatsheet", fn("cheatsheet")),
+        row("?", "All keys", fn("cheatsheet")),
+        row(":", "Command palette", run("app.palette")),
+        row("s", "Settings", run("app.settings")),
+        row("alt-t", "Theme (Settings → Look)", run("app.settings", section="look")),
+        row("r", "Restart Herdr: reloads mods (terminals keep running)", run("app.restart")),
+        row("d", "Minimize (herdr's detach: agents keep running)", run("window.minimize")),
+        row("q", "Minimize", run("window.minimize"), short=False),
+        row("ctrl-b", "Send Ctrl+b to the program", fn("send", "ctrl+b")),
+        row("ctrl-space", "Send Ctrl+Space to the program", fn("send", "ctrl+space")),
+    ]),
+]
+
+TABLES = {
+    "g": [
+        row("f", "Pick a file from this pane's output → nvim", fn("pickFile")),
+        row("d", "g d f: getdotfiles", table("g d")),
+    ],
+    "g d": [
+        row("f", "getdotfiles (pull the dotfiles)", fn("popup", "getdotfiles")),
+    ],
+}
+
+
+def all_rows():
+    for _, rows in GROUPS:
+        yield from rows
+    for rows in TABLES.values():
+        yield from rows
+
+
+def modified(key):
+    return any(key.startswith(m + "-") for m in ("ctrl", "alt", "cmd"))
+
+
+def route(key):
+    return "sd-prefix.key-" + key
+
+
+def keys_json(platform):
+    d = json.loads(json.dumps(DEFAULTS[platform]))
+    for p in PREFIXES:
+        d["global"][p] = "mod.open:sd-prefix"
+        d["terminal"][p] = "mod.open:sd-prefix"
+    d["layout:sd"] = {k: "sd-nav." + v for k, v in NAV.items()}
+    mod = {}
+    for r in all_rows():
+        if modified(r["key"]):
+            mod[r["key"]] = route(r["key"])
+    d["mod:sd-prefix"] = mod
+    return json.dumps(d, indent=2) + "\n"
+
+
+def table_js():
+    root = []
+    for group, rows in GROUPS:
+        for r in rows:
+            root.append(dict(r, group=group))
+    tables = {"": root}
+    for name, rows in TABLES.items():
+        tables[name] = [dict(r, group="Ctrl+b " + name) for r in rows]
+    body = ",\n".join(
+        "  %s: [\n%s\n  ]" % (json.dumps(name), ",\n".join(
+            "    " + json.dumps(r, ensure_ascii=False) for r in rows))
+        for name, rows in tables.items())
+    return ("// Generated by herdr-app/gen-keys from its PREFIX table: edit there,\n"
+            "// then run herdr-app/gen-keys. Rows: {key, label, action, short, merge?, group}.\n"
+            "export const TABLES = {\n" + body + "\n};\n")
+
+
+def show(key):
+    named = {"tab": "Tab", "shift-tab": "Shift+Tab", "left": "←", "right": "→",
+             "up": "↑", "down": "↓", "ctrl-b": "Ctrl+b", "ctrl-space": "Ctrl+Space"}
+    if key in named:
+        return named[key]
+    if len(key) == 1 and key.isalpha() and key.isupper():
+        return "Shift+" + key.lower()
+    if key.startswith("alt-"):
+        return "Alt+" + key[4:]
+    return key
+
+
+def compact(rows):
+    """One line for a run of digit rows: "1-9" / "Alt+1-9"."""
+    out, seen = [], set()
+    for r in rows:
+        k = r["key"]
+        if k[-1:].isdigit() and len(k.rstrip("0123456789")) in (0, 4):
+            head = k.rstrip("0123456789")
+            if head in seen:
+                continue
+            seen.add(head)
+            out.append(dict(r, key=head + "1-9", label=r["label"].rstrip("0123456789") + "N"))
+        elif k in ("left", "down", "up", "H", "J", "K"):
+            continue
+        elif k == "right":
+            out.append(dict(r, key="arrows", label="Focus pane in that direction"))
+        elif k == "L":
+            out.append(dict(r, key="Shift+h/j/k/l", label="Swap pane in that direction"))
+        else:
+            out.append(r)
+    return out
+
+
+def cheatsheet():
+    w = 26
+    lines = [
+        "=" * 78,
+        "HERDR APP CHEATSHEET (prefix = Ctrl+b or Ctrl+Space)",
+        "=" * 78,
+        "The Herdr desktop app, with the herdr TUI's (and tmux's) prefix keys:",
+        "press the prefix, then a key; the popup lists what can follow (? all).",
+        "Generated by herdr-app/gen-keys: edit the table there.",
+        "",
+        "NO PREFIX:",
+        "  %-*s - %s" % (w, "Alt + h/j/k/l", "Focus pane; in nvim, its splits first (SD layout)"),
+        "  %-*s - %s" % (w, "Ctrl/Cmd + click a path", "Open it in nvim (this tab's, or a new split)"),
+        "  %-*s - %s" % (w, "Ctrl+Shift+L / Cmd+Shift+L", "Switch layout (pick \"SD\")"),
+        "  %-*s - %s" % (w, "Ctrl+Shift+P / Cmd+Shift+P", "Command palette"),
+        "",
+    ]
+    for group, rows in GROUPS:
+        lines.append(group.upper() + ":")
+        for r in compact(rows):
+            lines.append("  %-*s - %s" % (w, "Ctrl+b + " + show(r["key"]), r["label"]))
+        lines.append("")
+    lines += [
+        "COPY MODE (Ctrl+b + [):",
+        "  %-*s - %s" % (w, "h j k l / arrows", "Move"),
+        "  %-*s - %s" % (w, "w b 0 $ g G", "Word, line start/end, top/bottom"),
+        "  %-*s - %s" % (w, "Ctrl+u / Ctrl+d", "Half page up / down"),
+        "  %-*s - %s" % (w, "v / Space, V", "Start selecting (V: whole lines)"),
+        "  %-*s - %s" % (w, "y / Enter", "Copy and leave"),
+        "  %-*s - %s" % (w, "/", "Find bar (leaves copy mode)"),
+        "  %-*s - %s" % (w, "q / Esc", "Leave"),
+        "",
+        "NO EQUIVALENT IN THE APP: tmux's synchronize-panes, break-pane (!),",
+        "pad/watch/sysmon, paste buffers; herdr's plugins (reviewr, spreader).",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+OUTPUTS = {
+    "keys.json": lambda: keys_json("linux"),
+    "keys.macos.json": lambda: keys_json("macos"),
+    os.path.join("mods", "sd-prefix", "table.js"): table_js,
+    "cheatsheet.txt": cheatsheet,
+}
+
+
+def validate():
+    problems = []
+    tables = {"": [r for _, rows in GROUPS for r in rows], **TABLES}
+    for name, rows in tables.items():
+        keys = [r["key"] for r in rows]
+        dup = sorted({k for k in keys if keys.count(k) > 1})
+        if dup:
+            problems.append("table %r binds %s twice" % (name or "prefix", ", ".join(dup)))
+        for r in rows:
+            t = r["action"].get("table")
+            if t is not None and t not in TABLES:
+                problems.append("%r opens table %r, which does not exist" % (r["key"], t))
+    # The defaults are the app's own files: a mistyped copy is a silent key loss.
+    for platform, d in DEFAULTS.items():
+        for section, keys in d.items():
+            for k, a in keys.items():
+                if not isinstance(a, str) or not a:
+                    problems.append("DEFAULTS[%s][%s][%s] is empty" % (platform, section, k))
+    return problems
+
+
+def main(argv):
+    check_only = argv[1:] == ["--check"]
+    if argv[1:] and not check_only:
+        sys.exit("usage: gen-keys [--check]")
+    problems = validate()
+    stale = []
+    for rel, make in OUTPUTS.items():
+        text = make()
+        path = os.path.join(HERE, rel)
+        try:
+            with open(path, encoding="utf-8") as f:
+                current = f.read()
+        except FileNotFoundError:
+            current = None
+        if current == text:
+            continue
+        if check_only:
+            stale.append(path)
+        else:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            print("wrote " + os.path.relpath(path, REPO))
+    for msg in problems:
+        print("table: " + msg, file=sys.stderr)
+    for path in stale:
+        print("out of date: %s (run herdr-app/gen-keys)" % os.path.relpath(path, REPO),
+              file=sys.stderr)
+    return 1 if problems or stale else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

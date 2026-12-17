@@ -16,6 +16,10 @@
 #      command writing, listing and removing that file for every theme
 #   9. getdotfiles: a pull that leaves herdr/config.toml in conflict fails,
 #      naming the file and the fix
+#  10. the Herdr app: keys, mods and themes linked into its home, settings.json
+#      merged, the SD layout written from a main.json, keys.json and the
+#      Ctrl+b table matching herdr-app/gen-keys, every JSON file parsing, and
+#      the mods' JavaScript parsing (when node is installed)
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -57,7 +61,7 @@ case "$(uname -s)" in Darwin) os=macos ;; *) os=linux ;; esac
 export HOME="$work/home"
 mkdir -p "$HOME"
 unset GIT_CONFIG_GLOBAL XDG_CONFIG_HOME XDG_CACHE_HOME ZDOTDIR DOTFILES_DIR HISTFILE TMUX BAT_THEME FZF_DEFAULT_OPTS
-unset CLAUDE_CONFIG_DIR SD_PROMPT_SCHEME SD_STATUSLINE_SCHEME
+unset CLAUDE_CONFIG_DIR SD_PROMPT_SCHEME SD_STATUSLINE_SCHEME HERDR_APP_HOME
 export GIT_CONFIG_NOSYSTEM=1 TERM=xterm-256color
 export USER=${USER:-$(id -un)}
 
@@ -65,6 +69,24 @@ export USER=${USER:-$(id -un)}
 # statusLine and keep what was there.
 mkdir -p "$HOME/.claude"
 printf '{\n  "theme": "dark"\n}\n' > "$HOME/.claude/settings.json"
+# The Herdr app as it is after its first start: a settings.json with a font
+# already chosen (install.sh must add the theme and keep that font) and its
+# main layout, which install.sh makes the SD layout from. A cut-down main
+# with the nodes sd-layout touches: the work column and the hidden panel.
+happ="$HOME/.config/herdr-app"
+mkdir -p "$happ/layouts"
+printf '{\n  "zoom": 1.25,\n  "font": "Iosevka"\n}\n' > "$happ/settings.json"
+cat > "$happ/layouts/main.json" <<'JSON'
+{ "id": "root", "type": "row", "title": "Main", "cloned_from": "x",
+  "link_handlers": ["files"],
+  "children": [
+    { "id": "work", "type": "column", "children": [
+      { "id": "pane", "type": "block", "content": { "terminal": "new" } } ] },
+    { "id": "panel", "type": "column", "hidden": true, "size": { "px": 368 }, "children": [
+      { "id": "panel-body", "type": "stack", "active": "changes", "children": [
+        { "id": "files", "type": "block", "content": { "mod": "files" } },
+        { "id": "changes", "type": "block", "content": { "mod": "changes" } } ] } ] } ] }
+JSON
 
 echo "== install.sh ($("$SMOKE_BASH" -c 'echo "bash $BASH_VERSION"'), $os)"
 if "$SMOKE_BASH" "$repo/install.sh" >"$work/install1.log" 2>&1; then
@@ -87,6 +109,26 @@ for want in nvim vim/.vimrc tmux/.tmux.conf tmux/scripts lazygit/config.yml \
     fail "link ${target#"$HOME"/} -> $want is missing or dangling"
   fi
 done
+
+# The Herdr app: keys.json (the macOS key set on a Mac), every sd-* mod
+# directory and every theme, each linked into its home.
+happ_keys=keys.json
+[ "$os" = macos ] && happ_keys=keys.macos.json
+if [ -L "$happ/keys.json" ] && [ "$(readlink "$happ/keys.json")" = "$repo/herdr-app/$happ_keys" ]; then
+  pass "link .config/herdr-app/keys.json -> herdr-app/$happ_keys"
+else
+  fail "link .config/herdr-app/keys.json -> herdr-app/$happ_keys is missing or wrong"
+fi
+n=0 bad=""
+for f in "$repo"/herdr-app/mods/sd-* "$repo"/herdr-app/themes/*.json; do
+  case $f in */mods/*) t="$happ/mods/${f##*/}" ;; *) t="$happ/themes/${f##*/}" ;; esac
+  if [ -L "$t" ] && [ "$(readlink "$t")" = "$f" ] && [ -e "$t" ]; then n=$((n + 1)); else bad="$bad ${f#"$repo"/herdr-app/}"; fi
+done
+if [ -z "$bad" ] && [ "$n" -gt 5 ]; then
+  pass "$n Herdr app mods and themes linked into .config/herdr-app"
+else
+  fail "Herdr app mods/themes not linked:${bad:- none found}"
+fi
 
 # Every Claude Code theme in the repo is linked into ~/.claude/themes.
 n=0 bad=""
@@ -117,11 +159,22 @@ else
   fail "settings.json:"; sed 's/^/      | /' "$settings"
 fi
 
+# The Herdr app's settings.json: the theme added, the font already there kept.
+if grep -q '"theme": "sd-catppuccin-mocha"' "$happ/settings.json" &&
+  grep -q '"font": "Iosevka"' "$happ/settings.json" && grep -q '"zoom": 1.25' "$happ/settings.json"; then
+  pass "Herdr app settings.json: theme added, the chosen font and zoom kept"
+elif ! command -v jq >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
+  echo "   no jq or python3: Herdr app settings.json merge not tested"
+else
+  fail "Herdr app settings.json:"; sed 's/^/      | /' "$happ/settings.json"
+fi
+
+happ_state="$happ/settings.json $happ/layouts/sd.json"
 # shellcheck disable=SC2086  # $rcs is a list of space-free paths
-before=$(cksum $rcs "$HOME/.gitconfig" "$settings" 2>&1)
+before=$(cksum $rcs "$HOME/.gitconfig" "$settings" $happ_state 2>&1)
 "$SMOKE_BASH" "$repo/install.sh" >"$work/install2.log" 2>&1 || fail "install.sh second run exited non-zero"
 # shellcheck disable=SC2086
-after=$(cksum $rcs "$HOME/.gitconfig" "$settings" 2>&1)
+after=$(cksum $rcs "$HOME/.gitconfig" "$settings" $happ_state 2>&1)
 if [ "$before" = "$after" ] && ! grep -qE 'Created symlink|Added sd-dotfiles|now includes|Backing up|Added statusLine|Wrote ' "$work/install2.log"; then
   pass "second install.sh run changes nothing"
 else
@@ -294,7 +347,7 @@ fi
 if ! command -v python3 >/dev/null 2>&1; then
   echo "   no python3: rex/gen-themes not run"
 elif python3 -I "$repo/rex/gen-themes" --check >"$work/rexthemes.log" 2>&1; then
-  pass "rex/themes/* match rex/gen-themes"
+  pass "rex/themes/* and herdr-app/themes/*.json match rex/gen-themes"
 else
   fail "rex/gen-themes --check"; sed 's/^/      | /' "$work/rexthemes.log"
 fi
@@ -362,6 +415,69 @@ elif "$gt" mocha >/dev/null 2>&1 && [ ! -e "$gt_local" ]; then
   pass "ghostty-theme refuses an unknown name; mocha removes theme.local"
 else
   fail "ghostty-theme mocha left $gt_local behind"
+fi
+
+echo "== herdr-app"
+# The SD layout install.sh wrote from the main.json above: main's tree, plus
+# the Files panel shown, the invisible sd-nav block in the work column and
+# sd-open first among the link handlers.
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "   no python3: herdr-app/gen-keys, sd-layout and the JSON files not checked"
+else
+  if python3 -I - "$happ/layouts/sd.json" >"$work/happ-layout.log" 2>&1 <<'PY'
+import json, sys
+sd = json.load(open(sys.argv[1]))
+def find(n, i):
+    if n.get("id") == i:
+        return n
+    for c in n.get("children", []):
+        hit = find(c, i)
+        if hit:
+            return hit
+work, panel, body = find(sd, "work"), find(sd, "panel"), find(sd, "panel-body")
+problems = [what for what, ok in [
+    ("title SD", sd.get("title") == "SD"),
+    ("no cloned_from", "cloned_from" not in sd),
+    ("sd-open first, files kept", sd.get("link_handlers") == ["sd-open", "files"]),
+    ("panel shown", "hidden" not in panel),
+    ("Files active", body.get("active") == "files"),
+    ("sd-nav in work", any((c.get("content") or {}).get("mod") == "sd-nav" for c in work["children"])),
+] if not ok]
+if problems:
+    sys.exit("wrong: " + ", ".join(problems))
+PY
+  then
+    pass "SD layout written from main.json (panel, sd-nav, sd-open)"
+  else
+    fail "SD layout"; sed 's/^/      | /' "$work/happ-layout.log"
+  fi
+  # keys.json, keys.macos.json, the Ctrl+b table and the cheatsheet are all
+  # generated from one table; a hand edit to any of them is lost on the next
+  # run, so the committed files must be what the generator writes now.
+  if python3 -I "$repo/herdr-app/gen-keys" --check >"$work/happ-keys.log" 2>&1; then
+    pass "herdr-app keys, table.js and cheatsheet match herdr-app/gen-keys"
+  else
+    fail "herdr-app/gen-keys --check"; sed 's/^/      | /' "$work/happ-keys.log"
+  fi
+  # Herdr refuses a JSON file that does not parse, and falls back without
+  # much of a word: keys.json to its defaults, a mod to not loading at all.
+  happ_bad=""
+  for f in "$repo"/herdr-app/*.json "$repo"/herdr-app/themes/*.json "$repo"/herdr-app/mods/*/mod.json; do
+    python3 -I -m json.tool "$f" >/dev/null 2>&1 || happ_bad="$happ_bad ${f#"$repo"/}"
+  done
+  if [ -z "$happ_bad" ]; then pass "herdr-app JSON files parse"; else fail "herdr-app JSON does not parse:$happ_bad"; fi
+fi
+# The mods are ES modules Herdr runs in its own JavaScript engine; node is
+# only a syntax check of them, where it is installed.
+if ! command -v node >/dev/null 2>&1; then
+  echo "   no node: herdr-app mods' JavaScript not checked"
+else
+  happ_bad=""
+  for f in "$repo"/herdr-app/mods/*/*.js; do
+    # From stdin as a module: node before 22 reads a bare .js as CommonJS.
+    node --input-type=module --check <"$f" >"$work/happ-js.log" 2>&1 || happ_bad="$happ_bad ${f#"$repo"/}"
+  done
+  if [ -z "$happ_bad" ]; then pass "herdr-app mods' JavaScript parses"; else fail "herdr-app mods do not parse:$happ_bad"; fi
 fi
 
 echo "== getdotfiles"

@@ -146,6 +146,50 @@ PY
     echo "Added statusLine to $file"
 }
 
+# ensure_herdr_app_settings — the Herdr app's settings.json gets this repo's
+# theme and the prompt's Nerd Font, each only when it has none: Herdr writes
+# the file itself (Settings), so it is merged, never linked, and a choice
+# already made is never overwritten. jq, else python3; neither, or JSON that
+# does not parse: say what to add by hand.
+ensure_herdr_app_settings() {
+    local file="$HERDR_APP_DIR/settings.json" tmp missing=""
+    local theme="sd-catppuccin-mocha" font="MesloLGS Nerd Font"
+    if [ -s "$file" ]; then
+        grep -q '"theme"' "$file" || missing="$missing theme"
+        grep -q '"font"' "$file" || missing="$missing font"
+        if [ -z "$missing" ]; then
+            echo "Already set up: $file (theme, font)"
+            return
+        fi
+    else
+        printf '{\n  "theme": "%s",\n  "font": "%s"\n}\n' "$theme" "$font" > "$file"
+        echo "Wrote $file with the sd-dotfiles theme and font"
+        return
+    fi
+    tmp="$file.sd-dotfiles.$$"
+    if command -v jq >/dev/null 2>&1 &&
+        jq --arg t "$theme" --arg f "$font" '{theme: $t, font: $f} + .' "$file" > "$tmp" 2>/dev/null; then
+        :
+    elif command -v python3 >/dev/null 2>&1 && python3 - "$file" "$theme" "$font" > "$tmp" 2>/dev/null <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    d = json.load(f)
+d.setdefault("theme", sys.argv[2])
+d.setdefault("font", sys.argv[3])
+print(json.dumps(d, indent=2))
+PY
+    then
+        :
+    else
+        rm -f "$tmp"
+        echo "Could not add$missing to $file (no jq or python3, or it is not valid JSON)."
+        echo "  Add by hand:  \"theme\": \"$theme\", \"font\": \"$font\""
+        return
+    fi
+    cat "$tmp" > "$file" && rm -f "$tmp"
+    echo "Added$missing to $file"
+}
+
 echo "Installing dotfiles..."
 
 # Shell rc files: bash and zsh each source their entry point, which pulls in
@@ -245,6 +289,39 @@ create_symlink "$DOTFILES_DIR/herdr/spreader.yaml" \
 REX_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/rex"
 mkdir -p "$REX_DIR"
 create_symlink "$DOTFILES_DIR/rex/init.lua" "$REX_DIR/init.lua"
+
+# The Herdr app (the desktop app, herdrdev/herdr-app — not the herdr TUI
+# above). Its home is $HERDR_APP_HOME, else $XDG_CONFIG_HOME/herdr-app, else
+# ~/.config/herdr-app, on macOS too. What goes there (see herdr-app/):
+#   keys.json         herdr-app/keys.json, keys.macos.json on a Mac (both
+#                     written by herdr-app/gen-keys). File-level; Herdr watches
+#                     it, so a change applies at once. Herdr's own keys.json,
+#                     if it had written one, is kept as keys.json.backup.
+#   mods/sd-*         directory links: the Ctrl+b popup, Alt+hjkl, open in nvim.
+#                     Herdr reads mods at start: Ctrl+b r restarts it.
+#   themes/sd-*.json  the five terminal themes (rex/gen-themes), file by file
+#   settings.json     the theme and font, only where none is set (merged)
+#   layouts/sd.json   the SD layout, written once from Herdr's own main.json by
+#                     herdr-app/sd-layout — after Herdr has started once
+HERDR_APP_DIR="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
+mkdir -p "$HERDR_APP_DIR/mods" "$HERDR_APP_DIR/themes"
+herdr_app_keys=keys.json
+[ "$OS" = macos ] && herdr_app_keys=keys.macos.json
+create_symlink "$DOTFILES_DIR/herdr-app/$herdr_app_keys" "$HERDR_APP_DIR/keys.json"
+for mod in "$DOTFILES_DIR"/herdr-app/mods/sd-*; do
+    [ -d "$mod" ] || continue
+    create_symlink "$mod" "$HERDR_APP_DIR/mods/${mod##*/}"
+done
+for theme in "$DOTFILES_DIR"/herdr-app/themes/*.json; do
+    [ -e "$theme" ] || continue
+    create_symlink "$theme" "$HERDR_APP_DIR/themes/${theme##*/}"
+done
+ensure_herdr_app_settings
+if command -v python3 >/dev/null 2>&1; then
+    python3 "$DOTFILES_DIR/herdr-app/sd-layout" || :
+else
+    echo "Herdr app: no python3, so no SD layout (herdr-app/sd-layout writes it)."
+fi
 
 # Claude Code: the status line (claude/statusline.sh — prompt-tc's capsules
 # over model, directory, git changes and the context window). A file-level

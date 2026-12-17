@@ -4,8 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repo is
 
-Personal dotfiles for Neovim, tmux, herdr, bash, zsh, git, Ghostty, Rex and
-Sublime Text — focused on VLSI/SystemVerilog development. Runs on Linux,
+Personal dotfiles for Neovim, tmux, herdr (the TUI and the Herdr desktop
+app), bash, zsh, git, Ghostty, Rex and Sublime Text — focused on VLSI/SystemVerilog development. Runs on Linux,
 macOS (zsh login shell, Homebrew) and Termux; the nvim config also on Windows.
 Also carries a ZMK keyboard config (`keyboard/`), which is built by CI rather
 than symlinked. `install.sh` (bash 3.2-safe, so macOS's `/bin/bash` runs it)
@@ -22,6 +22,10 @@ ghostty/config      → ~/.config/ghostty/config  (macOS and Linux alike)
 herdr/config.toml   → ~/.config/herdr/config.toml
 herdr/spreader.yaml → ~/.config/herdr/plugins/config/herdr-spreader/config.yaml
 rex/init.lua        → ~/.config/rex/init.lua  ($XDG_CONFIG_HOME/rex when set)
+herdr-app/keys.json → ~/.config/herdr-app/keys.json  (keys.macos.json on a Mac;
+                      $HERDR_APP_HOME, else $XDG_CONFIG_HOME/herdr-app, when set)
+herdr-app/mods/sd-* → ~/.config/herdr-app/mods/  (one link per mod directory)
+herdr-app/themes/*.json → ~/.config/herdr-app/themes/  (one link per file)
 claude/statusline.sh → ~/.claude/statusline.sh  ($CLAUDE_CONFIG_DIR when set)
 claude/themes/*.json → ~/.claude/themes/  (one link per file; same dir rule)
 sublime/            → ~/.config/sublime-text/Packages/User  (ST3 dir if that's what exists;
@@ -38,7 +42,9 @@ ours — double the startup cost, and a y/n prompt in every shell when a
 completion dir is group-writable); and `~/.gitconfig` includes the alias and
 delta files. Claude Code's `~/.claude/settings.json` gets a `statusLine`
 pointing at the linked script (see `## Claude Code status line`), which is
-JSON, not a marked block. `--no-shell-rc` / `--no-gitconfig` /
+JSON, not a marked block; the Herdr app's `settings.json` gets a theme and
+font where it has none, and `layouts/sd.json` is written once from the app's
+own main layout (see `## Herdr app`). `--no-shell-rc` / `--no-gitconfig` /
 `--no-claude-settings` skip those. A second run changes nothing
 (`tests/shell-smoke.sh` checks).
 
@@ -224,8 +230,10 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # the pastel themes matching rex/gen-themes, and every theme the
                                 # picker lists having a file; ghostty-theme writing, listing and
                                 # removing ~/.config/ghostty/theme.local for every theme; getdotfiles
-                                # failing, with the fix, on a pull that leaves a file in conflict.
-                                # SMOKE_BASH=/bin/bash for 3.2
+                                # failing, with the fix, on a pull that leaves a file in conflict;
+                                # the Herdr app's links, settings.json merge and SD layout, its
+                                # keys matching herdr-app/gen-keys, its JSON and (with node) JS
+                                # parsing. SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
 ```
@@ -463,7 +471,8 @@ buffer, and diagram.nvim feeds it rendered ```` ```mermaid ```` fences (plus
 plantuml/d2/gnuplot when those CLIs exist). Chosen over snacks.image for the
 **ueberzugpp backend**: an X11 overlay that works in ANY terminal with a
 `$DISPLAY` (ETX/SLES) — no kitty required. `image.lua`'s `pick_backend()`
-chooses per machine: kitty protocol on kitty/ghostty, else `ueberzug` when
+chooses per machine: kitty protocol on kitty/ghostty and in the Herdr app's
+terminals (`$HC_TERMINAL_ID` + `TERM_PROGRAM=herdr`), else `ueberzug` when
 `ueberzugpp` is on PATH, else kitty escapes (harmless no-op). The buffer is
 never modified — render-markdown styles the text, these draw the pictures.
 Mermaid theme follows `'background'`. Runtime deps (none installed by the
@@ -810,10 +819,11 @@ own prefix — and `prefix Ctrl+Space` sends a literal `Ctrl+Space`
 between tmux panes, except when the focused pane runs nvim, where tmux's
 `is_vim` check forwards the key into nvim instead and nvim hands control back
 at the edge split. The nvim keys call `core/navigate.lua`, which picks the
-multiplexer by `$TMUX`, then `$HERDR_PANE_ID`, then `$REX_BLOCK`: in tmux the
+multiplexer by `$TMUX`, then `$HERDR_PANE_ID`, then the Herdr app
+(`$HC_TERMINAL_ID` with `TERM_PROGRAM=herdr`), then `$REX_BLOCK`: in tmux the
 edge is vim-tmux-navigator's `tmux select-pane`, in herdr it is
-`herdr pane focus`, in Rex `rex focus` (their halves are in `## herdr` and
-`## Rex`). Three things about it are decided and should not be re-litigated:
+`herdr pane focus`, in the Herdr app `herdr-app do pane.go`, in Rex
+`rex focus` (their halves are in `## herdr`, `## Herdr app` and `## Rex`). Three things about it are decided and should not be re-litigated:
 
 - **Alt, not Ctrl.** `<C-j>`/`<C-k>` are neoscroll's half-page scroll and stay
   that way. `Ctrl+Shift+hjkl` was considered and rejected: it is **not
@@ -1068,6 +1078,140 @@ to `/dev/null`, and `--skip-herdr` gets the other tools installed meanwhile.
 popup. That alias's start pattern is `^`-anchored, because the popup binding's
 own command line contains the words "HERDR CHEATSHEET" and an unanchored range
 would restart there.
+
+## Herdr app (`herdr-app/`)
+
+The [Herdr app](https://github.com/herdrdev/herdr-app) (0.1.21 when this was
+written) is herdr's desktop app: a native window (GPUI) over herdr-core, the
+same terminal and agent engine as the TUI, so panes, tabs, **spaces** (the
+TUI's workspaces) and agent states are the same things. It is a separate
+program from the TUI in `## herdr`, with its own home: `$HERDR_APP_HOME`,
+else `$XDG_CONFIG_HOME/herdr-app`, else `~/.config/herdr-app` — on macOS
+too, not `~/Library`. It is not installed by the installers (`brew install
+--cask herdr-app`, or the installer at releases.herdr.dev); `install.sh`
+only puts the config in place, and none of it does anything until the app
+runs. What the app adds over the TUI is **mods**: JavaScript views docked in
+the window or opened as popups, which is how its Files panel (the focused
+pane's folder) and Changes panel (git diff) are made. Those two ship with
+the app; this repo adds three mods of its own and the keys, themes and
+layout around them. **Written from the app's source and docs, not against a
+running app window** — the container has no display. `herdr-app check`
+loads a mod headless and is the check to run after changing one.
+
+**Keys: one table, four files.** The app has no prefix keys: `keys.json`
+binds single chords (`ctrl-shift-t`), in sections `global`, `terminal`,
+`layout:<name>` and `mod:<name>`. So the TUI's prefix is a mod: **sd-prefix**,
+opened by `Ctrl+b` or `Ctrl+Space` (`mod.open:sd-prefix`), a small popup that
+lists what can follow and runs the next key — the keys of `herdr/config.toml`,
+which are tmux's. `herdr-app/gen-keys` (python3) holds that table once and
+writes `keys.json` (Linux/Windows), `keys.macos.json`, the popup's
+`mods/sd-prefix/table.js` and `cheatsheet.txt`; `--check` (the smoke test)
+fails a stale one, so edit the table, never the outputs. Facts it rests on:
+
+- **keys.json is the WHOLE key set, not a merge.** The app writes its
+  defaults there when the file is missing and reads only that file after,
+  so gen-keys carries the app's own defaults (`DEFAULTS`, copied from
+  `defaults/keys.json` + `keys.macos.json` of 0.1.21) plus ours. A Herdr
+  update that adds a default key does **not** reach a personal keys.json:
+  copy it into `DEFAULTS` and regenerate. The app's own file, if it wrote
+  one, is kept as `keys.json.backup` by `create_symlink`. It polls the
+  file's mtime through the link, so a regenerated keys.json applies at once.
+- **An app binding beats a mod's own key handler** while the mod has focus,
+  so a prefix key the app also binds (`alt-1` on Linux is `space.select`)
+  would run the app's action instead of reaching the popup. keys.json's
+  `mod:sd-prefix` section routes every modified prefix key to the popup as
+  `sd-prefix.key-<chord>`, which arrives through `nextCommand()`; plain
+  characters reach `on_key_down`. Both end in `press()`.
+- A typed character is matched **as typed** (`|`, `H`, `(`), from
+  `key_char`, so a layout's shifted symbols need no table of their own;
+  named keys and chords are `shift-tab`, `alt-g`.
+- Two modes keep the popup open as a bar: **resize** (`prefix+R`;
+  `pane.resize` by 40px, Shift ×3) and **copy** (`prefix+[`). The app ships
+  the primitives and no copy mode: the keyboard cursor IS a one-cell
+  `terminal.select`, `v`/`V` anchor it, `y` is `terminal.copy`, `/` hands
+  over to the app's find bar.
+- **Close your own popup before opening a dialog.** Closing a mod's overlay
+  cancels that mod's tasks, and a dialog opened from a popup that then
+  closes gets no keyboard (it goes back to the pane). So popups (lazygit,
+  scratch shell, getdotfiles, scrollback in `nvim -R`) are started with
+  `hc run --bg --rm --no-parent` (a core terminal that dies with its
+  program), the prefix popup dismisses itself, and only then
+  `openOverlay({kind: "dialog", modal: true, … terminal: address})`. The
+  file picker, which has to wait for fzf, runs as a separate invisible 1×1
+  **window** copy of sd-open for the same reason, and closes itself.
+- Popup commands go through the person's own shell, interactive (`-ic`;
+  `-lic` on macOS, as the app's own terminals do): an app started from the
+  Dock has PATH `/usr/bin:/bin`, so lazygit or fzf from Homebrew would be
+  "not found" without it. A shell that is not sh-like (fish) is replaced by
+  `/bin/sh`.
+- Mods are read at app start: after a change, `prefix+r` (`app.restart`)
+  reloads them, and terminals keep running across it.
+
+**The SD layout.** The app ships layouts that it **replaces on every start**,
+and reads personal ones as they are, so a personal layout is the only place
+a change to the window's tree survives. `herdr-app/sd-layout` (python3, run
+by install.sh) writes `layouts/sd.json` from the app's own `layouts/main.json`
+— the clone the app's "duplicate layout" would make — changed in three
+places: the right panel **shown**, on the Files tab (its Changes tab is
+`prefix+C`, both are the app's own mods); an invisible 0px **sd-nav** block
+in the work column; and **sd-open first among the link handlers**. It is
+written, not linked, because the app writes into a personal layout (it
+enrols link handlers into its root) and main changes from release to
+release, so the repo keeps the recipe rather than a copy. It
+writes nothing until the app has started once (no main.json yet; it says
+so, and install.sh carries on), never overwrites an existing sd.json, and
+`--force` rewrites it after a Herdr update, keeping the old file as
+`sd.json.old-<time>`. Pick it with `Ctrl+Shift+L` (`Cmd+Shift+L`) or
+Settings → Look.
+
+**Alt+hjkl** is the fourth implementation of the seamless navigator (tmux's
+`is_vim`, herdr's `herdr-nav`, Rex's Lua binding). **sd-nav** is a mod with
+commands `left/down/up/right`: when the focused pane's program is `nvim`
+(`panes()` → `program.key`) it sends the key to the terminal
+(`hc keys <terminal> alt+h`), else `pane.go`. A mod's command reaches it
+only where a layout shows a copy of it, so keys.json binds Alt+hjkl to sd-nav
+in **`layout:sd` only**: elsewhere the app's own `alt-hjkl` → `pane.go`
+stays (Linux; on macOS the defaults have no Alt+hjkl, and Option must send
+Alt — the app's `option_as_alt` setting, Alt on US layouts by default).
+nvim's edge handler runs `herdr-app do pane.go --direction …`, the CLI the
+macOS app links at `~/.local/bin/herdr-app`. sd-nav also remembers the
+previous pane, which is the prefix's `;` (`last_pane`): it crosses tabs and
+spaces, and a second press comes back.
+
+**Reading what an agent wrote** — the point of the setup. **sd-open** is a
+link handler: Ctrl-click (Cmd-click) a path in any terminal, `x.sv:120:4`
+included, and it opens in **the nvim already in that tab** at that line,
+which takes focus; with no such nvim, a new nvim split to the right of the
+pane. The first half is `nvim/lua/somya/core/herdr_app.lua`: in an app
+terminal (`$HC_TERMINAL_ID` + `TERM_PROGRAM=herdr`, not inside nvim's own
+`:terminal`) nvim listens on `~/.cache/sd-herdr-app/nvim-<terminal>.sock`,
+and sd-open calls its `open()` through `nvim --server … --remote-expr`
+**on the pane's machine** (`exec`'s `on`), so it works for a remote space
+too. Directories, images, PDFs and archives pass to the app's own opener.
+`prefix+alt+o` (and tmux's `prefix+g f`) is the herdr-nvim plugin's "pick a
+file out of the agent's output": the pane's scrollback (`hc read`) → every
+word that looks like a path and exists on that machine (relative ones and
+git's `a/` `b/` resolved in the pane's folder) → fzf with a bat preview at
+the line, newest first (a numbered menu without fzf) → nvim as above.
+`prefix+e` opens the scrollback itself in `nvim -R`; `prefix+alt+n` an nvim
+split beside the pane; `prefix+alt+g` lazygit in a popup at 90% of the
+window, in the pane's folder, and on its machine.
+
+**Themes** are the five of `## Rex`, as app theme files
+(`{background, foreground, selection, cursor, ansi[16], colors.accent}`),
+generated by the same `rex/gen-themes` from the same palettes (mocha from
+`rex/themes/sd-catppuccin-mocha`, i.e. `ghostty/config`'s colours), so its
+`--check` covers them. They join the app's theme list; `install.sh` sets
+`theme` = `sd-catppuccin-mocha` and `font` = `MesloLGS Nerd Font` in
+`settings.json` **only where the file has none** (jq, else python3, merged
+like Claude Code's settings.json): the app writes that file itself, so it is
+never linked, and a choice made in Settings is never overwritten. A layout
+that sets its own theme (the shipped `terminals`, `win98`) keeps it.
+
+`herdr-app-cs` prints `cheatsheet.txt`; `prefix+alt+c` shows it in the
+popup, `prefix+?` the whole table. No equivalent in the app, so not bound:
+tmux's synchronize-panes, break-pane, pad / watch / sysmon and paste buffers,
+and the TUI's plugins (reviewr, spreader).
 
 ## Rex (`rex/`)
 
@@ -1873,6 +2017,7 @@ rg-cs         # print ripgrep usage cheatsheet
 vim-cs        # print the plain-vim (~/.vimrc) cheatsheet
 herdr-cs      # print the herdr cheatsheet (keys + plugin usage)
 rex-cs        # print the Rex cheatsheet (the tmux/herdr keys, as Rex binds them)
+herdr-app-cs  # print the Herdr app cheatsheet (herdr-app/cheatsheet.txt, generated)
 hdr / hdrl / hdra  # herdr / herdr session list / herdr session attach
 sofle-cs      # print the Sofle keymap (generated ASCII diagram, all layers)
 getdotfiles   # bin/getdotfiles: pull this repo; reports a file left in conflict,

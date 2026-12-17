@@ -1,0 +1,4 @@
+# Herdr writes these editor helpers into every mod folder it loads, and the
+# folders here are linked into ~/.config/herdr-app/mods/.
+gpui-kit.d.ts
+jsconfig.json
