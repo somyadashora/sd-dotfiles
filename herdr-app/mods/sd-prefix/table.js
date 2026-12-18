@@ -60,6 +60,7 @@ export const TABLES = {
     {"key": "alt-8", "label": "Agent 8", "action": {"run": "agent.select", "args": {"index": 8}}, "short": false, "group": "Agents"},
     {"key": "alt-9", "label": "Agent 9", "action": {"run": "agent.select", "args": {"index": 9}}, "short": false, "group": "Agents"},
     {"key": "o", "label": "The agent that needs you (blocked, then done)", "action": {"fn": "attention"}, "short": true, "group": "Agents"},
+    {"key": "A", "label": "Agents board: every agent in four columns (again: back)", "action": {"fn": "board"}, "short": true, "group": "Agents"},
     {"key": "E", "label": "Explorer, nvim-tree keys (again: put away)", "action": {"fn": "explorer"}, "short": true, "group": "Read what agents wrote"},
     {"key": "=", "label": "diff, full size: all changes (again: back)", "action": {"fn": "big", "arg": "diff"}, "short": true, "group": "Read what agents wrote"},
     {"key": "l", "label": "git, full size: graph and commits (again: back)", "action": {"fn": "big", "arg": "git"}, "short": true, "group": "Read what agents wrote"},

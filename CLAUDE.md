@@ -232,7 +232,8 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # removing ~/.config/ghostty/theme.local for every theme; getdotfiles
                                 # failing, with the fix, on a pull that leaves a file in conflict
                                 # or brings a Herdr app mod / theme not linked yet;
-                                # the Herdr app's links, settings.json merge, SD layout (and an
+                                # the Herdr app's links, settings.json merge, SD layout and its
+                                # agents board (and an
                                 # older one brought up to date; Power Tools taken in where
                                 # installed and given back where not; what is not linked
                                 # yet named, with install.sh), its keys matching
@@ -1170,8 +1171,11 @@ panel memory still work); the tab bar wrapped in a row `sd-tab-row` with an
 **sd-bar** block beside it; an invisible 0px **sd-nav** block in the work
 column; **sd-side** before the Spaces block, with Spaces and Agents
 **hidden** (a hidden block's mod does not run, so they cost nothing) and a
-`sidebar` choice option (Settings → Look → Sidebar → "Herdr's") that hides
-sd-side and shows them; **sd-open first among the link handlers**; the pane header's mod
+`sidebar` choice option (Settings → Look → Sidebar → "SD cards" / "Herdr's")
+that hides sd-side and shows them; the terminals block `main` moved into a
+stack **`sd-work`** beside **`sd-board`**, sd-side's agents board, with a
+`board` switch option (Settings → Look → Agents board) whose "off" hides it;
+**sd-open first among the link handlers**; the pane header's mod
 swapped for **sd-pane** at **24px** (main's is 32) and the root's
 `terminal_padding` cut from main's `[6, 18]` to `[6, 4]` — the 18px above
 the text read as a band between header and terminal (the app also centres
@@ -1185,9 +1189,9 @@ panel (the git and diff views replace it; sd-bar hides its button, below),
 spaces-sidebar in the (hidden) Spaces block, a 0px machine-stats
 block in the sidebar column — **not hidden**: a hidden block's mod never
 runs, so the first cut, hidden like Power Tools' own layout has it (their
-status row un-hides it), drew no stats at all — the terminals block `main`
-moved into a stack `sd-work` beside full-size copies of git-panel
-(`sd-git`) and git-diff (`sd-diff`, props `{tab: "sd-diff"}`), sd-bar
+status row un-hides it), drew no stats at all — full-size copies of
+git-panel (`sd-git`) and git-diff (`sd-diff`, props `{tab: "sd-diff"}`)
+in the `sd-work` stack after the board, sd-bar
 widened from 176 to 300px for their buttons, plus their switches (below).
 It is written, not linked, because the app
 writes into a personal layout (it enrols link handlers into its root) and
@@ -1195,7 +1199,7 @@ main changes from release to release, so the repo keeps the recipe rather
 than a copy. It writes nothing until the app has started once (no
 main.json yet; it says so, and install.sh carries on). An existing sd.json
 is **updated, not replaced**: one that lacks any of sd-nav / sd-bar /
-sd-tree / sd-pane / sd-side gains what it lacks (`add_ours` is idempotent), the old
+sd-tree / sd-pane / sd-side / the board gains what it lacks (`add_ours` is idempotent), the old
 file kept as `sd.json.old-<time>`; one that already has them, or that gains
 nothing (a layout with no tab bar to attach to), is left alone, so a second
 install.sh writes nothing. The Power Tools blocks **follow what is
@@ -1209,7 +1213,7 @@ update. Pick it with `Ctrl+Shift+L` (`Cmd+Shift+L`) or Settings → Look.
 linked one by one by `./install.sh` alone, so a `getdotfiles` that brings
 one leaves it out of the app until install.sh runs again — which is how
 sd-side and SD Pastel first reached the Mac: the theme simply was not in the
-list, and Settings → Look → Sidebar showed "SD tree" greyed out. The app's
+list, and Settings → Look → Sidebar showed its SD choice greyed out. The app's
 rule (`missing_mods()` in `src/window.rs`, `required_option_mods()` in
 `src/layout/option_sets.rs`): a layout that **needs** a mod missing from
 `mods/` is left out of its list altogether, and in a layout with option
@@ -1217,7 +1221,8 @@ sets a mod is only needed when its block is not hidden and **no option's
 `set` can hide it**. One an option can hide is optional: the app picks a
 choice that hides it and draws the choices that would show it dimmed and
 unclickable, the row saying "Requires mod: sd-side." So the `sidebar`
-option is what keeps SD listed while sd-side is unlinked; sd-tree, sd-bar,
+option (and `board`, for the board's block) is what keeps SD listed while
+sd-side is unlinked; sd-tree, sd-bar,
 sd-nav and sd-pane (a pane **header** mod always counts as needed) have no
 such option, and an unlinked one of them takes SD out of Settings and
 `Ctrl+Shift+L` without a word. Hence: **a mod added to SD later gets an
@@ -1282,7 +1287,7 @@ left end. Facts it rests on:
   is already starting is dropped.
 
 **Full-size git and diff (sd-bar, Power Tools).** Two more buttons where
-the layout has the `sd-work` stack: **git** (`prefix+l`; the app's
+the `sd-work` stack has the git and diff views: **git** (`prefix+l`; the app's
 `icons/git.svg`) and **diff** (`prefix+=`; git-diff's `split.svg`). Each
 `layout.select`s its child of the stack over the terminals, and again
 selects `main`; nvim's and lazygit's buttons select `main` too, and from a
@@ -1391,31 +1396,62 @@ terminal into the pane (`shared("sd-bar.shown")`), the header describes that
 one. Herdr's `sheet-pane` (Apache-2.0) is what it follows for colours on a
 program's own background.
 
-**The sidebar (sd-side)** is one tree in place of Herdr's two lists (Spaces,
-then Agents), after [herdr-nightglass](https://github.com/PickleHik3/herdr-nightglass)
-(MIT): machines (a header only when there is more than one), their spaces,
-each space's tabs, the panes of a tab with more than one, the agents where
-they run. Guides are nvim-tree's markers drawn as 1px lines in 14px
-columns (fixed row heights, so they meet), not box-drawing text, which
-would need a mono font. Spaces are LCARS-style slabs after
-[jkuepker/herdr-layouts](https://github.com/jkuepker/herdr-layouts) (MIT):
-the shown one filled with its colour, the others a filled chip; colours
-are Herdr's own `shared("space.colors")` (the space menu's picker), else
-one by position from ansi 5/4/6/2/3 — never red, which is "needs you". A
-line on top names the agent that needs you (then the one that is done) and
-goes there on click; otherwise "All clear · N working · M idle". Unfolded:
-the shown space, one with an agent blocked or done, the active tab, a tab
-with an agent; a chevron click overrides and is kept in localStorage. A
-one-pane tab is one row, named by its pane when nobody named it (its
-position is already on the chip). Settled tabs are left out, unless an
-agent there needs you. Right-click opens the app's own menus (sheet-side's
-space popup, the `menu` mod's tab / pane), so rename, colour and close
-are Herdr's. It calls `setAgentOrder` with the tree's order (only when it
-changes), so `prefix+a` walks agents top to bottom. Machine stats come
-from Power Tools' machine-stats (`shared("machine-stats")`, figures older
-than 3 min ignored) as bars for the focused space's machine; nothing is
-read here, and the only timer is a 30s redraw for the ages. Under 120px
-wide (the sidebar button's rail) it is a column of space chips.
+**The sidebar (sd-side)** is soft cards in place of Herdr's two lists
+(Spaces, then Agents), after the sidebar of
+[herdr-nightglass](https://github.com/PickleHik3/herdr-nightglass) (MIT): a
+card per machine (tinted in its colour: this computer the accent, others
+ansi 4/6/2/3/5), in it a **capsule** per space — a band with an initial chip
+in the space's colour (Herdr's own `shared("space.colors")`, else ansi
+5/4/6/2/3; never red, which is "needs you"), the name and branch — then a
+**row per terminal**: status mark, title, how long in that state (agents
+only), and its `t`-chip, the address `hc` takes. A tab with more than one
+pane is one box, "N panes" on top; a tab with no terminal (a mod's) is one
+row with its name. The focused row is filled with its space's colour, a
+waiting one red, and both get a second line: what it asks (read by the
+board, below), else its folder and branch. A capsule goes red while an
+agent in it waits, green when one has finished. On top, one line names the
+agent that has waited longest (then the latest done) and goes there on
+click, else "All clear" with the counts; it ends with the **board button**
+and a red count of who waits. With more than one machine, tiles (All, then
+each, three a row) pick which cards show. Hover: × closes a row (Herdr's
+`pane.close`), + and × on a band are a new tab and closing the space (which
+Herdr asks about first); a chevron folds a capsule (kept in localStorage).
+Right-click opens the app's own menus (sheet-side's space popup, the `menu`
+mod's tab menu, in a split box the pane menu), so rename, colour and close
+are Herdr's. Settled tabs are left out, unless an agent there needs you
+("N tabs put away"). It calls `setAgentOrder` with the cards' order (only
+when it changes), so `prefix+a` walks agents top to bottom. Clicking a row
+or a band also brings the terminals back over the board or a git view. Time
+in a state is the agent's `since`, else the core's `status_ms`, else the
+tab's `changed_at`, else when the mod first saw it so. Marks are static but
+for a waiting one, which pulses for its first 10 s only (a loop redraws the
+whole window). Machine stats come from Power Tools' machine-stats
+(`shared("machine-stats")`, figures older than 3 min ignored) as bars in a
+card at the bottom, for the picked machine or the focused space's; nothing
+is read here, and the only timer is a 30s redraw for the ages. Under 120px
+wide (the sidebar button's rail) it is the board button over a column of
+space chips. Data, colours and marks are `lib.js`, shared with the board.
+
+**The agents board** is sd-side again, `props {role: "board"}`, in the
+`sd-board` block of the `sd-work` stack, after nightglass's board (itself
+after jkuepker/herdr-layouts', MIT): every agent on every machine in four
+columns — **Needs you** (longest waiting first), **Working**, **Done**,
+**Idle** (latest change first) — over the terminals. The sidebar's board
+button and `prefix+A` (sd-prefix's `board`) show it and take it away;
+opening a card, the Terminals button, or focus moving to another pane
+(sd-bar's `follow()`, as for the git views) bring the terminals back. A card:
+a bar in its column's colour, machine (with more than one) and space, how
+long, the title, for a waiting one an "ASKS YOU" box, `branch · folder`,
+Answer / Open (`agent.focus`), Dismiss for a finished one (into Idle until
+it finishes again; `shared("sd-side.dismissed")`, so every copy agrees),
+the program's icon and `t`-chip. The question is the lowest line of the
+agent's screen that ends in "?", read with `hc read` for at most 8 waiting
+agents every 5s, **only while the board is on screen and the window
+visible**, into `shared("sd-side.questions")`, which the sidebar's rows
+quote too. Chips filter by machine when more than one has agents. Settings
+→ Look → Agents board (`board`, a switch whose "off" `set` hides the block)
+turns it off; that option is also what keeps SD listed without sd-side,
+as `sidebar` is (see **A missing mod**).
 
 **Herdr Power Tools** ([stefanoginella/herdr-powertools](https://github.com/stefanoginella/herdr-powertools),
 Apache-2.0): four of its mods. **git-panel** (commit graph, branches,
@@ -1471,19 +1507,28 @@ reading the change and re-making the patch. Facts it rests on:
 (`{background, foreground, selection, cursor, ansi[16], colors.accent}`),
 generated by the same `rex/gen-themes` from the same palettes (mocha from
 `rex/themes/sd-catppuccin-mocha`, i.e. `ghostty/config`'s colours), so its
-`--check` covers them. A sixth is the app's alone: **SD Pastel**
-(`sd-pastel`, `APP_SCHEMES` in gen-themes), bright pastels FILLED into the
-window after the LCARS layout of jkuepker/herdr-layouts — the sidebar and
+`--check` covers them. Two more are the app's alone. **SD Monokai
+Catppuccin** (`sd-monokai-catppuccin`) is nvim's default scheme
+(`nvim/colors/sd-monokai-catppuccin.lua`) as an app theme: its terminal
+colours follow Monokai Pro's structure (ansi 4 is the orange slot, peach
+here; 5 the purple, mauve; 6 the cyan, sky) over Catppuccin Mocha on nvim's
+darker `#13131d`, and its panels are the scheme's own darks — chrome
+`#0d0d15` (nvim's dark1), canvas `#08080c` — with cards raised to nvim's
+CursorLine `#232433`, so the sidebar's soft cards sit a step above the
+chrome as nvim's floats do; mauve accent, peach `solid`, states sky /
+red / green / overlay2. **SD Pastel** (`sd-pastel`) is bright pastels
+FILLED into the window after the LCARS layout of jkuepker/herdr-layouts — the sidebar and
 bars a violet slate (`chrome` #3a3556) rather than near-black, a pastel
 orange accent with dark text on it, the states as LCARS colours them
 (working blue, needs-you red, done gold, idle violet). An app theme's
 `colors` can set ANY resolved token (herdr-app `src/settings.rs`
 `resolve()`: chrome, canvas, surface, popover, raised, hover, selected,
 border, input, foreground, muted, dim, accent, accent_foreground, solid,
-solid_foreground, ring and the four states), so it sets them all, and
+solid_foreground, ring and the four states), so these two (`APP_SCHEMES`
+in gen-themes) set them all, and
 `--check` holds them to floors on the chrome too (text 7:1, muted 4.5,
 dim 3, states 3, dark text on the accent and on each of ansi 1-6 7:1,
-which is what sd-side's filled slabs need). They join the app's theme list; `install.sh` sets
+which is what sd-side's filled chips and rows need). They join the app's theme list; `install.sh` sets
 `theme` = `sd-catppuccin-mocha` and `font` = `MesloLGS Nerd Font` in
 `settings.json` **only where the file has none** (jq, else python3, merged
 like Claude Code's settings.json): the app writes that file itself, so it is

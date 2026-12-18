@@ -25,7 +25,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import {
-  agents, appHome, checking, closeOverlay, exec, focused, hc, home, layout, nextCommand,
+  agents, appHome, checking, closeOverlay, exec, focused, hc, home, layout, layoutOptions, nextCommand,
   notify, openOverlay, panes, props, run, spaces, terminalRows, theme, writeTextFile,
 } from "herdr";
 import { TABLES } from "./table.js";
@@ -466,6 +466,20 @@ const FNS = {
     const a = blocked[0] ?? done[0];
     if (a) run("agent.focus", { terminal: a.address });
     else notify({ title: "No agent needs you", body: "Nothing is blocked or newly done.", level: "info" });
+  },
+
+  // The agents board (sd-side, SD layout): over the terminals, or back.
+  board(self) {
+    self.dismiss();
+    const root = layout();
+    const stack = findNode(root, "sd-work");
+    if (!stack || !findNode(root, "sd-board")) {
+      notify({ title: "No agents board here", body: "It is in the SD layout: switch with Ctrl+Shift+L (Cmd+Shift+L on a Mac).", level: "info" });
+    } else if (layoutOptions()?.board === false) {
+      notify({ title: "The agents board is off", body: "Settings > Look > Agents board turns it on.", level: "info" });
+    } else {
+      run("layout.select", { stack: "sd-work", child: stack.active === "sd-board" ? "main" : "sd-board" });
+    }
   },
 
   worktree(self) {

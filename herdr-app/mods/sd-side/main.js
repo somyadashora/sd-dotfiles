@@ -1,413 +1,402 @@
-// sd-side — the SD layout's sidebar list: every machine, its spaces, each
-// space's tabs and the panes in them, as ONE indented tree, with the agents
-// in it where they run. After herdr-nightglass (PickleHik3, MIT): one list
-// instead of Herdr's two (Spaces, then Agents), a line on top that says what
-// needs you, machine stats at the bottom; and after the LCARS layout of
-// jkuepker/herdr-layouts (MIT): each space a slab FILLED with its colour, the
-// shown one in full, the rest a filled chip. The guides are nvim-tree's
-// indent markers (`│ ├ └`), drawn as lines so they meet whatever the font.
+// sd-side — the SD layout's sidebar, and (props {role: "board"}) its agents
+// board. Soft cards after herdr-nightglass (PickleHik3, MIT), in place of
+// Herdr's two lists (Spaces, then Agents):
 //
-//   machine                    only when there is more than one
-//   ├ ■ space    ⑂ branch  ●   click: show it · chevron: fold · right: its menu
-//   │ ├ 1 tab        3 panes   click: show it · right: rename / close
-//   │ │ ├ ● claude  Fix the …  12m   click: focus that pane · right: its menu
-//   │ │ └ zsh       ~/src
-//   │ └ 2 tab · nvim           a tab with one pane is one row
+//   [✓ All clear        2 working · 1 idle  ▦]   what needs you; ▦ the board
+//   [ This computer ][ vps ][ All ]             tiles, with more than one machine
+//   ╭ ▣ This computer        1 waiting · 2 working  + ╮   a card per machine
+//   │ ╭ S sd-dotfiles                  ⑂ main ╮      │   a capsule per space
+//   │ │ ■ Fix the parser          12m  t7      │      │   a row per terminal
+//   │ │ ╭ ⊟ 2 panes ──────────────────╮        │      │   a split tab, boxed
+//   │ │ │ ● claude  Write tests   3m  t8│      │      │
+//   │ │ │ ○ ~/src                    t9│      │      │
+//   │ ╰──────────────────────────────────╯      │
+//   │   + New space                                │
+//   ╰──────────────────────────────────────────────╯
+//   [ CPU ▬▬▬▬──── 37%  Memory ▬▬▬▬▬▬── 72% ]  machine-stats, when it runs
 //
-// What is unfolded: the shown space, a space with an agent that needs you or
-// has finished, the active tab and a tab with an agent in it; a click on a
-// chevron overrides that and is kept (localStorage). Tabs put away
-// (tab.settle) are left out unless an agent there needs you.
+// A row: click shows that terminal (and the terminals, from the board or a
+// git view), right-click Herdr's tab menu (in a split, the pane menu), hover
+// its close button. A capsule's band: click shows the space, right-click its
+// menu, hover + (new tab) and × (close; Herdr asks first). The focused row is
+// filled with its space's colour; a waiting one is red until you answer it.
+// Tabs put away (tab.settle) are left out unless an agent there needs you.
+//
+// The board (board.js) is the same mod in a second block, a child of the
+// work area's stack: every agent in four columns. The ▦ button and Ctrl+b A
+// show it over the terminals and take it away again.
 //
 // agent.next / agent.prev walk the agents in this order (setAgentOrder).
 // Machine stats come from Herdr Power Tools' machine-stats (shared
-// "machine-stats"), when it runs: nothing is read here.
-//
-// Narrower than 120 px (the sidebar button's rail) it is a column of space
-// chips. Data is the app's own (spaces(), panes(), agents()): no exec, no
-// timer but a 30 s redraw for the ages.
+// "machine-stats"), when it runs: nothing is read here. Narrower than 120 px
+// (the sidebar button's rail) it is a column of space chips. Data is the
+// app's own; the only timer is a 30 s redraw for the ages.
 
-import { View, div, svg, image } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, focused, machines, openOverlay, panes, run, setAgentOrder, shared, spaces, theme } from "herdr";
+import { checking, focused, openOverlay, props, run, setAgentOrder, shared, theme } from "herdr";
+import {
+  ALL, ICON, LOCAL, OWN, PULSE_MS, STALE_MS, activeView, alpha, boardEnabled, boardShown, countText, counts, dur,
+  icon, inkOn, mArg, machineColor, mark, mono, openRow, questionOf, readQuestions, showBoard, showTerminals, snapshot,
+  spaceColor, windowHidden,
+} from "./lib.js";
+import { renderBoard } from "./board.js";
 
-const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
-const G = 14;            // one indent column
-const H = { machine: 28, space: 32, tab: 26, pane: 24 };
-const RAIL = 120;        // narrower than this: chips only
-const STALE_MS = 3 * 60 * 1000;
-const FOLDS = "folds";   // localStorage: "s:<space>" / "t:<tab>" / "m:<machine>" -> folded
+const RAIL = 120;
+const FOLDS = "folds";   // localStorage: "s:<space>" -> folded
+const OPEN = "open";     // localStorage: the machine tile picked, or ALL
+const stop = (_e, cx) => cx.stop_propagation();
 
-// Space colours as Herdr's own sidebar stores them (shared "space.colors":
-// a theme token such as "ansi6", or #rrggbb); else one by position. No red:
-// red is "needs you".
-const CYCLE = ["ansi5", "ansi4", "ansi6", "ansi2", "ansi3"];
-const URGENCY = { blocked: 4, done: 3, working: 2, idle: 1 };
-
-const hex6 = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
-function luminance(c) {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255)
-    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-// Text on a filled colour: near-black or white, whichever reads better.
-const inkOn = (fill) => (hex6(fill) && (luminance(fill) + 0.05) / 0.05 >= 1.05 / (luminance(fill) + 0.05) ? "#1b1724" : "#ffffff");
-// #rrggbb at an opacity; anything else as it is.
-const alpha = (c, a) => (hex6(c) ? c + Math.round(a * 255).toString(16).padStart(2, "0") : c);
-
-function age(ms) {
-  if (ms == null || !Number.isFinite(ms) || ms < 0) return "";
-  const m = Math.floor(ms / 60000);
-  if (m < 1) return "now";
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
-}
-
-const base = (path) => {
-  if (!path) return "";
-  const p = String(path).replace(/\/+$/, "");
-  return p === "" ? "/" : p.split("/").pop() || p;
-};
-
-function folds() {
+function stored(key, fallback) {
   try {
-    const v = JSON.parse(localStorage.getItem(FOLDS) ?? "{}");
-    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    const v = JSON.parse(localStorage.getItem(key) ?? "null");
+    return v ?? fallback;
   } catch {
-    return {};
+    return fallback;
   }
-}
-
-function icon(program, size, t) {
-  if (!program?.icon) return null;
-  return program.tint ? svg(program.icon).size(size).flex_none().text_color(t.muted) : image(program.icon).size(size).flex_none();
-}
-
-// The status marks: needs you a red square that pulses, working the app's
-// spinner, done a gold dot, idle a ring, nothing an empty slot.
-function mark(t, status) {
-  const slot = h_flex().w(14).flex_none().items_center().justify_center();
-  if (status === "blocked") return slot.child(div().size(7).rounded(2).bg(t.blocked).loop("opacity", { from: 0.35, to: 1, period: 900 }));
-  if (status === "working") return slot.child(svg(ICON("spinner")).size(12).text_color(t.working).spin(900));
-  if (status === "done") return slot.child(div().size(7).rounded_full().bg(t.done));
-  if (status === "idle") return slot.child(div().size(7).rounded_full().border(1.5).border_color(t.idle ?? t.dim));
-  return slot;
-}
-
-function top(a, b) {
-  return (URGENCY[b] ?? 0) > (URGENCY[a] ?? 0) ? b : a;
 }
 
 export default class SdSide extends View {
-  init(_props, cx) {
+  init(p, cx) {
+    this.role = (p ?? props())?.role === "board" ? "board" : "side";
     this.scroll = ScrollHandle.new();
     this.width = 268;
-    this.folds = folds();
+    this.folds = stored(FOLDS, {});
+    this.open = stored(OPEN, ALL);
     this.order = "";
+    this.hover = null;
+    this.pulseAt = 0;
     if (checking()) return;
     cx.timer.every(30000, (cx) => cx.notify());
+    // The board reads what waiting agents ask, while it is on screen.
+    this.readAt = 0;
+    if (this.role === "board") cx.timer.every(5000, (cx) => this.ask(cx, snapshot()));
   }
 
-  fold(key, folded, cx) {
-    this.folds = { ...folds(), [key]: folded };
+  ask(cx, snap) {
+    if (checking() || !boardShown() || windowHidden() || Date.now() - this.readAt < 4500) return;
+    this.readAt = Date.now();
+    readQuestions(cx, snap);
+  }
+
+  fold(id, folded, cx) {
+    this.folds = { ...stored(FOLDS, {}), [`s:${id}`]: folded };
     localStorage.setItem(FOLDS, JSON.stringify(this.folds));
     cx.notify();
   }
 
-  // Folded: as the person last chose, else by what is in it.
-  folded(key, auto) {
-    const v = this.folds[key];
-    return typeof v === "boolean" ? v : auto;
+  pick(key, cx) {
+    this.open = key;
+    localStorage.setItem(OPEN, JSON.stringify(key));
+    cx.notify();
   }
 
-  colorOf(t, s, i) {
-    const chosen = (shared("space.colors") ?? {})[s.id];
-    const c = hex6(chosen) ? chosen : t[chosen] ?? t[CYCLE[i % CYCLE.length]] ?? t.accent;
-    return hex6(c) ? c : t.accent;
+  hovered(id, on, cx) {
+    const next = on ? id : this.hover === id ? null : this.hover;
+    if (next !== this.hover) {
+      this.hover = next;
+      cx.notify();
+    }
   }
 
-  // The tree, flattened into rows, each with the guides it draws: for every
-  // ancestor whether its line goes on, then the row's own connector.
-  rows(t) {
-    const sp = spaces();
-    const ps = panes();
-    const byAgent = new Map(agents().map((a) => [a.pane, a]));
-    const ms = machines();
-    const keys = [...new Set([null, ...ms.map((m) => m.name ?? null), ...sp.map((s) => s.machine ?? null)])];
-    const groups = keys.map((m) => ({ m, spaces: sp.filter((s) => (s.machine ?? null) === m) }))
-      .filter((g) => g.spaces.length > 0 || (g.m !== null && ms.some((x) => x.name === g.m)));
-    const headers = groups.length > 1;
-    const out = [];
-    const order = [];
-    groups.forEach((g, gi) => {
-      const state = ms.find((x) => (x.name ?? null) === g.m)?.layout ?? "ready";
-      const mguides = headers ? [gi < groups.length - 1] : [];
-      const mFolded = headers && this.folded(`m:${g.m ?? ""}`, false);
-      if (headers) out.push({ kind: "machine", m: g.m, state, spaces: g.spaces, folded: mFolded, guides: [], last: gi === groups.length - 1 });
-      if (mFolded) return;
-      g.spaces.forEach((s, si) => {
-        const color = this.colorOf(t, s, sp.indexOf(s));
-        const sLast = si === g.spaces.length - 1;
-        const tabs = s.tabs.filter((c) => !c.settled || c.status === "blocked" || c.active);
-        const put = s.tabs.length - tabs.length;
-        const sFolded = this.folded(`s:${s.id}`, !(s.active || s.status === "blocked" || s.status === "done"));
-        out.push({ kind: "space", s, color, folded: sFolded, guides: mguides, last: sLast, depth: headers ? 1 : 0, put });
-        const inSpace = ps.filter((p) => s.tabs.some((c) => c.id === p.tab));
-        // The agent order follows the tree, folded or not.
-        for (const c of s.tabs) for (const p of inSpace) if (p.tab === c.id && p.status && p.terminal) order.push(p.terminal);
-        if (sFolded) return;
-        const sguides = [...mguides, !sLast];
-        tabs.forEach((c, ci) => {
-          const cLast = ci === tabs.length - 1 && put === 0;
-          const own = inSpace.filter((p) => p.tab === c.id);
-          const tFolded = own.length > 1 && this.folded(`t:${c.id}`, !(c.active || own.some((p) => p.status)));
-          out.push({ kind: "tab", s, c, own, color, folded: tFolded, guides: sguides, last: cLast, agent: own.length === 1 ? byAgent.get(own[0].pane) : null });
-          if (own.length < 2 || tFolded) return;
-          const tguides = [...sguides, !cLast];
-          own.forEach((p, pi) => out.push({ kind: "pane", s, c, p, agent: byAgent.get(p.pane), guides: tguides, last: pi === own.length - 1 }));
-        });
-        if (put > 0) out.push({ kind: "put", s, n: put, guides: sguides, last: true });
-      });
+  // A waiting mark pulses for its first PULSE_MS: redraw once when that ends.
+  pulse(snap, cx) {
+    const young = snap.agents.filter((r) => r.kind === "waiting" && r.ms < PULSE_MS);
+    if (!young.length || checking()) return;
+    const at = snap.now + PULSE_MS - Math.min(...young.map((r) => r.ms));
+    if (at <= this.pulseAt) return;
+    this.pulseAt = at;
+    cx.spawn(async (cx) => {
+      await cx.sleep(Math.max(0, at - Date.now()) + 50);
+      cx.notify();
     });
-    const joined = order.join("\n");
-    if (joined !== this.order && !checking()) {
-      this.order = joined;
-      setAgentOrder(order);
+  }
+
+  // ---- parts ----
+
+  boardButton(t, snap) {
+    if (!boardEnabled()) return null;
+    const on = boardShown();
+    const n = snap.attention.filter((r) => r.kind === "waiting").length;
+    return h_flex().id("sd-side-board").min_w(26).h(24).flex_none().gap(5).px(n ? 6 : 0).justify_center().items_center().rounded(7)
+      .bg(on ? t.raised : alpha(t.foreground, 0)).when(on, (el) => el.shadow_sm())
+      .cursor_pointer().hover((s) => s.bg(on ? t.raised : t.hover))
+      .tooltip(on ? "Back to the terminals (Ctrl+b A)" : "Every agent on one board (Ctrl+b A)")
+      .on_mouse_down("left", stop)
+      .on_click((_e, cx) => { cx.stop_propagation(); if (on) showTerminals(); else showBoard(); cx.notify(); })
+      .child(svg(OWN("board")).size(13).flex_none().text_color(on ? t.foreground : t.muted))
+      .when(n > 0, (el) => el.child(div().px(5).rounded(5).bg(t.blocked).font_family(mono()).text_size(10.5)
+        .text_color(inkOn(t.blocked)).child(String(n))));
+  }
+
+  // What needs you, on any machine: calm, with the counts; else the agent
+  // that has waited longest (then the latest done), "+N" for the others.
+  attention(t, snap) {
+    const board = this.boardButton(t, snap);
+    const base = h_flex().id("sd-side-attention").w_full().h(32).flex_none().gap(8).items_center().rounded(10).text_size(12)
+      .on_mouse_down("left", stop);
+    const att = snap.attention;
+    if (!att.length) {
+      const c = countText(counts(snap));
+      return base.pl(10).pr(board ? 4 : 10).bg(t.raised).border(1).border_color(t.border)
+        .child(svg(ICON("circle-check")).size(14).flex_none().text_color(t.done))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(snap.agents.length ? "All clear" : "No agents"))
+        .when(Boolean(c) && this.width >= 232, (el) => el.child(div().flex_none().font_family(mono()).text_size(10.5).text_color(t.muted).child(c)))
+        .when(Boolean(board), (el) => el.child(board));
     }
-    return { out, headers, sp };
+    const r = att[0], more = att.length - 1, waiting = r.kind === "waiting";
+    const tint = waiting ? t.blocked : t.done;
+    return base.pl(10).pr(board ? 4 : 8).bg(alpha(tint, waiting ? 0.16 : 0.12)).border(1).border_color(alpha(tint, waiting ? 0.45 : 0.35))
+      .cursor_pointer().hover((s) => s.bg(alpha(tint, waiting ? 0.24 : 0.18)))
+      .tooltip([r.title, `${waiting ? "Waiting on you" : "Finished"} · ${r.machineName} › ${r.spaceName}`,
+        questionOf(r.address) ?? r.report ?? "", more > 0 ? `${more} more` : ""].filter(Boolean).join("\n"))
+      .on_click(() => openRow(r))
+      .child(mark(t, r.kind, r.ms))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(r.title))
+      .child(div().flex_none().px(6).py(1).rounded(5).bg(tint).font_family(mono()).text_size(10.5).text_color(inkOn(tint)).child(r.short))
+      .when(more > 0, (el) => el.child(div().flex_none().font_family(mono()).text_size(10.5).text_color(t.muted).child(`+${more}`)))
+      .when(Boolean(board), (el) => el.child(board));
   }
 
-  // nvim-tree's markers as lines: a column per ancestor (a line when it goes
-  // on below), then this row's ├ or └.
-  guides(t, r, h) {
-    const line = alpha(t.dim, 0.55);
-    const cols = r.guides.map((on) => div().w(G).h(h).flex_none().relative()
-      .when(on, (el) => el.child(div().absolute().left(6).top(0).w(1).h(h).bg(line))));
-    if (r.kind === "machine") return cols;
-    const own = div().w(G).h(h).flex_none().relative()
-      .child(div().absolute().left(6).top(0).w(1).h(r.last ? h / 2 : h).bg(line))
-      .child(div().absolute().left(6).top(h / 2).w(G - 7).h(1).bg(line));
-    return [...cols, own];
+  glyph(t, key, color, size) {
+    return h_flex().size(size).flex_none().rounded(Math.round(size * 0.3)).justify_center().items_center().bg(alpha(color, 0.18))
+      .child(svg(ICON(key === LOCAL ? "monitor" : "server")).size(Math.round(size * 0.6)).text_color(color));
   }
 
-  chevron(t, key, folded, size = 11) {
-    return div().id(`fold-${key}`).w(14).h(18).flex_none().flex().items_center().justify_center().rounded(4)
-      .text_color(t.dim).hover((s) => s.text_color(t.foreground).bg(t.hover)).cursor_pointer()
-      .on_click((_e, cx) => { cx.stop_propagation(); this.fold(key, !folded, cx); })
-      .child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(size));
+  light(t, kind) {
+    const c = kind === "waiting" ? t.blocked : kind === "done" ? t.done : kind === "working" ? t.working : t.dim;
+    return div().absolute().top(6).right(6).size(6).rounded(3).bg(c);
   }
 
-  attention(t) {
-    const all = agents();
-    const blocked = all.filter((a) => a.status === "blocked").sort((a, b) => (a.since ?? 0) - (b.since ?? 0));
-    const done = all.filter((a) => a.status === "done").sort((a, b) => (b.since ?? 0) - (a.since ?? 0));
-    const working = all.filter((a) => a.status === "working").length;
-    const idle = all.filter((a) => a.status === "idle").length;
-    const lead = blocked[0] ?? done[0] ?? null;
-    const row = h_flex().id("sd-side-attention").h(32).mx(8).mb(4).px(8).gap(7).flex_none().items_center().rounded(8).text_size(12);
-    if (!lead) {
-      return row.bg(t.hover).text_color(t.muted)
-        .child(svg(ICON("circle-check")).size(13).text_color(t.done).flex_none())
-        .child(div().flex_1().min_w(0).truncate().child(all.length ? "All clear" : "No agents"))
-        .when(working + idle > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim)
-          .child([working && `${working} working`, idle && `${idle} idle`].filter(Boolean).join(" · "))));
-    }
-    const red = lead.status === "blocked";
-    const more = blocked.length + done.length - 1;
-    const tone = red ? t.blocked : t.done;
-    return row.bg(alpha(tone, 0.2)).text_color(t.foreground).cursor_pointer()
-      .hover((s) => s.bg(alpha(tone, 0.3)))
-      .tooltip(`${red ? "Needs you" : "Done"}: ${lead.space_name} · ${lead.tab_name}`)
-      .on_click(() => run("pane.focus", { pane: lead.pane }))
-      .child(mark(t, lead.status))
-      .child(div().flex_none().font_semibold().text_color(tone).child(red ? "Needs you" : "Done"))
-      .child(div().flex_1().min_w(0).truncate().child(lead.title || lead.program?.name || lead.tab_name))
-      .when(more > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`+${more}`)));
+  // With more than one machine: All, then each machine; a click picks what
+  // the cards below show. At most three a row.
+  tiles(t, snap, keys) {
+    if (snap.machines.length < 2) return null;
+    const tile = (key, name, color, light, tip) => {
+      const on = this.open === key;
+      return v_flex().id(`sd-tile-${key}`).flex_1().min_w(0).h(52).relative().items_center().justify_center().gap(4).px(6).rounded(10)
+        .bg(on ? t.raised : alpha(t.raised, 0.5)).border(1).border_color(on ? alpha(color, 0.55) : t.border)
+        .when(on, (el) => el.shadow_sm()).cursor_pointer().hover((s) => s.bg(t.raised)).tooltip(tip)
+        .on_click((_e, cx) => this.pick(key, cx))
+        .child(key === ALL
+          ? h_flex().size(24).flex_none().rounded(7).justify_center().items_center().bg(alpha(t.foreground, 0.1))
+            .child(svg(ICON("layers")).size(14).text_color(t.foreground))
+          : this.glyph(t, key, color, 24))
+        .child(div().max_w_full().truncate().text_size(11).when(on, (el) => el.font_semibold()).text_color(on ? t.foreground : t.muted).child(name))
+        .when(Boolean(light), (el) => el.child(this.light(t, light)));
+    };
+    const all = snap.machines.find((m) => m.light === "waiting")?.light ?? snap.machines.find((m) => m.light)?.light ?? null;
+    const list = [tile(ALL, "All", t.foreground, all, "Every machine"),
+      ...snap.machines.map((m) => tile(m.key, m.name, machineColor(t, m.key, keys), m.light, `${m.name} · ${countText(m.count) || "no agents"}`))];
+    const per = Math.ceil(list.length / Math.ceil(list.length / 3));
+    const rows = [];
+    for (let i = 0; i < list.length; i += per) rows.push(h_flex().w_full().flex_none().gap(4).children(list.slice(i, i + per)));
+    return v_flex().w_full().flex_none().gap(4).children(rows);
   }
 
-  machineRow(t, r) {
-    const here = r.m === null;
-    const status = r.spaces.reduce((a, s) => top(a, s.status), null);
-    const light = r.state === "ready" ? t.done : r.state === "loading" ? t.dim : t.blocked;
-    return h_flex().id(`sd-m-${r.m ?? ""}`).h(H.machine).pl(4).pr(8).gap(5).flex_none().items_center()
-      .text_size(11).font_semibold().text_color(t.muted).hover((s) => s.bg(t.hover)).rounded(6)
-      .on_click((_e, cx) => this.fold(`m:${r.m ?? ""}`, !r.folded, cx))
-      .child(this.chevron(t, `m:${r.m ?? ""}`, r.folded, 10))
-      .child(svg(ICON(here ? "monitor" : "server")).size(13).flex_none().text_color(t.accent))
-      .child(div().flex_1().min_w(0).truncate().child((here ? "This computer" : r.m).toUpperCase()))
-      .when(r.state !== "ready", (el) => el.child(div().flex_none().text_size(10).text_color(light).child(r.state)))
-      .child(mark(t, status))
-      .child(div().id(`sd-new-${r.m ?? ""}`).size(18).flex_none().flex().items_center().justify_center().rounded(4)
-        .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
-        .tooltip("New space here").on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: r.m ?? "" }); })
-        .child(svg(ICON("plus")).size(12)));
-  }
-
-  // A slab: the shown space filled with its colour, the others a filled chip.
-  spaceRow(t, r) {
-    const { s, color } = r;
-    const on = s.active;
+  // A terminal: mark, title, how long, its t-chip (× on hover). The focused
+  // and the waiting one get a second line: what it asks, else where it is.
+  row(t, r, color, inSplit) {
+    const id = `sd-row-${r.address}`;
+    const hover = this.hover === id;
+    const waiting = r.kind === "waiting";
+    const on = r.focused;
     const ink = on ? inkOn(color) : t.foreground;
-    const sub = on ? alpha(ink, 0.7) : t.dim;
-    const tabs = s.tabs.length;
-    return h_flex().id(`sd-s-${s.id}`).h(H.space).flex_none().items_center()
-      .children(this.guides(t, r, H.space))
-      .child(h_flex().id(`sd-sb-${s.id}`).h(28).flex_1().min_w(0).pl(2).pr(6).gap(6).items_center().rounded(7)
-        .when(on, (el) => el.bg(color))
-        .when(!on, (el) => el.hover((st) => st.bg(t.hover)))
-        .when(s.status === "blocked" && !on, (el) => el.bg(alpha(t.blocked, 0.16)))
-        .cursor_pointer().text_color(ink)
+    const sub = on ? alpha(ink, 0.72) : t.muted;
+    const now = waiting ? questionOf(r.address) ?? r.report ?? r.cwd : [r.cwd, r.branch].filter(Boolean).join(" · ");
+    const second = Boolean(now) && (on || waiting);
+    return v_flex().id(id).w_full().min_w(0).h(second ? 44 : 30).flex_none().justify_center().pl(8).pr(5).rounded(7)
+      .bg(on ? color : waiting ? alpha(t.blocked, 0.2) : alpha(t.foreground, 0)).when(on, (el) => el.shadow_sm())
+      .cursor_pointer().hover((s) => s.bg(on ? color : waiting ? alpha(t.blocked, 0.28) : t.hover))
+      .when(!second && Boolean(r.cwd), (el) => el.tooltip([r.cwd, r.branch && `⑂ ${r.branch}`].filter(Boolean).join("  ")))
+      .on_hover((h, cx) => this.hovered(id, h, cx))
+      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); openRow(r); })
+      .on_mouse_down("right", (_e, cx) => {
+        cx.stop_propagation();
+        openOverlay(inSplit
+          ? { mod: "menu", kind: "popup", width: 200, props: { tab: "pane", target: { pane: r.pane, terminal: r.address } } }
+          : { mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: r.tab, space: r.space } } });
+      })
+      .child(h_flex().w_full().h(20).gap(8).items_center()
+        .child(mark(t, r.kind, r.ms))
+        .when(!r.agent && Boolean(icon(r.program, 12, sub)) && !r.program?.shell, (el) => el.child(icon(r.program, 12, sub)))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(ink).when(on, (el) => el.font_semibold()).child(r.title))
+        .when(r.agent && r.kind !== "offline", (el) => el.child(div().flex_none().font_family(mono()).text_size(10.5).text_color(sub).child(dur(r.ms))))
+        .child(hover && r.kind !== "offline"
+          ? h_flex().id(`${id}-x`).size(18).flex_none().justify_center().items_center().rounded(5)
+            .bg(on ? alpha(ink, 0.15) : t.raised).hover((s) => s.bg(alpha(t.blocked, 0.3))).tooltip("Close terminal")
+            .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("pane.close", { pane: r.pane }); })
+            .child(svg(ICON("x")).size(11).text_color(ink))
+          : h_flex().h(18).flex_none().px(6).rounded(5).items_center().font_family(mono()).text_size(10.5)
+            .bg(on ? alpha(ink, 0.15) : t.raised).text_color(sub).child(r.short)))
+      .when(second, (el) => el.child(div().pl(20).w_full().min_w(0).h(16).overflow_hidden()
+        .child(div().w_full().truncate().font_family(mono()).text_size(10.5).text_color(on ? sub : waiting ? t.blocked : t.dim).child(now))));
+  }
+
+  // A tab with more than one pane: its rows in one box, "N panes" on top.
+  split(t, g, color) {
+    const c = t.ansi5 ?? t.accent;
+    return v_flex().id(`sd-split-${g.tab.id}`).w_full().flex_none().my(2).rounded(8).border(1).border_color(alpha(c, 0.45))
+      .bg(alpha(c, 0.07)).px(2).pb(2).gap(1)
+      .child(h_flex().id(`sd-split-h-${g.tab.id}`).w_full().h(18).flex_none().pl(6).gap(6).items_center().cursor_pointer()
+        .on_click(() => { run("tab.select", { id: g.tab.id }); if (activeView() !== "main") showTerminals(); })
+        .child(svg("mods/pane/split-right.svg").size(11).text_color(c))
+        .child(div().flex_1().min_w(0).truncate().text_size(10.5).font_medium().text_color(c)
+          .child(g.tab.named ? `${g.tab.name} · ${g.panes} panes` : `${g.panes} panes`))
+        .when(Boolean(g.tab.zoomed), (el) => el.child(svg("mods/pane/unzoom.svg").size(11).mr(6).text_color(c))))
+      .children(g.rows.map((r) => this.row(t, r, color, true)));
+  }
+
+  // A tab with no terminal (a mod's: Files, a browser…): its name.
+  modTab(t, s, g) {
+    const on = g.tab.active && s.active;
+    return h_flex().id(`sd-mtab-${g.tab.id}`).w_full().min_w(0).h(30).flex_none().px(8).gap(8).items_center().rounded(7)
+      .bg(on ? t.selected : alpha(t.foreground, 0)).cursor_pointer().hover((st) => st.bg(t.hover)).text_size(12)
+      .text_color(on ? t.foreground : t.muted)
+      .on_click(() => { run("space.select", { id: s.id }); run("tab.select", { id: g.tab.id }); if (activeView() !== "main") showTerminals(); })
+      .on_mouse_down("right", (_e, cx) => {
+        cx.stop_propagation();
+        openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: g.tab.id, space: s.id } } });
+      })
+      .child(svg(ICON("panel-right")).size(12).text_color(on ? t.foreground : t.muted))
+      .child(div().flex_1().min_w(0).truncate().child(String(g.tab.name ?? "Tab")));
+  }
+
+  // A space: a band with its initial, name and branch over its rows; red
+  // when an agent there waits, green when one has finished.
+  capsule(t, s, m, keys) {
+    const color = spaceColor(t, s.id, s.order);
+    const id = `sd-sp-${s.id}`;
+    const hover = this.hover === id;
+    const wants = s.rows.some((r) => r.kind === "waiting") ? t.blocked : s.rows.some((r) => r.kind === "done") ? t.done : null;
+    const strong = wants === t.blocked;
+    const folded = this.folds[`s:${s.id}`] === true;
+    const chars = [...String(s.name || "?").trim()];
+    const rows = folded ? [] : s.groups.map((g) => (g.rows.length > 1 || (g.rows.length && g.panes > 1) ? this.split(t, g, color)
+      : g.rows.length ? this.row(t, g.rows[0], color, false) : this.modTab(t, s, g)));
+    const rim = wants ? alpha(wants, strong ? 0.5 : 0.38) : s.active ? alpha(color, 0.55) : t.border;
+    const n = s.groups.length;
+    return v_flex().id(id).w_full().flex_none().rounded(10).overflow_hidden()
+      .bg(wants ? alpha(wants, strong ? 0.12 : 0.08) : t.surface ?? t.raised).border(1).border_color(rim)
+      .when(strong || s.active, (el) => el.shadow_sm())
+      .child(h_flex().id(`${id}-band`).w_full().h(34).flex_none().pl(6).pr(4).gap(8).items_center()
+        .bg(t.raised).cursor_pointer().hover((st) => st.bg(t.hover))
+        .on_hover((h, cx) => this.hovered(id, h, cx))
         .tooltip([s.name, s.folder, s.branch && `⑂ ${s.branch}`].filter(Boolean).join(" · "))
-        .on_click(() => run("space.select", { id: s.id }))
+        .on_click(() => { run("space.select", { id: s.id }); if (activeView() !== "main") showTerminals(); })
         .on_mouse_down("right", (_e, cx) => {
           cx.stop_propagation();
           openOverlay({ mod: "sheet-side", kind: "popup", width: 216, height: 260, props: { menu: "space", space: s.id } });
         })
-        .child(div().id(`sd-sf-${s.id}`).w(14).h(18).flex_none().flex().items_center().justify_center().rounded(4)
-          .text_color(sub).hover((st) => st.bg(alpha(on ? ink : t.foreground, 0.12)))
-          .on_click((_e, cx) => { cx.stop_propagation(); this.fold(`s:${s.id}`, !r.folded, cx); })
-          .child(svg(ICON(r.folded ? "chevron-right" : "chevron-down")).size(11)))
-        .child(h_flex().size(18).flex_none().items_center().justify_center().rounded(5)
-          .bg(on ? alpha(inkOn(color) === "#ffffff" ? "#ffffff" : "#000000", 0.16) : color)
-          .text_color(on ? ink : inkOn(color)).text_size(10.5).font_bold()
-          .child(String(s.index)))
-        .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().child(s.name))
-        .when(Boolean(s.branch), (el) => el.child(h_flex().flex_none().max_w(96).gap(3).items_center().text_size(11).text_color(sub)
-          .child(svg(ICON("git-branch")).size(11).flex_none())
-          .child(div().min_w(0).truncate().child(s.branch))))
-        .when(r.folded && tabs > 0, (el) => el.child(div().flex_none().text_size(11).text_color(sub).child(tabs === 1 ? "1 tab" : `${tabs} tabs`)))
-        .child(s.status === "blocked" && on
-          ? h_flex().h(16).px(5).flex_none().items_center().rounded(4).bg(t.blocked).text_color(inkOn(t.blocked)).text_size(10).font_bold().child("!")
-          : mark(t, s.status)));
+        .child(h_flex().size(22).flex_none().rounded(6).justify_center().items_center().bg(color)
+          .text_color(inkOn(color)).text_size(12).font_bold()
+          .child(chars.length > 1 ? chars[0].toUpperCase() : svg(ICON("folder")).size(12).text_color(inkOn(color))))
+        .child(div().flex_shrink(1).min_w(0).truncate().text_size(14).font_bold().text_color(t.foreground).child(s.name))
+        .child(div().flex_1())
+        .when(!hover && Boolean(s.branch) && m.layout !== "unavailable", (el) => el.child(h_flex().flex_shrink(1).min_w(15).gap(4).items_center()
+          .child(svg(ICON("git-branch")).size(11).flex_none().text_color(t.muted))
+          .child(div().min_w(0).max_w(81).truncate().font_family(mono()).text_size(10.5).text_color(t.muted).child(s.branch))))
+        .when(!hover && folded && n > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(n === 1 ? "1 tab" : `${n} tabs`)))
+        .when(hover && m.layout !== "unavailable", (el) => el
+          .child(this.bandButton(t, `${id}-n`, "plus", "New tab here", () => {
+            if (!s.active) run("space.select", { id: s.id });
+            run("tab.new", { space: s.id });
+            if (activeView() !== "main") showTerminals();
+          }))
+          .child(this.bandButton(t, `${id}-x`, "x", "Close space", () => run("space.close", { id: s.id }))))
+        .child(h_flex().id(`${id}-f`).w(16).h(22).flex_none().justify_center().items_center().rounded(5)
+          .text_color(t.dim).hover((st) => st.bg(t.hover).text_color(t.foreground))
+          .tooltip(folded ? "Unfold" : "Fold").on_mouse_down("left", stop)
+          .on_click((_e, cx) => { cx.stop_propagation(); this.fold(s.id, !folded, cx); })
+          .child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(11))))
+      .when(rows.length > 0, (el) => el.child(v_flex().w_full().min_w(0).p(3).pt(4).gap(1).children(rows)))
+      .when(!folded && s.settled > 0, (el) => el.child(div().px(10).pb(6).text_size(10.5).text_color(t.dim)
+        .child(s.settled === 1 ? "1 tab put away" : `${s.settled} tabs put away`)));
   }
 
-  tabRow(t, r, f) {
-    const { s, c, own } = r;
-    const solo = own.length === 1 ? own[0] : null;
-    const on = c.active && s.active;
-    const label = solo ? this.paneLabel(solo, r.agent, s) : null;
-    // An unnamed tab is called by its position, which the chip already says:
-    // call it by the pane that leads it (an agent first) instead.
-    const lead = own.find((p) => p.status) ?? own[0];
-    const name = c.named || !lead ? c.name : solo ? label.main : this.paneLabel(lead, null, s).main;
-    const since = r.agent?.since ?? c.changed_at;
-    const focusedHere = solo && f?.pane === solo.pane;
-    return h_flex().id(`sd-t-${c.id}`).h(H.tab).flex_none().items_center()
-      .children(this.guides(t, r, H.tab))
-      .child(h_flex().id(`sd-tb-${c.id}`).h(24).flex_1().min_w(0).pl(2).pr(6).gap(5).items_center().rounded(6).text_size(12)
-        .when(on, (el) => el.bg(t.selected)).hover((st) => st.bg(t.hover)).cursor_pointer()
-        .text_color(on ? t.foreground : t.muted)
-        .on_click(() => {
-          if (solo) run("pane.focus", { pane: solo.pane });
-          else { run("space.select", { id: s.id }); run("tab.select", { id: c.id }); }
-        })
-        .on_mouse_down("right", (_e, cx) => {
-          cx.stop_propagation();
-          openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: s.id } } });
-        })
-        .child(own.length > 1 ? this.chevron(t, `t:${c.id}`, r.folded, 10) : div().w(2).flex_none())
-        .child(h_flex().h(16).min_w(16).px(4).flex_none().items_center().justify_center().rounded(4)
-          .bg(on ? alpha(r.color, 0.9) : t.raised ?? t.hover).text_color(on ? inkOn(r.color) : t.muted)
-          .text_size(10).font_semibold().child(String(c.index)))
-        .when(Boolean(solo && icon(solo.program, 13, t)), (el) => el.child(icon(solo.program, 13, t)))
-        .child(div().flex_1().min_w(0).truncate().when(on || focusedHere, (el) => el.font_semibold().text_color(t.foreground))
-          .child(name))
-        .when(Boolean(solo && (c.named ? label.main : label.detail)), (el) => el.child(div().flex_shrink(1).min_w(0).max_w(110).truncate()
-          .text_size(11).text_color(t.dim).child(c.named ? label.main : label.detail)))
-        .when(own.length > 1 && r.folded, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`${own.length} panes`)))
-        .when(Boolean(c.zoomed), (el) => el.child(svg("mods/pane/unzoom.svg").size(11).flex_none().text_color(t.accent)))
-        .when(Boolean(c.status) && Boolean(since), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(age(Date.now() - since))))
-        .child(mark(t, c.status)));
+  bandButton(t, id, name, tip, act) {
+    return h_flex().id(id).size(22).flex_none().justify_center().items_center().rounded(6)
+      .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
+      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); act(); })
+      .child(svg(ICON(name)).size(12));
   }
 
-  // What a pane is called: its name, else the agent's title, else the
-  // program; and a second, dimmer part (the folder for a shell).
-  paneLabel(p, a, s) {
-    if (p.mod) return { main: p.title || p.mod, detail: "" };
-    const prog = p.program?.name || p.title || "terminal";
-    const folder = base(p.cwd);
-    const branch = p.branch && p.branch !== s.branch ? `⑂ ${p.branch}` : "";
-    if (p.name) return { main: p.name, detail: prog };
-    if (a || p.status) {
-      const title = (a?.title || p.title || "").trim();
-      return title && title !== prog ? { main: title, detail: prog } : { main: prog, detail: folder };
-    }
-    if (p.program?.shell) return { main: folder || prog, detail: [prog, branch].filter(Boolean).join(" ") };
-    return { main: prog, detail: folder };
+  // A machine: one tint of its colour around its spaces.
+  card(t, m, keys) {
+    const color = machineColor(t, m.key, keys);
+    const summary = m.offline ? "offline" : m.layout === "loading" ? "loading…" : countText(m.count);
+    const newSpace = (id, label) => h_flex().id(id).w_full().h(28).flex_none().px(10).gap(8).items_center().rounded(8)
+      .text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.bg(alpha(color, 0.14)).text_color(t.foreground))
+      .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("space.new", { machine: mArg(m.key) }); })
+      .child(svg(ICON("folder-plus")).size(13)).child(div().truncate().child(label));
+    return v_flex().id(`sd-card-${m.key}`).w_full().flex_none().rounded(12).p(4).gap(4)
+      .bg(alpha(color, 0.09)).border(1).border_color(alpha(color, 0.36)).opacity(m.offline ? 0.62 : 1)
+      .child(h_flex().w_full().h(28).flex_none().gap(8).px(6).items_center()
+        .child(this.glyph(t, m.key, color, 18))
+        .child(div().flex_shrink(1).min_w(0).max_w(150).truncate().text_size(13).font_bold().text_color(t.foreground).child(m.name))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(11)
+          .text_color(m.offline ? t.done : m.count.waiting ? t.blocked : t.muted).child(summary)))
+      .children(m.spaces.map((s) => this.capsule(t, s, m, keys)))
+      .when(!m.offline, (el) => el.child(newSpace(`sd-new-${m.key}`, m.spaces.length ? "New space" : `New space on ${m.name}`)));
   }
 
-  paneRow(t, r, f) {
-    const { s, p, agent } = r;
-    const on = f?.pane === p.pane;
-    const label = this.paneLabel(p, agent, s);
-    const pic = icon(p.program, 12, t);
-    return h_flex().id(`sd-p-${p.pane}`).h(H.pane).flex_none().items_center()
-      .children(this.guides(t, r, H.pane))
-      .child(h_flex().id(`sd-pb-${p.pane}`).h(22).flex_1().min_w(0).pl(4).pr(6).gap(5).items_center().rounded(6).text_size(11.5)
-        .when(on, (el) => el.bg(t.selected)).hover((st) => st.bg(t.hover)).cursor_pointer()
-        .text_color(on ? t.foreground : t.muted)
-        .tooltip([label.main, label.detail, p.cwd].filter(Boolean).join(" · "))
-        .on_click(() => run("pane.focus", { pane: p.pane }))
-        .on_mouse_down("right", (_e, cx) => {
-          cx.stop_propagation();
-          openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "pane", target: { pane: p.pane, terminal: p.terminal } } });
-        })
-        .when(Boolean(pic), (el) => el.child(pic))
-        .child(div().flex_shrink(1).min_w(0).truncate().when(on, (el) => el.font_semibold()).child(label.main))
-        .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(label.detail))
-        .when(Boolean(agent?.since) && Boolean(p.status), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(age(Date.now() - agent.since))))
-        .child(mark(t, p.status)));
-  }
-
-  putRow(t, r) {
-    return h_flex().id(`sd-put-${r.s.id}`).h(H.pane).flex_none().items_center()
-      .children(this.guides(t, r, H.pane))
-      .child(div().pl(4).text_size(11).text_color(t.dim).child(r.n === 1 ? "1 tab put away" : `${r.n} tabs put away`));
-  }
-
-  // Herdr Power Tools' machine-stats, where it runs: the focused space's
-  // machine, as labelled bars.
-  stats(t, sp) {
+  // Herdr Power Tools' machine-stats, where it runs: the machine of the
+  // focused space (or the picked tile), as labelled bars.
+  stats(t, snap) {
     const all = shared("machine-stats");
     if (!all?.machines) return null;
-    const f = focused();
-    const machine = sp.find((s) => s.id === f?.space)?.machine ?? null;
-    const s = all.machines[machine ?? ""];
+    const key = this.open !== ALL && snap.mBy.has(this.open) ? this.open
+      : snap.spaces.find((s) => s.id === snap.foc?.space)?.machine ?? LOCAL;
+    const s = all.machines[key === LOCAL ? "" : key];
     const fresh = s && typeof s.at === "number" && Date.now() - s.at < STALE_MS ? s : null;
     const bar = (label, v) => {
       if (v == null) return null;
       const n = Math.max(0, Math.min(100, Math.round(v)));
-      const fill = n >= 90 ? t.blocked : n >= 70 ? t.done : t.accent;
-      return h_flex().h(16).gap(8).items_center().text_size(10.5)
-        .child(div().w(34).flex_none().text_color(t.dim).child(label))
+      const fill = n >= 85 ? t.blocked : n >= 60 ? (t.ansi3 ?? t.done) : t.accent;
+      return h_flex().h(18).gap(8).items_center().text_size(11)
+        .child(div().w(48).flex_none().text_color(t.muted).child(label))
         .child(div().flex_1().h(4).rounded(2).bg(t.hover).child(div().h(4).rounded(2).bg(fill).w(`${n}%`)))
-        .child(div().w(34).flex_none().text_color(t.muted).child(`${n}%`));
+        .child(div().w(34).flex_none().text_right().font_family(mono()).text_size(10.5).text_color(t.foreground).child(`${n}%`));
     };
-    return v_flex().id("sd-side-stats").flex_none().mx(10).mt(4).mb(6).gap(1)
-      .child(div().text_size(10).font_semibold().text_color(t.dim).child((machine ?? "This computer").toUpperCase()))
+    return v_flex().id("sd-side-stats").flex_none().mx(8).mt(4).mb(8).px(10).py(8).gap(1).rounded(12)
+      .bg(t.raised).border(1).border_color(t.border)
+      .child(div().pb(2).text_size(10).font_semibold().text_color(t.dim).child((key === LOCAL ? "This computer" : key).toUpperCase()))
       .when(!fresh, (el) => el.child(div().text_size(10.5).text_color(t.dim).child("reading stats…")))
-      .when(Boolean(fresh), (el) => el.children([bar("CPU", fresh.cpu), bar("GPU", fresh.gpu), bar("RAM", fresh.ram), bar("Disk", fresh.disk)].filter(Boolean)));
+      .when(Boolean(fresh), (el) => el.children([bar("CPU", fresh.cpu), bar("GPU", fresh.gpu), bar("Memory", fresh.ram), bar("Disk", fresh.disk)].filter(Boolean)));
   }
 
-  rail(t, sp) {
-    return v_flex().id("sd-side-rail").size_full().items_center().gap(4).pt(4).overflow_y_scrollbar()
-      .children(sp.map((s, i) => {
-        const color = this.colorOf(t, s, i);
-        return h_flex().id(`sd-r-${s.id}`).size(30).flex_none().relative().items_center().justify_center().rounded(8)
+  rail(t, snap) {
+    const board = this.boardButton(t, snap);
+    return v_flex().id("sd-side-rail").size_full().items_center().gap(4).pt(6).overflow_y_scrollbar()
+      .when(Boolean(board), (el) => el.child(board).child(div().w(20).h(1).my(2).bg(t.border)))
+      .children(snap.spaces.map((s) => {
+        const color = spaceColor(t, s.id, s.order);
+        const wants = s.rows.some((r) => r.kind === "waiting") ? "waiting" : s.rows.some((r) => r.kind === "done") ? "done" : null;
+        return h_flex().id(`sd-r-${s.id}`).size(32).flex_none().relative().items_center().justify_center().rounded(9)
           .when(s.active, (el) => el.bg(t.selected)).hover((st) => st.bg(t.hover)).cursor_pointer()
-          .tooltip(s.name).on_click(() => run("space.select", { id: s.id }))
-          .child(h_flex().size(20).items_center().justify_center().rounded(6).bg(color).text_color(inkOn(color))
-            .text_size(11).font_bold().child(String(s.index)))
-          .when(s.status === "blocked" || s.status === "done", (el) => el.child(div().absolute().top(2).right(2)
-            .size(7).rounded_full().bg(t[s.status])));
+          .tooltip(s.name).on_click(() => { run("space.select", { id: s.id }); if (activeView() !== "main") showTerminals(); })
+          .child(h_flex().size(22).items_center().justify_center().rounded(6).bg(color).text_color(inkOn(color))
+            .text_size(11).font_bold().child([...String(s.name || "?")][0].toUpperCase()))
+          .when(Boolean(wants), (el) => el.child(div().absolute().top(2).right(2).size(7).rounded_full()
+            .bg(wants === "waiting" ? t.blocked : t.done)));
       }));
   }
 
-  render(_cx) {
+  render(cx) {
     const t = theme();
-    const f = focused();
-    const { out, sp } = this.rows(t);
+    const snap = snapshot();
+    this.pulse(snap, cx);
+    if (this.role === "board") {
+      this.ask(cx, snap);
+      return renderBoard(this, t, snap);
+    }
+    const order = snap.agents.map((r) => r.address).join("\n");
+    if (order !== this.order && !checking()) {
+      this.order = order;
+      setAgentOrder(snap.agents.map((r) => r.address));
+    }
+    const keys = snap.machines.map((m) => m.key);
+    if (this.open !== ALL && !snap.mBy.has(this.open)) this.open = ALL;
     const root = v_flex().id("sd-side").size_full().min_h(0)
       .on_size_change(({ width }, cx) => {
         if (Math.abs(width - this.width) >= 1) {
@@ -415,21 +404,14 @@ export default class SdSide extends View {
           cx.notify();
         }
       });
-    if (this.width < RAIL) return root.child(this.rail(t, sp));
-    const draw = (r) => r.kind === "machine" ? this.machineRow(t, r)
-      : r.kind === "space" ? this.spaceRow(t, r)
-      : r.kind === "tab" ? this.tabRow(t, r, f)
-      : r.kind === "pane" ? this.paneRow(t, r, f)
-      : this.putRow(t, r);
+    if (this.width < RAIL) return root.child(this.rail(t, snap));
+    const shown = snap.machines.filter((m) => (this.open === ALL ? m.spaces.length > 0 || m.key === LOCAL || m.layout !== "ready" : m.key === this.open));
     return root
-      .child(div().h(4).flex_none())
-      .child(this.attention(t))
-      .child(v_flex().id("sd-side-rows").flex_1().min_h(0).px(6).overflow_y_scrollbar().track_scroll(this.scroll)
-        .children(out.map(draw))
-        .when(sp.length === 0, (el) => el.child(h_flex().id("sd-side-new").h(30).px(8).gap(6).items_center().rounded(7)
-          .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover)).cursor_pointer()
-          .on_click(() => run("space.new", {})).child(svg(ICON("plus")).size(12)).child("New space")))
-        .child(div().h(8).flex_none()))
-      .child(this.stats(t, sp) ?? div());
+      .child(v_flex().id("sd-side-body").w_full().flex_1().min_h(0).px(8).pt(6).gap(10).overflow_y_scrollbar().track_scroll(this.scroll)
+        .child(this.attention(t, snap))
+        .child(this.tiles(t, snap, keys) ?? div())
+        .children(shown.map((m) => this.card(t, m, keys)))
+        .child(div().h(4).flex_none()))
+      .child(this.stats(t, snap) ?? div());
   }
 }

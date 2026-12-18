@@ -6,14 +6,18 @@
   - sd-bar's buttons in the tab bar: right after Files on macOS; on Linux
     and Windows, where the tab bar ends with the window's own buttons, at
     its left end
-  - sd-side, one indented tree of machines, spaces, tabs and the panes and
-    agents in them, in place of Herdr's two lists (Spaces, Agents), which
-    stay in the file, hidden (a hidden block's mod does not run):
-    Settings > Look > Sidebar > Herdr's shows them again. That option is
-    also what keeps SD in the app's list while mods/sd-side is not linked:
-    a mod an option can hide is optional, so the app only greys out the
-    "SD tree" choice ("Requires mod: sd-side"), where a missing mod the
-    layout cannot hide drops the whole layout from Settings
+  - sd-side, soft cards of machines, spaces and the terminals and agents
+    in them, in place of Herdr's two lists (Spaces, Agents), which stay in
+    the file, hidden (a hidden block's mod does not run): Settings > Look >
+    Sidebar > Herdr's shows them again. That option is also what keeps SD
+    in the app's list while mods/sd-side is not linked: a mod an option can
+    hide is optional, so the app only greys out the "SD cards" choice
+    ("Requires mod: sd-side"), where a missing mod the layout cannot hide
+    drops the whole layout from Settings
+  - the terminals ("main") in a stack, "sd-work", beside sd-side's agents
+    board ("sd-board"), which the sidebar's board button and Ctrl+b A
+    select; Settings > Look > Agents board turns it off (and so, again,
+    keeps SD listed without sd-side)
   - an invisible sd-nav block, which is what makes Alt+hjkl nvim-aware
     (keys.json binds them to sd-nav only in "layout:sd")
   - sd-open as the link handler: Ctrl/Cmd-click a path -> nvim
@@ -23,9 +27,9 @@
     the shell's pid. Settings > Look > Pane header > Normal puts back
     Herdr's 32 px header and main's own spacing
   - where herdr-app/powertools has installed them, Herdr Power Tools:
-    the terminals ("main") in a stack, "sd-work", beside full-size
-    git-panel ("sd-git") and git-diff ("sd-diff"), which sd-bar's git and
-    diff buttons select, as its nvim button swaps nvim in; Herdr's Changes
+    full-size git-panel ("sd-git") and git-diff ("sd-diff") in that stack
+    too, which sd-bar's git and diff buttons select, as its nvim button
+    swaps nvim in; Herdr's Changes
     panel goes, since those two replace it (sd-bar hides its button);
     spaces-sidebar as the Spaces list, and machine-stats, headless, for the
     sidebar's stats rows.
@@ -62,15 +66,25 @@ BAR_WIDTH = 176   # nvim and lazygit
 BAR_WIDE = 300    # and git and diff, with Herdr Power Tools
 # What an SD layout has; one that lacks any of them is brought up to date.
 OURS = ("sd-nav", "sd-bar", "sd-tree", "sd-side")
+# The agents board: sd-side again, as a view over the terminals.
+BOARD = {"id": "sd-board", "type": "block", "background": "background",
+         "content": {"mod": "sd-side", "props": {"role": "board"}}}
+BOARD_OPTION = {
+    "kind": "switch", "label": "Agents board",
+    "description": "Every agent in four columns (needs you, working, done, idle) over the "
+                   "terminals: the sidebar's board button, Ctrl+b A.",
+    "default": True,
+    "set": {"off": {"sd-board": {"hidden": True}}},
+}
 SIDE = {"id": "sd-side", "type": "block", "size": {"weight": 1}, "content": {"mod": "sd-side"}}
 # Herdr's own lists, hidden while sd-side shows; the Sidebar option swaps.
 LISTS = ("spaces", "agents")
 SIDEBAR_OPTION = {
     "kind": "choice", "label": "Sidebar",
-    "description": "SD: machines, spaces, tabs and agents as one indented tree. "
+    "description": "SD: machines, spaces and their terminals and agents as soft cards. "
                    "Herdr's: its Spaces and Agents lists.",
     "default": "sd",
-    "choices": [{"value": "sd", "label": "SD tree"}, {"value": "herdr", "label": "Herdr's"}],
+    "choices": [{"value": "sd", "label": "SD cards"}, {"value": "herdr", "label": "Herdr's"}],
     "set": {"herdr": {"sd-side": {"hidden": True}, "spaces": {"hidden": False}, "agents": {"hidden": False}}},
 }
 HEADER_PX = 24
@@ -92,9 +106,10 @@ CHANGES = {"id": "changes", "type": "block", "content": {"mod": "changes", "prop
 # it out of sight.
 STATS = {"id": "machine-stats", "type": "block", "size": {"px": 0},
          "content": {"mod": "machine-stats", "props": {"headless": True}}}
-# The full-size git and diff views: siblings of the terminals ("main") in a
-# stack, which sd-bar switches with layout.select, as nvim's button swaps
-# nvim in. git-diff takes requests for one tab; "sd-diff" is the view's.
+# The full-size git and diff views: siblings of the terminals ("main") and
+# the board in a stack, which sd-bar switches with layout.select, as nvim's
+# button swaps nvim in. git-diff takes requests for one tab; "sd-diff" is
+# the view's.
 WORK = "sd-work"
 VIEWS = [
     {"id": "sd-git", "type": "block", "background": "background", "content": {"mod": "git-panel"}},
@@ -294,13 +309,13 @@ def changes(sd, on):
 
 
 def views(sd, on):
-    """The terminals in a stack with the git and diff views when `on`, else
-    back on their own (the stack goes when only the terminals are left)."""
+    """The terminals in a stack with the agents board, and with the git and
+    diff views when `on`."""
     parent = parent_of(sd, "main")
     if parent is None:
         return
     stack = parent if parent.get("id") == WORK else None
-    if on and stack is None:
+    if stack is None:
         kids = parent["children"]
         i = next(n for n, c in enumerate(kids) if isinstance(c, dict) and c.get("id") == "main")
         main = kids[i]
@@ -308,9 +323,10 @@ def views(sd, on):
         if "size" in main:
             stack["size"] = main.pop("size")
         kids[i] = stack
-    if stack is None:
-        return
     have = {c.get("id") for c in stack["children"] if isinstance(c, dict)}
+    if BOARD["id"] not in have:
+        stack["children"].insert(1, copy.deepcopy(BOARD))
+    sd.setdefault("options", {})["board"] = copy.deepcopy(BOARD_OPTION)
     for view in VIEWS:
         if on and view["id"] not in have:
             stack["children"].append(copy.deepcopy(view))
@@ -321,12 +337,6 @@ def views(sd, on):
     bar_node = find(sd, "sd-bar")
     if bar_node is not None and bar_node.get("size") in ({"px": BAR_WIDTH}, {"px": BAR_WIDE}):
         bar_node["size"] = {"px": BAR_WIDE if on else BAR_WIDTH}
-    if not on and [c.get("id") for c in stack["children"]] == ["main"]:
-        grand = parent_of(sd, WORK)
-        main = stack["children"][0]
-        if "size" in stack:
-            main["size"] = stack["size"]
-        grand["children"] = [main if c is stack else c for c in grand["children"]]
 
 
 def pane_of(sd):
@@ -435,6 +445,8 @@ def make(main, platform=sys.platform, have=frozenset()):
 def current(layout, have):
     """Up to date: ours all there, and Power Tools exactly where installed."""
     if not all(hosts(layout, m) for m in OURS) or not thin(layout):
+        return False
+    if find(layout, "main") is not None and find(layout, BOARD["id"]) is None:
         return False
     want = {"git-panel": {"git-panel", "git-diff"} <= have, "spaces-sidebar": "spaces-sidebar" in have}
     want["machine-stats"] = "machine-stats" in have

@@ -57,6 +57,7 @@ AGENTS:
   Ctrl+b + Alt+a             - Previous agent
   Ctrl+b + Alt+1-9           - Agent N
   Ctrl+b + o                 - The agent that needs you (blocked, then done)
+  Ctrl+b + Shift+a           - Agents board: every agent in four columns (again: back)
 
 READ WHAT AGENTS WROTE:
   Ctrl+b + Shift+e           - Explorer, nvim-tree keys (again: put away)
@@ -125,15 +126,22 @@ back. They replace Herdr's Changes panel, which SD then drops.
   H B                        - The file's history, back from it
   Ctrl+Shift+P "Git:"        - Fetch, pull, push, switch branch
 
-SIDEBAR (sd-side): machines, spaces, tabs and their panes as one tree;
-agents sit where they run, Ctrl+b a walks them in that order.
-  the top line               - Who needs you, else what is working (click: go)
-  click a row                - Show that space or tab, focus that pane
-  chevron                    - Fold / unfold (kept)
+SIDEBAR (sd-side): soft cards — a card per machine, a capsule per space,
+a row per terminal (a split tab boxed); Ctrl+b a walks agents in that order.
+  the top line               - Who needs you, else all clear (click: go)
+  its board button           - The agents board (Ctrl+b A; again: back)
+  click a row                - Show that terminal (and the terminals)
+  hover                      - x closes a row; + and x on a space's band
+  chevron                    - Fold / unfold a space (kept)
   right-click                - Its menu: rename, colour, close
   Settings > Look > Sidebar > Herdr's: Herdr's own Spaces and Agents.
 
-THEME: SD Pastel, bright pastels filled into the window (Ctrl+b Alt+t).
+AGENTS BOARD: Needs you / Working / Done / Idle, over the terminals.
+  A waiting card quotes what it asks; Answer goes there, Dismiss puts a
+  finished one in Idle. Settings > Look > Agents board turns it off.
+
+THEMES: SD Monokai Catppuccin (nvim's own), SD Pastel (filled pastels)
+and the five terminal themes (Ctrl+b Alt+t).
 
 PANE HEADER: 1/2 (pane / panes in the tab), the program in front and its
 pid, the folder and branch; right: tty | PID (the shell), as tmux shows it.

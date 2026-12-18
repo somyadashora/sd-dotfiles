@@ -476,13 +476,17 @@ problems = [what for what, ok in [
      (stats is not None and (stats.get("content") or {}).get("props") == {"headless": True}
       and not stats.get("hidden")
       and any(c is stats for c in find(sd, "sidebar")["children"])) if power else stats is None),
-    ("the terminals in a stack with the full-size git and diff views only with Power Tools",
-     ([c.get("id") for c in (find(sd, "sd-work") or {}).get("children", [])] == ["main", "sd-git", "sd-diff"]
-      and find(sd, "sd-work").get("active") == "main"
-      and mod(find(sd, "sd-git")) == "git-panel"
-      and find(sd, "sd-diff").get("content") == {"mod": "git-diff", "props": {"tab": "sd-diff"}}
-      and any(c.get("id") == "sd-work" for c in find(sd, "sheet")["children"]))
-     if power else (find(sd, "sd-work") is None and any(c.get("id") == "main" for c in find(sd, "sheet")["children"]))),
+    ("the terminals in a stack with the agents board, and the full-size git and diff views only with Power Tools",
+     [c.get("id") for c in (find(sd, "sd-work") or {}).get("children", [])]
+     == ["main", "sd-board"] + (["sd-git", "sd-diff"] if power else [])
+     and find(sd, "sd-work").get("active") == "main"
+     and find(sd, "sd-board").get("content") == {"mod": "sd-side", "props": {"role": "board"}}
+     and any(c.get("id") == "sd-work" for c in find(sd, "sheet")["children"])
+     and (not power or (mod(find(sd, "sd-git")) == "git-panel"
+          and find(sd, "sd-diff").get("content") == {"mod": "git-diff", "props": {"tab": "sd-diff"}}))),
+    ("Agents board > off hides the board (so an unlinked sd-side leaves SD listed)",
+     opts.get("board", {}).get("kind") == "switch" and opts["board"].get("default") is True
+     and opts["board"].get("set") == {"off": {"sd-board": {"hidden": True}}}),
     ("sd-bar wide enough for its buttons", bar.get("size") == {"px": 300 if power else 176}),
     ("Power Tools switches only with Power Tools",
      all((k in opts) == power for k in ("machine_stats", "stats_interval", "container_discovery"))),
@@ -505,6 +509,7 @@ problems = [what for what, ok in [
          ("agents", "sheet-side", True)]),
     ("Sidebar > Herdr's shows Herdr's lists again",
      opts.get("sidebar", {}).get("default") == "sd"
+     and [c["label"] for c in opts["sidebar"]["choices"]] == ["SD cards", "Herdr's"]
      and opts["sidebar"]["set"] == {"herdr": {"sd-side": {"hidden": True}, "spaces": {"hidden": False},
                                               "agents": {"hidden": False}}}),
 ] if not ok]
@@ -512,11 +517,12 @@ if problems:
     sys.exit("wrong: " + ", ".join(problems))
 PY
   if python3 -I "$work/happ-check.py" "$happ/layouts/sd.json" "$os" >"$work/happ-layout.log" 2>&1; then
-    pass "SD layout written from main.json (sd-tree, sd-bar, sd-nav, sd-side, sd-open)"
+    pass "SD layout written from main.json (sd-tree, sd-bar, sd-nav, sd-side and its board, sd-open)"
   else
     fail "SD layout"; sed 's/^/      | /' "$work/happ-layout.log"
   fi
-  # An SD layout from before sd-bar and sd-tree gains them, keeps the old
+  # An SD layout from before sd-bar, sd-tree, sd-side and the board gains
+  # them, keeps the old
   # file beside it, and is left alone the next time.
   old="$work/happ-old"
   mkdir -p "$old/layouts"
@@ -535,6 +541,11 @@ def strip(n):
     for c in n.get("children", []):
         if c.get("id") == "sd-side":
             continue
+        if c.get("id") == "sd-work":
+            main = next(k for k in c["children"] if k.get("id") == "main")
+            if "size" in c:
+                main["size"] = c["size"]
+            c = main
         if c.get("id") == "sd-tab-row":
             tabs = next(k for k in c["children"] if k.get("id") == "tabs")
             tabs["size"] = c["size"]
@@ -545,6 +556,7 @@ def strip(n):
     return n
 sd["options"].pop("pane_header")
 sd["options"].pop("sidebar")
+sd["options"].pop("board")
 sd["terminal_padding"] = [6, 18]
 json.dump(strip(sd), open(sys.argv[2], "w"), indent=2)
 PY
@@ -589,7 +601,7 @@ PY
   # install.sh links each mod and theme one by one, so after a pull that
   # brings one, sd-layout (which herdr-app/powertools also runs) names what
   # is not linked and the install.sh that links it; the linked home is quiet.
-  # (An unlinked sd-side only greys out Settings > Sidebar > SD tree, but a
+  # (An unlinked sd-side only greys out Settings > Sidebar > SD cards, but a
   # theme is just absent from the list, which says nothing.)
   if grep -q 'not linked yet: .*mods/sd-side.*themes/sd-pastel.json.*install.sh' "$work/happ-up1.log" \
       && HERDR_APP_HOME="$happ" python3 -I "$repo/herdr-app/sd-layout" >"$work/happ-nl.log" 2>&1 \

@@ -29,6 +29,9 @@ bars a violet slate instead of near-black, a pastel orange accent with dark
 text on it, and the states as LCARS colours them (working blue, needs-you
 red, done gold, idle violet). Its `colors` set every panel token
 (APP_SCHEMES), and --check holds them to the same floors on the chrome.
+And "SD Monokai Catppuccin" (sd-monokai-catppuccin.json), nvim's default
+scheme as an app theme: Monokai Pro's terminal structure in Catppuccin
+Mocha's colours, and panels from the same scheme's darks.
 
 Only the palettes below are hand-written. The bright colours 9-14 are each
 accent lightened 18% toward white, so they stay pastel and stay distinct.
@@ -103,6 +106,29 @@ APP_SCHEMES = {
             "solid": "#ffdcae", "solid_foreground": "#1d1727", "ring": "#ffb366",
             "working": "#8ec5ff", "blocked": "#ff8273", "done": "#ffd27a",
             "idle": "#b0acff", "unknown": "#8f87ad",
+        }),
+    # nvim's own default, nvim/colors/sd-monokai-catppuccin.lua: Monokai Pro's
+    # structure over Catppuccin Mocha on a darker ground. Its terminal colours
+    # follow Monokai Pro's (palette 4 is the orange slot, peach here; 5 the
+    # purple, mauve; 6 the cyan, sky), and the panels are its dark1 / dark2
+    # with cards raised to nvim's CursorLine (#232433), so the sidebar's soft
+    # cards sit a step above the chrome as nvim's floats do.
+    "sd-monokai-catppuccin": dict(
+        label="SD Monokai Catppuccin", source="nvim's sd-monokai-catppuccin",
+        bg="#13131d", fg="#cdd6f4", black="#45475a", grey="#7f849c",
+        white="#bac2de", bright="#cdd6f4", sel="#45475a",
+        red="#f38ba8", green="#a6e3a1", yellow="#f9e2af", blue="#fab387",
+        magenta="#cba6f7", cyan="#89dceb",
+        app={
+            "chrome": "#0d0d15", "canvas": "#08080c", "surface": "#13131d",
+            "popover": "#1a1a28", "raised": "#232433",
+            "hover": "#ffffff0f", "selected": "#cba6f733", "border": "#ffffff17",
+            "input": "#ffffff1f",
+            "foreground": "#cdd6f4", "muted": "#a6adc8", "dim": "#7f849c",
+            "accent": "#cba6f7", "accent_foreground": "#0d0d15",
+            "solid": "#fab387", "solid_foreground": "#0d0d15", "ring": "#cba6f7",
+            "working": "#89dceb", "blocked": "#f38ba8", "done": "#a6e3a1",
+            "idle": "#9399b2", "unknown": "#585b70",
         }),
 }
 
