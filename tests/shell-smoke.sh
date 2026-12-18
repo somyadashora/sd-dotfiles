@@ -718,6 +718,15 @@ eq("a task added mid-list starts none", m.listStart([...old, t(3, "done", 50), t
 const gone = m.nextEntry(e, { sid: "sess-a", stamp: "sess-a.none", files: [] });
 eq("cleared list kept as done", gone.tasks.map((x) => x.status), ["done", "done", "done"]);
 eq("another session starts afresh", m.nextEntry(e, { sid: "sess-b", stamp: "sess-b.none", files: [] }).tasks, []);
+// A new list after a clear, in the same session, numbered from 1 again: the
+// old start (3) must not cut it. f(id, status, minute, subject).
+const f = (id, status, min, subject = `New ${id}`) => ({ name: `${id}.json`, mtime: min, json: JSON.stringify({ id: String(id), subject, status, blockedBy: [] }) });
+const anew = [f(1, "completed", 1), f(2, "completed", 1), f(3, "in_progress", 1), ...[4, 5, 6, 7].map((i) => f(i, "pending", 1))];
+const after = m.nextEntry(gone, { sid: "sess-a", stamp: "sess-a.x", files: anew });
+eq("a new list after a clear: the whole list", [after.start, m.progress(after.tasks).done, after.tasks.length], [null, 2, 7]);
+eq("cleared between two reads: a different task at the start", m.nextEntry(e, { sid: "sess-a", stamp: "sess-a.y", files: anew }).tasks.length, 7);
+const more = [f(1, "completed", 1, "Task 1"), f(2, "completed", 2, "Task 2"), f(3, "completed", 6, "Task 3"), f(4, "completed", 8, "Task 4"), f(5, "in_progress", 9, "Task 5")];
+eq("the same list moving on keeps its start", m.nextEntry(e, { sid: "sess-a", stamp: "sess-a.z", files: more }).start, "3");
 const w = m.windowed(Array.from({ length: 20 }, (_, i) => t(i + 1, i < 12 ? "done" : i === 12 ? "active" : "pending", 1)));
 eq("folded past 8", [w.earlier, w.shown.length, w.more], [9, 6, 5]);
 if (bad.length) { console.log(bad.join("\n")); process.exit(1); }

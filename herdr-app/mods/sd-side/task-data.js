@@ -135,11 +135,24 @@ export function fromStart(tasks, start) {
   return i < 0 ? tasks : tasks.slice(i);
 }
 
+// The start found before carries over only within one list: the same
+// session, not cleared since, and the task at that id still the one it was.
+// Once the files are gone, a new list in the same session can number from 1
+// again, and an old start of 3 would cut its first two tasks off. Matching
+// the task as well catches a clear that happened between two reads.
+function keptStart(prev, all, same) {
+  if (!same || prev.gone || prev.start == null) return null;
+  const id = String(prev.start);
+  const was = prev.tasks?.find((t) => t.id === id);
+  const is = all.find((t) => t.id === id);
+  return was && is && was.subject === is.subject ? prev.start : null;
+}
+
 // What a read does to the list kept for an agent: `prev` the entry kept so
 // far ({ sid, stamp, start, tasks }), `read` the agent's part of readOutput.
 // Unchanged files keep it. Files gone with the same session mean Claude Code
-// cleared a finished list: keep it, every task done. Another session starts
-// afresh.
+// cleared a finished list: keep it, every task done, and start the next list
+// from scratch. Another session starts afresh.
 export function nextEntry(prev, read, now = Date.now()) {
   if (!read || read.none || !read.sid) return null;
   const same = prev && prev.sid === read.sid;
@@ -150,7 +163,7 @@ export function nextEntry(prev, read, now = Date.now()) {
       : { sid: read.sid, stamp: read.stamp, start: null, tasks: [], at: now };
   }
   const all = toTasks(read.files);
-  const start = listStart(all, same ? prev.start : null);
+  const start = listStart(all, keptStart(prev, all, same));
   return { sid: read.sid, stamp: read.stamp, start, tasks: fromStart(all, start), at: now };
 }
 

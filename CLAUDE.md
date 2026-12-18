@@ -1561,6 +1561,13 @@ spaces-sidebar (`task-data.js` / `tasks.js`, Apache-2.0), Claude Code only
   replays the transcript then); a list whose files go, in the same session,
   is kept with every task done. Another session in the terminal starts
   afresh.
+- **The start found before carries over only within one list** (`keptStart`):
+  same session, no clear seen since, and the task at that id still has the
+  subject it had. Once the files go, a new list in the same session can
+  number from 1 again: a folder deleted whole loses its `.highwatermark`,
+  which is what otherwise keeps ids running on. An old start of 3 then cut
+  the new list's first two tasks off, so it showed 0/5 instead of 2/7. A
+  clear between two reads shows up as a different task at that id.
 
 **Go to… (`prefix+f`, `prefix+w`)** is sd-side a third time, `props {role:
 "pick"}`, opened by sd-prefix's `pick` as a popup (`at: "top"`), so it needs
