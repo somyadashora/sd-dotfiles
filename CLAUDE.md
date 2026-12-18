@@ -1301,7 +1301,24 @@ files it changed. The diff button asks git-diff for the working tree of
 the focused pane's repository (`git rev-parse --show-toplevel` there, since
 git-diff's paths are relative to the top) through shared `git-diff.open`
 with `tab: "sd-diff"`, then gives it the keyboard (`git-diff.focus`, after
-a beat: it must be on screen first); J/K step through the files. Facts:
+a beat: it must be on screen first); J/K step through the files. The git
+button does the same with `git-panel.focus`. **Both views read the
+keyboard** (our `sd-keys.js`, below): in the git view j/k (↓/↑) move the
+selection over the commits, Ctrl+d/u and Space / Shift+Space by half and
+whole pages, g/G to the ends, and Enter shows the selected commit (or the
+uncommitted changes) in the diff view, which then has the keyboard; in the
+diff view J/K stay the files and the file itself scrolls — Ctrl+d/u half a
+page, Space / Shift+Space and PgDn/PgUp a page, Ctrl+e/y a line, g/G (Home /
+End) the ends, n/N (or `]c` `[c` / `]h` `[h`, as the explorer and nvim
+have it) the next and the previous run of changed lines, with three lines
+of context above it. `?` in either shows its keys over the view (Esc,
+`?` or a click closes it). None of these is a key the app binds, and none
+acts while a text field of the view (the commit message, the filter) has
+the keyboard: only while the view's own handle does (`is_focused()`).
+Rows are moved by **index**, never by pixels, since a mod's scroll handle
+only takes `scroll_to_item`: a row is brought to the top by the row half a
+screen below it with `"center"`, which lands the same whichever edge the
+`"top"` strategy leans to. Facts:
 
 - git-diff is made for a pane in one tab: it takes only requests for its
   `tab`, and refreshes only while that tab is on screen. So the view's copy
@@ -1502,7 +1519,9 @@ filters on all of it plus tab, space, machine, state words (`waiting`,
 of the title first. Arrows or `Ctrl+n` / `Ctrl+p` move (no app binding
 takes those), Enter goes (`openRow`, so the terminals come back over the
 board or a git view), Esc closes; it opens on the focused pane, and ends
-with New tab / New space (on each machine).
+with New tab / New space (on each machine). It is three quarters of the
+window wide (`width: 0.75`, a share: a mod cannot read the window's size,
+and the 680px it had cut long titles).
 **Herdr Power Tools** ([stefanoginella/herdr-powertools](https://github.com/stefanoginella/herdr-powertools),
 Apache-2.0): four of its mods. **git-panel** (commit graph, branches,
 stage, commit, fetch / pull / push; palette "Git: …"; in SD only the
@@ -1525,12 +1544,16 @@ missing — without it a Mac that ran only `./install.sh` gets the thin
 header and keeps the app's own Changes and Spaces with no word why. New
 mods need `prefix+r`; a rewritten sd.json does not (the app watches it, and
 an outside edit wins over its own unsaved copy). The patch is small and
-marked (first line of each changed file), and every helper is in one new
-`sd-nvim.js`, the same file in both mods: git-panel's and git-diff's
+marked (first line of each changed .js file), and every helper is in two new
+files, each the same in both mods. `sd-nvim.js`: git-panel's and git-diff's
 `edit()` send the file, at the changed line, to sd-bar's big nvim when the
 layout has sd-bar, instead of splitting a powertools `file-editor` pane
 (which is not installed); git-panel's `pane()` sends a diff to the
-full-size diff view; git-diff's `shown()` counts that view. A checkout
+full-size diff view; git-diff's `shown()` counts that view. `sd-keys.js`:
+the keys above and the `?` card, one call at the top of each view's
+`on_key_down`. git-panel's `mod.json` also gains `"focusable": true` and
+its command loop a `focus` (it took no keyboard at all), and a press in
+its graph focuses it. A checkout
 with an older patch is reset and patched again by the script. Bumping `PIN` means
 reading the change and re-making the patch. Facts it rests on:
 
@@ -1973,9 +1996,10 @@ either one ever executes the fixture's malicious branch name
   status) borrows everything from `shell/prompt.sh` — the `__sd_c_*` palette
   (schemes shared with prompt-sd), compact-path builder, and cached async git
   segment — and supports the nvim-bash vi mode pill.
-  **prompt-zen** is the smallest, with no user or host: `…/dir/sub +2 *3 ?1 ❯`
+  **prompt-zen** is the smallest, with no user, host or directory: `+2 *3 ?1 ❯`
   on the left (file counts: staged, modified, untracked, `!` conflicted) and
-  the branch with `^ahead vbehind` at the right edge, in prompt-sd's palette.
+  the branch with `^ahead vbehind` at the right edge, in prompt-sd's palette;
+  outside a repository it is the `❯` alone.
   The counts are a third line of the same async git cache (`__sd_git_parse_status`
   writes `staged modified untracked conflicted ahead behind`; a cache an older
   prompt.sh wrote has no such line and is refreshed at once), so it runs no
@@ -1988,8 +2012,9 @@ either one ever executes the fixture's malicious branch name
   — absolute column, so readline's vi pill in front moves nothing, with the
   colours' own `\[ \]` stripped since readline does not nest them. Where
   bash differs: typed text that reaches the branch draws over it (zsh hides
-  it). Too narrow for both sides, or `$COLUMNS` unknown, and the branch joins
-  the left side — decided in shared code, so both shells agree.
+  it). Too narrow for both sides, or `$COLUMNS` unknown, and the branch moves
+  to the front of the left side (`main ^1 +2 ❯`) — decided in shared code,
+  so both shells agree.
   **prompt-maximus** is prompt-tc's capsules (palettes via `__tc_set_scheme`,
   git via `__tc_git_segment`, ❯ via `__tc_prompt_char`) over three lines —
   user@host · OS + version · kernel · shell + version / arch · CPU model ·

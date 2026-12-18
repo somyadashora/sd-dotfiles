@@ -103,8 +103,9 @@ for COLUMNS in 80 68 53 50 47 40; do
     "$__max_no_kernel" "$__max_no_osver" "$__max_no_cpu" "$__max_no_hist"
 done
 # prompt-zen in a window too narrow for both sides: the branch moves left.
+# "+1 *1 ?1 ❯ " and " main ^1" need 22 columns: 22 fits, 21 does not.
 prompt-zen default >/dev/null
-for COLUMNS in 80 40 30 20; do
+for COLUMNS in 80 30 22 21; do
   printf '### prompt=zen COLUMNS=%s\n' "$COLUMNS"
   render 0
 done

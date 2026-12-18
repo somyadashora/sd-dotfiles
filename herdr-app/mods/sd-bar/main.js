@@ -377,11 +377,12 @@ export default class SdBar extends View {
   async showView(name, cx) {
     if (!hasView(name)) return;
     select(VIEWS[name].child);
-    // git-diff reads J/K/V/S/W from the keyboard: give it the keyboard once
-    // it is on screen. git-panel is mouse-first and takes none.
-    if (name === "diff") {
+    // git-diff (J/K, Ctrl+d/u, ?) and git-panel (j/k, Enter, ?) read the
+    // keyboard: give it to them once they are on screen. The board takes none.
+    const mod = { diff: "git-diff", git: "git-panel" }[name];
+    if (mod) {
       await cx.sleep(80);
-      run("git-diff.focus");
+      run(`${mod}.focus`);
     }
   }
 

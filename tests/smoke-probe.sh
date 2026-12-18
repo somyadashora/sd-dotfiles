@@ -65,7 +65,11 @@ for __smoke_p in prompt-sd prompt-tc prompt-minimal prompt-maximus prompt-zen; d
   for __smoke_s in default catppuccin monokai-pro tokyonight material kanagawa cyberdream; do
     "$__smoke_p" "$__smoke_s" >/dev/null
     __smoke_prompt
-    case "$__smoke_ps" in
+    # prompt-zen draws no directory: there it is the ❯ that must be there.
+    case "$__smoke_p:$__smoke_ps" in
+      prompt-zen:*smoke-dir*) __smoke_say 1 "prompt-zen $__smoke_s leaves the cwd out (got: $__smoke_ps)" ;;
+      prompt-zen:*❯*) __smoke_say 0 "prompt-zen $__smoke_s leaves the cwd out" ;;
+      prompt-zen:*) __smoke_say 1 "prompt-zen $__smoke_s draws the ❯ (got: $__smoke_ps)" ;;
       *smoke-dir*) __smoke_say 0 "$__smoke_p $__smoke_s renders the cwd" ;;
       *) __smoke_say 1 "$__smoke_p $__smoke_s renders the cwd (got: $__smoke_ps)" ;;
     esac

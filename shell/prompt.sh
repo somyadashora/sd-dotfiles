@@ -405,8 +405,6 @@ __sd_prompt_path_segment() {
     fi
   fi
 
-  # The bare text too, for prompts that measure it (prompt-zen).
-  __sd_prompt_path_text=$display
   __sd_prompt_escape "$display"
   __sd_prompt_path_value=$__sd_prompt_escaped_value
 }
@@ -462,16 +460,17 @@ __mini_build_prompt() {
   __sd_prompt_value="${__sd_c_user:-}${__sd_tok_user}${c_reset} ${__sd_c_path:-}${__sd_prompt_path_value}${c_reset}${__sd_git_prompt_segment_value} ${char}"
 }
 
-# ── prompt-zen: …/dir +2 *3 ?1 ❯ · · ·  main ^1 ──────────────────────────
-# Where you are and what the working tree holds, on the left; the branch, and
-# how far it is from its upstream, at the right edge. No user, no host.
+# ── prompt-zen: +2 *3 ?1 ❯ · · · · · · · ·  main ^1 ─────────────────────────
+# What the working tree holds, and the prompt character, on the left; the
+# branch, and how far it is from its upstream, at the right edge. No user, no
+# host, no directory: outside a repository the whole prompt is the ❯.
 #   +N staged · *N modified · ?N untracked · !N conflicted   (files)
 #   ^N ahead · vN behind                                      (commits)
 # The counts come from the same cached background `git status` as every other
 # prompt, so drawing one costs no git run. The left side goes in
 # __sd_prompt_value, the right in __sd_prompt_rvalue (its width in
 # __sd_prompt_rvalue_width): zsh draws it as RPROMPT, bash as a zero-width
-# block at the end of the line (bash/.bash_prompt_zen). When the two sides
+# block at the start of the line (bash/.bash_prompt_zen). When the two sides
 # would not fit in $COLUMNS, or $COLUMNS is unknown, the branch joins the
 # left side instead and __sd_prompt_rvalue stays empty.
 __zen_mark() {  # COUNT SIGN COLOR: append "+2" to the marks, when COUNT > 0
@@ -489,7 +488,6 @@ __zen_build_prompt() {
   __sd_prompt_rvalue="" __sd_prompt_rvalue_width=0
   __zen_marks="" __zen_marks_text=""
 
-  __sd_prompt_path_segment
   if __sd_git_find && __sd_git_head_name "$__sd_git_dir"; then
     __sd_git_status_flags_cached "$__sd_git_repo_root"
     if [[ "$__sd_git_status_flags" == "…" ]]; then
@@ -533,22 +531,23 @@ __zen_build_prompt() {
   fi
 
   if [[ -n "$right" ]]; then
-    # path, " marks", " ❯ " — and the right side needs a column of its own
-    # before it and leaves the last one empty, as zsh's RPROMPT does.
-    w=$(( ${#__sd_prompt_path_text} + 2 ))
-    [[ -n "$__zen_marks_text" ]] && w=$(( w + 1 + ${#__zen_marks_text} ))
+    # "marks ", "❯ " — and the right side needs a column of its own before
+    # it and leaves the last one empty, as zsh's RPROMPT does.
+    w=2
+    [[ -n "$__zen_marks_text" ]] && w=$(( w + ${#__zen_marks_text} + 1 ))
     cols=${COLUMNS:-0}
     [[ "$cols" =~ ^[0-9]+$ ]] || cols=0
     if (( cols > 0 && w + 1 + right_w + 1 <= cols )); then
       __sd_prompt_rvalue=$right __sd_prompt_rvalue_width=$right_w
     else
-      left_git=" $right"
+      left_git="$right "
     fi
   fi
 
-  __sd_prompt_value="${__sd_c_path:-}${__sd_prompt_path_value}${c_reset}"
-  [[ -n "$__zen_marks" ]] && __sd_prompt_value+=" ${__zen_marks}${c_reset}"
-  __sd_prompt_value+="${left_git} ${char}"
+  # Too narrow: "main ^1 +2 *3 ❯", the branch first as in the other prompts.
+  __sd_prompt_value=$left_git
+  [[ -n "$__zen_marks" ]] && __sd_prompt_value+="${__zen_marks}${c_reset} "
+  __sd_prompt_value+=$char
 }
 
 # ── prompt-tc: the TypeCraft two-line capsule prompt ─────────────────────────
@@ -967,9 +966,10 @@ __mini_prompt_minimal_help() {
 
 __zen_prompt_zen_help() {
   printf 'Usage: prompt-zen [scheme]\n\n'
-  printf 'The smallest prompt: directory and the working tree on the left, the\n'
-  printf 'branch at the right edge. No user, no host.\n'
-  printf '  …/dir/sub +2 *3 ?1 !1 ❯                              main ^1 v2\n'
+  printf 'The smallest prompt: the working tree and the ❯ on the left, the branch\n'
+  printf 'at the right edge. No user, no host, no directory; outside a repository\n'
+  printf 'it is the ❯ alone.\n'
+  printf '  +2 *3 ?1 !1 ❯                                       main ^1 v2\n'
   printf '  + staged · * modified · ? untracked · ! conflicted files\n'
   printf '  ^ commits ahead of upstream · v behind\n'
   printf 'In a window too narrow for both sides the branch moves left.\n'

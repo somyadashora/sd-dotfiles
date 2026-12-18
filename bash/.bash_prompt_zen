@@ -2,12 +2,12 @@
 if [[ $- == *i* ]]; then
 
 # ──────────────────────────────────────────────────────────────────────────────
-#  Zen prompt — the smallest one. No user, no host:
-#      …/dir/sub +2 *3 ?1 ❯                                     main ^1
-#  The directory and what the working tree holds on the left (+ staged,
-#  * modified, ? untracked, ! conflicted — file counts), the branch at the
-#  right edge with ^ahead / vbehind. ❯ is green after a successful command,
-#  red after a failed one.
+#  Zen prompt — the smallest one. No user, no host, no directory:
+#      +2 *3 ?1 ❯                                               main ^1
+#  What the working tree holds on the left (+ staged, * modified,
+#  ? untracked, ! conflicted — file counts), the branch at the right edge
+#  with ^ahead / vbehind; outside a repository, the ❯ alone. ❯ is green
+#  after a successful command, red after a failed one.
 #
 #  Switch to it:   prompt-zen [scheme]   (prompt-zen -h)
 #

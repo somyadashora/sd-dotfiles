@@ -119,7 +119,7 @@ __sd_prompt_switch() {
 #   prompt-minimal [scheme]  user ~/path [branch|flags] ❯
 #   prompt-maximus [scheme]  prompt-tc's capsules over three lines, plus the
 #                            OS, kernel, shell, arch, CPU, cores and RAM
-#   prompt-zen [scheme]      …/path +2 *3 ?1 ❯ · · · branch ^1 (no user)
+#   prompt-zen [scheme]      +2 *3 ?1 ❯ · · · branch ^1 (no user, no dir)
 #   prompt-sd -h             list available schemes
 function prompt-sd {
   __sd_prompt_switch prompt-sd sd __sd_set_scheme __sd_prompt_sd_help "$@" || return

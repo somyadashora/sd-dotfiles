@@ -367,8 +367,8 @@ prompt-sd -h             #   schemes: default catppuccin monokai-pro tokyonight
                          #            material kanagawa cyberdream
 prompt-maximus           # prompt-tc plus the machine: OS, kernel, shell,
                          #   arch, CPU, cores, RAM (read once per shell)
-prompt-zen               # the smallest: dir and file counts (+2 *3 ?1) left,
-                         #   the branch (^ahead vbehind) at the right edge
+prompt-zen               # the smallest: no dir, file counts (+2 *3 ?1) and ❯
+                         #   left, the branch (^ahead vbehind) at the right edge
 nvim-zsh / nvim-bash     # vi editing mode with an I/N pill (emacs-zsh undoes)
 tmux-cs                  # print the tmux keybinding cheatsheet
 herdr-cs                 # print the herdr cheatsheet (keys + plugin usage)
