@@ -1485,8 +1485,10 @@ whole window). Machine stats come from Power Tools' machine-stats
 (`shared("machine-stats")`, figures older than 3 min ignored) as bars in a
 card at the bottom, for the picked machine or the focused space's; nothing
 is read here, and the only timers are a 30s redraw for the ages and the
-task lists' (below). A working Claude Code agent's row has its task list on
-the second line: a small bar, done / total, what it is doing now. Under 120px
+task lists' (below). A Claude Code agent's row has its task list on the
+second line while the list is not finished, and the focused row always: a
+small bar, done / total, what it is doing now (or does next; "all done").
+A waiting row keeps its question there. Under 120px
 wide (the sidebar button's rail) it is the board button over a column of
 space chips. Data, colours and marks are `lib.js`, shared with the board.
 
@@ -1529,8 +1531,10 @@ spaces-sidebar (`task-data.js` / `tasks.js`, Apache-2.0), Claude Code only
   (`sessionId`) and one file per task in `tasks/<sessionId>/<n>.json`. The
   pid is the terminal's `foreground.pid` (`terminals()`), else a child of it
   (one `ps`). One `sh` per machine (`exec`'s `on`) every 4s, for the agents
-  working or waiting — all Claude Code agents while the board is on screen —
-  only while the window shows; a `cksum` of the files is the stamp, so an
+  working or waiting, the focused one, and any not read since a few seconds
+  into its present state (a turn's last updates land just before it ends,
+  often between two reads) — all Claude Code agents while the board is on
+  screen — only while the window shows; a `cksum` of the files is the stamp, so an
   unchanged list costs that. Every copy of the mod ticks; the first due one
   reads (`shared("sd-side.tasks-at")`), and the lists are
   `shared("sd-side.tasks")`.

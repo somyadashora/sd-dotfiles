@@ -28,16 +28,17 @@
 // show it over the terminals and take it away again. The picker (pick.js,
 // Ctrl+b f / Ctrl+b w) is the same mod again, as a popup.
 //
-// A working Claude Code agent's row has its task list on the second line
-// (tasks.js): a small bar, done / total, what it is doing now.
+// A Claude Code agent's row has its task list on the second line while the
+// list is not finished, and on the focused row (tasks.js): a small bar, done /
+// total, what it is doing now.
 //
 // agent.next / agent.prev walk the agents in this order (setAgentOrder).
 // Machine stats come from Herdr Power Tools' machine-stats (shared
 // "machine-stats"), when it runs: nothing is read here. Narrower than 120 px
 // (the sidebar button's rail) it is a column of space chips. Data is the
 // app's own but the task lists (tasks.js: a 4 s read while the window shows,
-// of working agents only, unless the board is up); the other timer is a 30 s
-// redraw for the ages.
+// of the agents working, waiting, focused or just changed, all of them while
+// the board is up); the other timer is a 30 s redraw for the ages.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";

@@ -5,16 +5,18 @@
 //
 // Reading: one `sh` per machine (exec's `on`, so a remote space works), every
 // 4 s while the window shows, for the Claude Code agents that are working or
-// waiting — every Claude Code agent while the board is on screen. An unchanged
-// list costs a checksum. What was read is shared ("sd-side.tasks"), so the
+// waiting, the focused one, and one whose state changed since it was last
+// read (a turn that ended between two reads) — every Claude Code agent while
+// the board is on screen. An unchanged list costs a checksum. What was read is shared ("sd-side.tasks"), so the
 // sidebar, the board and the picker agree, and kept when Claude Code clears a
 // finished list. Nothing runs under `herdr-app check`.
 //
 // Drawing: on a board card, a bar with a segment per task, done / total, the
 // task in progress and the list itself (folded past 8 lines; a task's
 // description on a click), after the Plans panel of FBisca/herdr-app-mods. In
-// the sidebar, a working agent's second line: a small bar, done / total and
-// what it is doing now.
+// the sidebar, the second line of an agent whose list is not finished (of the
+// focused one, finished or not; a waiting one keeps its question there): a
+// small bar, done / total and what it is doing now, or does next.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, setShared, shared } from "herdr";
@@ -39,10 +41,14 @@ export function readTasks(cx, snap, board) {
   if (checking() || busy || windowHidden()) return;
   const store = shared(STORE) ?? {};
   const live = new Set(snap.agents.map((r) => r.address));
+  const now = Date.now();
+  // Read again until a read lands a few seconds into the agent's present
+  // state: the last updates of a turn come just before it ends.
+  const stale = (r) => store[r.address]?.pid !== r.pid || store[r.address].at < now - r.ms + 3000;
   const want = snap.agents.filter((r) => isClaude(r) && r.kind !== "offline" && r.pid
-    && (board || r.kind === "working" || r.kind === "waiting"));
+    && (board || r.kind === "working" || r.kind === "waiting" || r.focused || stale(r)));
   const missing = want.some((r) => store[r.address]?.pid !== r.pid);
-  if (Date.now() - (shared(LAST) ?? 0) < EVERY - 500 && !(board && missing)) return;
+  if (now - (shared(LAST) ?? 0) < EVERY - 500 && !missing) return;
   if (!want.length) {
     if (Object.keys(store).some((a) => !live.has(a))) setShared(STORE, keep(store, live));
     return;
@@ -68,9 +74,11 @@ export function readTasks(cx, snap, board) {
       }
       if (!out) continue;
       for (const r of rows) {
-        const e = nextEntry(mine(r), out.get(String(r.pid)));
-        if (e) next[r.address] = { ...e, pid: r.pid };
-        else delete next[r.address];
+        const got = out.get(String(r.pid));
+        if (!got) continue;
+        // No session: kept as such, so it is not asked for again at once.
+        const e = nextEntry(mine(r), got) ?? { sid: null, stamp: null, start: null, tasks: [], at: Date.now() };
+        next[r.address] = { ...e, pid: r.pid };
       }
     }
     busy = false;
@@ -133,19 +141,21 @@ function nowText(r, cur) {
   return cur.status === "active" && r.kind === "working" ? cur.form ?? cur.subject : cur.subject;
 }
 
-// The sidebar's second line for a working agent with a list not yet done:
-// a small bar, done / total and what it is doing. Null otherwise.
+// The sidebar's second line: for an agent whose list is not finished, and for
+// the focused one, a small bar, done / total and what it is doing (or does
+// next; "all done"). Null for a waiting one (its question has the line) and
+// for one with no list.
 export function sideTaskLine(t, r, ink = null) {
-  const e = r.kind === "working" ? tasksOf(r) : null;
+  const e = r.kind !== "waiting" && r.kind !== "offline" ? tasksOf(r) : null;
   if (!e) return null;
   const p = progress(e.tasks);
-  if (p.finished) return null;
+  if (p.finished && !r.focused) return null;
   const { states } = lists(r, e);
   const sub = ink ? alpha(ink, 0.72) : t.muted;
   return h_flex().w_full().min_w(0).h(16).gap(6).items_center()
     .child(div().w(32).flex_none().child(taskBar(t, states, { h: 3, most: 8, ink })))
     .child(div().flex_none().font_family(mono()).text_size(10).text_color(sub).child(`${p.done}/${p.total}`))
-    .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(sub).child(nowText(r, p.current) ?? ""));
+    .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(sub).child(p.finished ? "all done" : nowText(r, p.current) ?? ""));
 }
 // The same in words, for a row's tooltip.
 export function taskTip(r) {
