@@ -672,6 +672,61 @@ else
     node --input-type=module --check <"$f" >"$work/happ-js.log" 2>&1 || happ_bad="$happ_bad ${f#"$repo"/}"
   done
   if [ -z "$happ_bad" ]; then pass "herdr-app mods' JavaScript parses"; else fail "herdr-app mods do not parse:$happ_bad"; fi
+  # sd-side's task lists (task-data.js, pure): its script against a Claude
+  # Code config dir — an old finished list (1-2), then the one being worked
+  # (3-5), a session found through the parent's pid, an unchanged list, no
+  # session — and the rules for where a list starts and what a task shows.
+  cc="$work/claude-cc"
+  mkdir -p "$cc/sessions" "$cc/tasks/sess-a"
+  printf '{"pid":4242,"sessionId":"sess-a"}\n' > "$cc/sessions/4242.json"
+  cct() { # id status minute blockedBy
+    printf '{\n  "id": "%s",\n  "subject": "Task %s",\n  "activeForm": "Doing %s",\n  "status": "%s",\n  "blockedBy": [%s]\n}\n' \
+      "$1" "$1" "$1" "$2" "$4" > "$cc/tasks/sess-a/$1.json"
+    touch -t "2001010${3}00" "$cc/tasks/sess-a/$1.json"
+  }
+  cct 1 completed 1 ""; cct 2 completed 2 ""; cct 3 completed 6 ""; cct 4 in_progress 7 ""; cct 5 pending 5 '"4"'
+  if CLAUDE_CONFIG_DIR="$cc" node --input-type=module - "$repo/herdr-app/mods/sd-side/task-data.js" "$$" >"$work/tasks.log" 2>&1 <<'EOF'
+import { execFileSync } from "node:child_process";
+const m = await import(process.argv[2]);
+const bad = [];
+const eq = (what, a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) bad.push(`${what}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`); };
+const run = (...args) => m.readOutput(execFileSync("/bin/sh", ["-c", m.SCRIPT, "sd-side", ...args], { encoding: "utf8" }));
+const r = run("4242", "-", "999999", "-").get("4242");
+eq("session", r.sid, "sess-a");
+eq("files", r.files.length, 5);
+const e = m.nextEntry(null, r);
+eq("the list being worked", e.tasks.map((t) => `${t.id}:${t.status}`), ["3:done", "4:active", "5:pending"]);
+const byId = new Map(e.tasks.map((t) => [t.id, t]));
+eq("states", e.tasks.map((t) => m.stateOf(t, byId, "working")), ["done", "active", "waiting"]);
+eq("states, agent waiting", e.tasks.map((t) => m.stateOf(t, byId, "waiting")), ["done", "blocked", "waiting"]);
+eq("progress", [m.progress(e.tasks).done, m.progress(e.tasks).current.id], [1, "4"]);
+eq("unchanged", run("4242", r.stamp).get("4242").same, true);
+eq("no session", run("999999", "-").get("999999").none, true);
+// This shell's own pid has no session; one of its children (the sh that
+// runs the script) does not either: N, not an error.
+eq("a pid with no session", run(process.argv[3], "-").get(process.argv[3]).none, true);
+// Where a list starts. t(id, status, mtime).
+const t = (id, status, mtime, blockedBy = []) => ({ id: String(id), subject: `Task ${id}`, status, mtime, blockedBy });
+const old = [t(1, "done", 10), t(2, "done", 20)];
+eq("pending made after all done", m.listStart([...old, t(3, "active", 40), t(4, "pending", 30)]), "3");
+eq("one done in the new list", m.listStart([...old, t(3, "done", 50), t(4, "active", 60), t(5, "pending", 30)]), "3");
+eq("no pending: the start found before", m.listStart([...old, t(3, "done", 50), t(4, "active", 60)], "3"), "3");
+eq("no pending, nothing before: the whole file", m.listStart([...old, t(3, "done", 50), t(4, "active", 60)]), null);
+eq("a new list after all done", m.listStart([...old, t(3, "done", 50), t(4, "pending", 70)], "3"), "4");
+eq("a task added mid-list starts none", m.listStart([...old, t(3, "done", 50), t(4, "active", 60), t(5, "pending", 80)], "3"), "3");
+// Claude Code clearing a finished list: kept, every task done.
+const gone = m.nextEntry(e, { sid: "sess-a", stamp: "sess-a.none", files: [] });
+eq("cleared list kept as done", gone.tasks.map((x) => x.status), ["done", "done", "done"]);
+eq("another session starts afresh", m.nextEntry(e, { sid: "sess-b", stamp: "sess-b.none", files: [] }).tasks, []);
+const w = m.windowed(Array.from({ length: 20 }, (_, i) => t(i + 1, i < 12 ? "done" : i === 12 ? "active" : "pending", 1)));
+eq("folded past 8", [w.earlier, w.shown.length, w.more], [9, 6, 5]);
+if (bad.length) { console.log(bad.join("\n")); process.exit(1); }
+EOF
+  then
+    pass "sd-side task lists: the script finds and reads them, and where a list starts"
+  else
+    fail "sd-side task lists"; sed 's/^/      | /' "$work/tasks.log"
+  fi
 fi
 
 echo "== getdotfiles"

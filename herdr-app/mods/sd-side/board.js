@@ -3,12 +3,14 @@
 // terminals (the sidebar's ▦ button, Ctrl+b A; again, or opening an agent,
 // goes back). A waiting card quotes what the agent asks (lib.js
 // readQuestions, only while the board shows); a finished one can be
-// dismissed into Idle until it finishes again. After the board of
+// dismissed into Idle until it finishes again. A Claude Code agent's card
+// carries its task list (tasks.js). After the board of
 // herdr-nightglass (PickleHik3, MIT), itself after jkuepker/herdr-layouts
 // (MIT), on Herdr's own agent states.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { ALL, ICON, LOCAL, alpha, countText, counts, dismiss, dur, icon, inkOn, isDismissed, machineColor, mark, mono, openRow, questionOf, showTerminals } from "./lib.js";
+import { boardTasks } from "./tasks.js";
 
 const COLS = ["waiting", "working", "done", "idle"];
 const LABEL = { waiting: "Needs you", working: "Working", done: "Done", idle: "Idle" };
@@ -41,13 +43,14 @@ function button(t, id, label, primary, tint, act) {
     .child(label);
 }
 
-function card(t, r, k, many, keys) {
+function card(view, t, r, k, many, keys) {
   const tint = tone(t, k);
   const waiting = k === "waiting";
   const offline = r.kind === "offline";
   const q = waiting ? questionOf(r.address) : null;
   const where = [r.branch, r.dir].filter(Boolean).join(" · ");
   const mc = machineColor(t, r.machine, keys);
+  const tasks = boardTasks(view, t, r, k);
   return h_flex().id(`sd-bc-${r.address}`).w_full().flex_none().items_stretch().rounded(10).overflow_hidden()
     .bg(waiting ? alpha(tint, 0.1) : t.raised).border(1).border_color(waiting ? alpha(tint, 0.38) : t.border)
     .opacity(offline ? 0.6 : 1).cursor_pointer().hover((s) => s.bg(waiting ? alpha(tint, 0.16) : t.hover))
@@ -67,6 +70,7 @@ function card(t, r, k, many, keys) {
         .child(div().font_family(mono()).text_size(10).font_semibold().text_color(tint).child("ASKS YOU"))
         .child(div().w_full().min_w(0).text_size(12).text_color(q ? t.foreground : t.muted).child(q ?? r.report ?? "reading its screen…"))))
       .when(!waiting && Boolean(r.report), (el) => el.child(div().w_full().min_w(0).truncate().text_size(12).text_color(t.muted).child(r.report)))
+      .when(Boolean(tasks), (el) => el.child(tasks))
       .when(Boolean(where), (el) => el.child(div().w_full().min_w(0).truncate().font_family(mono()).text_size(10.5).text_color(t.dim).child(where)))
       .child(h_flex().w_full().gap(6).pt(2).items_center()
         .child(button(t, `sd-bo-${r.address}`, waiting ? "Answer" : "Open", waiting, tint, () => openRow(r)))
@@ -77,7 +81,7 @@ function card(t, r, k, many, keys) {
           .text_color(t.muted).child(r.program.name)))));
 }
 
-function column(t, k, rows, many, keys) {
+function column(view, t, k, rows, many, keys) {
   const tint = tone(t, k);
   const hot = k === "waiting" && rows.length > 0;
   return v_flex().id(`sd-bcol-${k}`).flex_1().min_w(0).h_full().gap(8).p(8).rounded(16)
@@ -90,7 +94,7 @@ function column(t, k, rows, many, keys) {
       .child(div().flex_1())
       .when(k === "done" && rows.length > 1, (el) => el.child(button(t, "sd-bd-all", "Dismiss all", false, tint, () => dismiss(rows)))))
     .child(v_flex().id(`sd-bcl-${k}`).w_full().flex_1().min_h(0).gap(8).overflow_y_scroll()
-      .children(rows.map((r) => card(t, r, k, many, keys)))
+      .children(rows.map((r) => card(view, t, r, k, many, keys)))
       .when(!rows.length, (el) => el.child(div().w_full().py(18).text_center().text_size(12).text_color(t.dim)
         .child(k === "waiting" ? "Nothing needs you" : "None"))));
 }
@@ -131,5 +135,5 @@ export function renderBoard(view, t, snap) {
     // A plain flex row: h_flex centres its children, which would shrink
     // each column to its header.
     .child(div().flex().flex_row().w_full().flex_1().min_h(0).gap(10)
-      .children(COLS.map((k) => column(t, k, cols[k], many, keys))));
+      .children(COLS.map((k) => column(view, t, k, cols[k], many, keys))));
 }

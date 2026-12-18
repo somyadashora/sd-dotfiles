@@ -111,9 +111,10 @@ unset __sd_abbrev
 source "$DOTFILES_DIR/zsh/.zsh_aliases"
 source "$DOTFILES_DIR/zsh/.zsh_prompt"
 
-# Startup prompt + color scheme for new shells (silenced). Change the scheme
-# here, or per-shell with `prompt-sd <scheme>` / `prompt-tc <scheme>`.
-prompt-sd kanagawa >/dev/null
+# Startup prompt + color scheme for new shells (silenced). Change the prompt
+# or scheme here, or per-shell with `prompt-sd <scheme>`, `prompt-zen <scheme>`
+# and the rest.
+prompt-zen kanagawa >/dev/null
 
 # Fish-style suggestions and command-line highlighting. Found wherever the
 # platform puts them: sd-tools (the Linux/Termux installers), Homebrew, the

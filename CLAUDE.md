@@ -237,7 +237,8 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # older one brought up to date; Power Tools taken in where
                                 # installed and given back where not; what is not linked
                                 # yet named, with install.sh), its keys matching
-                                # herdr-app/gen-keys, its JSON and (with node) JS parsing.
+                                # herdr-app/gen-keys, its JSON and (with node) JS parsing,
+                                # and sd-side's task-list script and rules.
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -1483,7 +1484,9 @@ for a waiting one, which pulses for its first 10 s only (a loop redraws the
 whole window). Machine stats come from Power Tools' machine-stats
 (`shared("machine-stats")`, figures older than 3 min ignored) as bars in a
 card at the bottom, for the picked machine or the focused space's; nothing
-is read here, and the only timer is a 30s redraw for the ages. Under 120px
+is read here, and the only timers are a 30s redraw for the ages and the
+task lists' (below). A working Claude Code agent's row has its task list on
+the second line: a small bar, done / total, what it is doing now. Under 120px
 wide (the sidebar button's rail) it is the board button over a column of
 space chips. Data, colours and marks are `lib.js`, shared with the board.
 
@@ -1508,6 +1511,45 @@ quote too. Chips filter by machine when more than one has agents. Settings
 → Look → Agents board (`board`, a switch whose "off" `set` hides the block)
 turns it off; that option is also what keeps SD listed without sd-side,
 as `sidebar` is (see **A missing mod**).
+
+**Agent task lists** (sd-side `tasks.js` + `task-data.js`): a Claude Code
+agent's card on the board carries the list it keeps with its Task tools
+(TaskCreate / TaskUpdate), after the Plans panel of FBisca/herdr-app-mods
+(no licence: the look only, no code): a bar with a segment per task
+(one bar past 24) coloured by state, done / total, then the tasks — ✓ done,
+◐ in progress (in its `activeForm` words while the agent works), ■ while
+the agent waits on you, ◑ stopped, ○ ready, a dim ○ "after #n" for one whose
+`blockedBy` is not done — folded past 8 lines (Power Tools' `windowed`), a
+task's description on a click. Open by default on Working and Needs you
+cards; the bar's row folds it. The reader is after Power Tools'
+spaces-sidebar (`task-data.js` / `tasks.js`, Apache-2.0), Claude Code only
+(no Codex or TodoWrite lists). Facts it rests on:
+
+- Claude Code writes `${CLAUDE_CONFIG_DIR:-~/.claude}/sessions/<pid>.json`
+  (`sessionId`) and one file per task in `tasks/<sessionId>/<n>.json`. The
+  pid is the terminal's `foreground.pid` (`terminals()`), else a child of it
+  (one `ps`). One `sh` per machine (`exec`'s `on`) every 4s, for the agents
+  working or waiting — all Claude Code agents while the board is on screen —
+  only while the window shows; a `cksum` of the files is the stamp, so an
+  unchanged list costs that. Every copy of the mod ticks; the first due one
+  reads (`shared("sd-side.tasks-at")`), and the lists are
+  `shared("sd-side.tasks")`.
+- **The files are the whole session's list**, not the one being worked on:
+  ids run on across every batch (this session's dir held 44 finished tasks
+  from earlier work under the 4 new ones). Claude Code's own rule is that a
+  task made once every earlier one is done starts a new list, but the files
+  have no creation time: every update rewrites the file (birth time = mtime,
+  measured). A **pending** task was never rewritten, so its mtime is when it
+  was made, and tasks are made in id order. So `listStart` starts a list at
+  a task when everything before it is done and it was made (its own mtime
+  if pending, else a pending later task's) no earlier than they last
+  changed; with no pending task left it keeps the start found before, and
+  with none ever (a list read for the first time once all but the last
+  started) it shows the whole file, folded.
+- Claude Code may delete the files once every task is done (Power Tools
+  replays the transcript then); a list whose files go, in the same session,
+  is kept with every task done. Another session in the terminal starts
+  afresh.
 
 **Go to… (`prefix+f`, `prefix+w`)** is sd-side a third time, `props {role:
 "pick"}`, opened by sd-prefix's `pick` as a popup (`at: "top"`), so it needs

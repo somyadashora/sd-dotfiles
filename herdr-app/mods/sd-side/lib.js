@@ -218,6 +218,8 @@ export function snapshot({ all = false } = {}) {
           status, kind: offline ? "offline" : status, program: prog, title: String(title).trim() || short(p.terminal),
           cwd, dir: shortPath(cwd), branch: p.branch, focused: foc?.pane === p.pane, pinned: Boolean(a?.pinned), settled: Boolean(tab.settled),
           ms: sinceOf(p.terminal, status, a?.since, term, tab, now), report: agent ? reportText(term) : null,
+          // For the task lists (tasks.js): which agent, and its process.
+          app: p.app ?? a?.app ?? null, pid: term?.foreground?.pid ?? null,
         };
         group.rows.push(r);
         space.rows.push(r);

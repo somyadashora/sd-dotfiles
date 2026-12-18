@@ -155,6 +155,11 @@ match (title, program, space, folder, branch, "waiting", the id).
 AGENTS BOARD: Needs you / Working / Done / Idle, over the terminals.
   A waiting card quotes what it asks; Answer goes there, Dismiss puts a
   finished one in Idle. Settings > Look > Agents board turns it off.
+  A Claude Code agent's card carries its task list (TaskCreate): a bar
+  with a segment per task, done/total, and the tasks: done, in progress,
+  ready, after #n (waits on another). Click the bar to fold the list, a
+  task for its description. In the sidebar a working agent's row shows
+  the bar, done/total and what it is doing now.
 
 THEMES: SD Monokai Catppuccin (nvim's own), SD Pastel (filled pastels)
 and the five terminal themes (Ctrl+b Alt+t).
