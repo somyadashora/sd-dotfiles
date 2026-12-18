@@ -45,14 +45,17 @@ __sd_epoch() {
 # maximum speed in very large repos.
 : "${SD_GIT_PROMPT_UNTRACKED:=normal}"
 
-# Controls compact path display for deep directories.  Edit these values
-# and re-source the rc file to change the prompt immediately.
-# Example with top=2 and bottom=4:
-#   ~/dir1/dir2/dir3/.../dir8/dir9 -> ~/dir1/dir2/--/dir6/dir7/dir8/dir9
-# Example with top=0 and bottom=3:
-#   ~/dir1/dir2/dir3/.../dir8/dir9 -> ~/--/dir7/dir8/dir9
-SD_PROMPT_PATH_TOP_DIRS=2
-SD_PROMPT_PATH_BOTTOM_DIRS=2
+# How much of a deep directory the prompts (and the Claude status line) show:
+# the last BOTTOM directories, after the first TOP, with MARKER for what is
+# left out. Read at every prompt, so setting one in a running shell applies
+# at the next prompt. The default is the last two directories:
+#   ~/dir1/dir2/dir3/dir4  -> …/dir3/dir4
+#   ~/dir1/dir2            -> ~/dir1/dir2       (not deeper: shown whole)
+# Example with top=2 and bottom=2:
+#   ~/dir1/dir2/dir3/dir4/dir5 -> ~/dir1/dir2/…/dir4/dir5
+: "${SD_PROMPT_PATH_TOP_DIRS:=0}"
+: "${SD_PROMPT_PATH_BOTTOM_DIRS:=2}"
+: "${SD_PROMPT_PATH_MARKER:=…}"
 
 # Small bit of shell state used to avoid recomputing paths every prompt.
 __sd_git_prompt_last_root=""
@@ -313,23 +316,25 @@ __sd_git_prompt_segment() {
 }
 
 __sd_prompt_path_segment() {
-  # Build a compact path for deep directories.  The number of directories kept
-  # from the top and bottom comes from SD_PROMPT_PATH_TOP_DIRS and
-  # SD_PROMPT_PATH_BOTTOM_DIRS above.
-  # Example with top=2 and bottom=4:
-  #   ~/dir1/dir2/dir3/.../dir8/dir9 -> ~/dir1/dir2/--/dir6/dir7/dir8/dir9
-  # If the path is not deeper than top+bottom, it is shown in full.
+  # Build a compact path for deep directories: SD_PROMPT_PATH_TOP_DIRS
+  # directories from the top, SD_PROMPT_PATH_BOTTOM_DIRS from the bottom,
+  # SD_PROMPT_PATH_MARKER between them (see the top of this file).
+  #   top=0 bottom=2:  ~/dir1/dir2/dir3/dir4     -> …/dir3/dir4
+  #   top=2 bottom=2:  ~/dir1/dir2/dir3/dir4/dir5 -> ~/dir1/dir2/…/dir4/dir5
+  # If the path is not deeper than top+bottom, it is shown in full. With no
+  # top directories the ~ or / goes too: the marker already says "cut".
   #
   # Components are peeled off with ${x#*/} rather than split into an array:
   # same result in both shells (counts match `IFS=/ read -a`, including an
   # empty component from a `//`), no 0- vs 1-based indexing to get wrong.
   __sd_prompt_path_value=""
 
-  local cwd=$PWD prefix rest count display top_dirs bottom_dirs top_path bottom_path tmp idx
+  local cwd=$PWD prefix rest count display top_dirs bottom_dirs top_path bottom_path tmp idx mark
 
-  top_dirs=${SD_PROMPT_PATH_TOP_DIRS:-2}
+  top_dirs=${SD_PROMPT_PATH_TOP_DIRS:-0}
   bottom_dirs=${SD_PROMPT_PATH_BOTTOM_DIRS:-2}
-  [[ "$top_dirs" =~ ^[0-9]+$ ]] || top_dirs=2
+  mark=${SD_PROMPT_PATH_MARKER-…}
+  [[ "$top_dirs" =~ ^[0-9]+$ ]] || top_dirs=0
   [[ "$bottom_dirs" =~ ^[0-9]+$ ]] || bottom_dirs=2
 
   if [[ "$cwd" == "$HOME" ]]; then
@@ -367,19 +372,12 @@ __sd_prompt_path_segment() {
       bottom_path=""
       (( bottom_dirs > 0 )) && bottom_path="/${tmp%/}"
 
-      if [[ "$prefix" == "~" ]]; then
-        if [[ -n "$top_path" ]]; then
-          display="~${top_path}/--${bottom_path}"
-        else
-          # shellcheck disable=SC2088  # a literal ~ is the display
-          display="~/--${bottom_path}"
-        fi
+      if [[ -z "$top_path" ]]; then
+        display="${mark}${bottom_path}"
+      elif [[ "$prefix" == "~" ]]; then
+        display="~${top_path}/${mark}${bottom_path}"
       else
-        if [[ -n "$top_path" ]]; then
-          display="${top_path}/--${bottom_path}"
-        else
-          display="/--${bottom_path}"
-        fi
+        display="${top_path}/${mark}${bottom_path}"
       fi
     elif [[ "$prefix" == "~" ]]; then
       # shellcheck disable=SC2088  # a literal ~ is the display

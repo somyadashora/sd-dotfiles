@@ -137,6 +137,14 @@ function reportText(term) {
   return null;
 }
 const tilde = (cwd, home) => (!cwd ? "" : home && cwd === home ? "~" : home && cwd.startsWith(home + "/") ? "~" + cwd.slice(home.length) : cwd);
+// A folder as the shell prompts draw it (shell/prompt.sh): the last two
+// directories once it is deeper than that, "…" for the rest.
+//   ~/a/b -> ~/a/b    ~/a/b/c -> …/b/c    /usr/local/share -> …/local/share
+export const shortPath = (p) => {
+  if (!p || p === "~" || p === "/") return p ?? "";
+  const parts = p.replace(/^~?\//, "").replace(/\/+$/, "").split("/");
+  return parts.length > 2 ? "…/" + parts.slice(-2).join("/") : p;
+};
 const homeOf = (cwd) => {
   const m = /^(\/home\/[^/]+|\/Users\/[^/]+|\/root)(\/|$)/.exec(cwd ?? "");
   return m ? m[1] : null;
@@ -208,7 +216,7 @@ export function snapshot({ all = false } = {}) {
           address: p.terminal, short: short(p.terminal), pane: p.pane, space: s.id, spaceName: s.name,
           tab: tab.id, tabName: tab.name, machine: m.key, machineName: m.name, agent,
           status, kind: offline ? "offline" : status, program: prog, title: String(title).trim() || short(p.terminal),
-          cwd, branch: p.branch, focused: foc?.pane === p.pane, pinned: Boolean(a?.pinned), settled: Boolean(tab.settled),
+          cwd, dir: shortPath(cwd), branch: p.branch, focused: foc?.pane === p.pane, pinned: Boolean(a?.pinned), settled: Boolean(tab.settled),
           ms: sinceOf(p.terminal, status, a?.since, term, tab, now), report: agent ? reportText(term) : null,
         };
         group.rows.push(r);

@@ -8,15 +8,18 @@
 #  box. install.sh links it to ~/.claude/statusline.sh and points settings.json's
 #  statusLine at it.
 #
-#    (  reviewer ▶ ✱ Opus · high ▶  ~/sd-dotfiles ▶  main *3 ?1   +120 -14 )
-#    (  statusline work ▶ ⏲ ▰▰▰▱▱▱▱▱▱▱ 31% 62k/200k ▶ $1.24   14m   +156 -23 ▶ ⏳ 5h 23% 7d 41% )
+#    (  reviewer ▶ ✱ Opus · high ▶  …/mods/sd-side ▶  main *3 ?1   +120 -14 )      ( ⏲ ▰▰▰▱▱▱▱▱▱▱ 31% 62k/200k )
+#    (  statusline work )                                           ( $1.24   14m   +156 -23 ◀ ⏳ 5h 23% 7d 41% )
 #
-#  Line 1: agent (when there is one) · model (+ effort, fast mode, output
-#  style) · directory · git — branch, ^ahead vbehind, +staged *modified
-#  ?untracked !conflicted FILES, then the uncommitted line delta against HEAD.
-#  Line 2: session name (when there is one) · context used (of the
-#  auto-compact window, as Claude Code reports it) · session cost, wall time,
-#  lines Claude wrote · plan rate limits, when Claude Code sends them.
+#  Each row is a capsule on the left and one pushed to the right edge: what
+#  and where on the left, how much on the right, so both rows' gauges stack.
+#  Row 1: agent (when there is one) · model (+ effort, fast mode, output
+#  style) · directory (the last two, as the prompts show it) · git — branch,
+#  ^ahead vbehind, +staged *modified ?untracked !conflicted FILES, then the
+#  uncommitted line delta against HEAD; on the right, context used (of the
+#  auto-compact window, as Claude Code reports it).
+#  Row 2: session name (when there is one); on the right, session cost, wall
+#  time, lines Claude wrote · plan rate limits, when Claude Code sends them.
 #
 #  It is a third front end to the prompt engine, as bash and zsh are the other
 #  two: palettes, glyphs, the git-root finder, the HEAD reader and the compact
@@ -35,7 +38,8 @@
 #  SD_STATUSLINE_GIT_TTL seconds (default 15).
 #
 #  Narrow panes: anything that does not fit in $COLUMNS - 4 (Claude Code's own
-#  advice) is dropped, least useful first, instead of wrapping.
+#  advice) is dropped, least useful first, instead of wrapping; the right
+#  capsule ends on that column. With no COLUMNS the sides are two spaces apart.
 #
 #  Test by hand:
 #    echo '{"model":{"display_name":"Opus"},"workspace":{"current_dir":"'"$PWD"'"},
@@ -188,6 +192,7 @@ __sl_SESSION=$'\xef\x82\x86'
 __sl_CODE=$'\xef\x84\xa1'   __sl_LIMIT=$'\xef\x89\x92' __sl_PR=$'\xef\x82\x9b'
 __sl_FORK=$'\xef\x84\xa6'   __sl_FAST=$'\xef\x83\xa7'  __sl_AGENT=$'\xef\x88\x9b'
 __sl_FULL=$'\xe2\x96\xb0'   __sl_EMPTY=$'\xe2\x96\xb1'
+__sl_ARR_L=$'\xee\x82\xb2'  # U+E0B2, prompt-tc's arrow turned round
 
 # ── small helpers ────────────────────────────────────────────────────────────
 # Integer part of a JSON number ("23.5" -> 23, "" -> 0), into __sl_v.
@@ -264,14 +269,18 @@ __sl_seg() {
   fi
   __sl_cur="" __sl_curp=""
 }
+# $1 = right for a capsule on the right edge: its arrows point left (◀).
 __sl_capsule() {
-  local i n=${#__sl_txt[@]} bg fg prev=""
+  local i n=${#__sl_txt[@]} bg fg prev="" prevbg=""
   __sl_out="" __sl_outw=0
   (( n )) || return 0
   __sl_out="$__tc_R$__tc_fg_s0$__tc_CAP_L" __sl_outw=1
   for ((i = 0; i < n; i++)); do
     if (( i % 2 )); then bg=$__tc_bg_s1 fg=$__tc_fg_s1; else bg=$__tc_bg_s0 fg=$__tc_fg_s0; fi
-    if (( i )); then
+    if (( i )) && [[ ${1-} == right ]]; then
+      __sl_out+="$prevbg$fg$__sl_ARR_L$bg$__tc_B "
+      __sl_outw=$((__sl_outw + 2))
+    elif (( i )); then
       __sl_out+="$bg$prev$__tc_ARR$__tc_B "
       __sl_outw=$((__sl_outw + 2))
     else
@@ -279,7 +288,7 @@ __sl_capsule() {
     fi
     __sl_out+="${__sl_txt[i]} "
     __sl_outw=$((__sl_outw + __sl_wid[i] + 1))
-    prev=$fg
+    prev=$fg prevbg=$bg
   done
   __sl_out+="$__tc_R$prev$__tc_CAP_R$__tc_R"
   __sl_outw=$((__sl_outw + 1))
@@ -396,31 +405,94 @@ __sl_git_status() {
   __sl_git_read "$cache"
 }
 
-# ── line 1: agent ▶ model ▶ directory ▶ git ───────────────────────────────────
-# $1 = how much to give up: 1 the extras, 2 the line delta, 3 the agent name's
-# tail, 4 the path (to its last component), 5 the counts (prompt-tc's bare
-# flags instead), 6 a long branch name's tail, 7 the directory, 8 the agent.
-__sl_line1() {
-  local lvl=$1 f dirty branch=$__sl_branch_long
+# ── the two sides of a row ───────────────────────────────────────────────────
+# A row is a capsule on the left and one on the right edge: what and where on
+# the left, how much on the right (context, money and time, limits), so the
+# gauges of both rows stack in one column. __sl_side closes a side; the right
+# capsule runs right to left (◀ arrows), as a right-hand prompt does.
+__sl_side() {
+  if [[ $1 == left ]]; then
+    __sl_capsule; __sl_left=$__sl_out __sl_leftw=$__sl_outw
+  else
+    __sl_capsule right; __sl_right=$__sl_out __sl_rightw=$__sl_outw
+  fi
+  __sl_txt=() __sl_wid=()
+}
+# Columns the row takes with the narrowest gap: what the give-up loop tests.
+__sl_need() {
+  __sl_v=$((__sl_leftw + __sl_rightw))
+  [[ -n $__sl_left && -n $__sl_right ]] && __sl_v=$((__sl_v + 2))
+}
+# The row, the right side pushed to the edge of the budget, into __sl_v.
+# Unknown width (no COLUMNS): two spaces between, nothing pushed.
+__sl_join() {
+  local gap=0 pad
+  if [[ -n $__sl_right ]]; then
+    if (( __sl_known )); then
+      gap=$((__sl_budget - __sl_leftw - __sl_rightw))
+    elif [[ -n $__sl_left ]]; then
+      gap=2
+    fi
+    [[ -n $__sl_left ]] && (( gap < 2 )) && gap=2
+    (( gap < 0 )) && gap=0
+  fi
+  printf -v pad '%*s' "$gap" ''
+  __sl_v=$__sl_left$pad$__sl_right
+}
+
+# Context used, as a bar: $1 = cells (0: the percentage alone), $2 = 1 to add
+# the token counts.
+__sl_ctx_seg() {
+  local cells=$1 full i bar="" rest="" fg
+  __sl_level_fg "$__sl_ctx"; fg=$__sl_v
+  if (( cells )); then
+    full=$(( (__sl_ctx * cells + 50) / 100 ))
+    (( full > cells )) && full=$cells
+    for ((i = 0; i < cells; i++)); do
+      if (( i < full )); then bar+=$__sl_FULL; else rest+=$__sl_EMPTY; fi
+    done
+    __sl_put "$fg" "$__sl_CTX  $bar"
+    __sl_put "$__tc_fg_gray" "$rest"
+    __sl_put "$fg" " $__sl_ctx%"
+  else
+    __sl_put "$fg" "$__sl_CTX  $__sl_ctx%"
+  fi
+  if (( $2 )) && [[ -n $__sl_ctx_tok ]]; then
+    __sl_put "$__tc_fg_gray" " $__sl_ctx_tok"
+  fi
+  __sl_seg
+}
+
+# ── row 1: agent ▶ model ▶ directory ▶ git  ···  ◀ context ─────────────────────
+# $1 = how much to give up: 1 the model's extras, 2 the token counts (the %
+# says it), 3 the line delta, 4 the agent name's tail and half the bar, 5 the
+# path (to its last component), 6 the counts (prompt-tc's bare flags
+# instead), 7 a long branch name's tail and the bar (the % stays), 8 the
+# directory and the agent, 9 the model: in a pane that narrow the context
+# left matters more than a name you chose yourself.
+__sl_row1() {
+  local lvl=$1 f dirty branch=$__sl_branch_long cells=10
   __sl_txt=() __sl_wid=()
 
   # The agent the session runs as (--agent, or the agent setting).
   if [[ -n $__sl_agent_long ]] && (( lvl < 8 )); then
-    if (( lvl < 3 )); then f=$__sl_agent_long; else f=$__sl_agent_short; fi
+    if (( lvl < 4 )); then f=$__sl_agent_long; else f=$__sl_agent_short; fi
     __sl_put "$__tc_fg_peach" "$__sl_AGENT  $f"
     __sl_seg
   fi
 
-  __sl_put "$__tc_fg_mauve" "$__sl_MODEL  $j_model"
-  if (( lvl < 1 )); then
-    [[ -n $j_effort ]] && __sl_put "$__tc_fg_gray" " · $j_effort"
-    [[ $j_fast == true ]] && __sl_put "$__tc_fg_peach" " $__sl_FAST"
-    [[ -n $j_style && $j_style != default ]] && __sl_put "$__tc_fg_gray" "  $j_style"
+  if (( lvl < 9 )); then
+    __sl_put "$__tc_fg_mauve" "$__sl_MODEL  $j_model"
+    if (( lvl < 1 )); then
+      [[ -n $j_effort ]] && __sl_put "$__tc_fg_gray" " · $j_effort"
+      [[ $j_fast == true ]] && __sl_put "$__tc_fg_peach" " $__sl_FAST"
+      [[ -n $j_style && $j_style != default ]] && __sl_put "$__tc_fg_gray" "  $j_style"
+    fi
+    __sl_seg
   fi
-  __sl_seg
 
-  if [[ -n $__sl_path ]] && (( lvl < 7 )); then
-    if (( lvl < 4 )); then
+  if [[ -n $__sl_path ]] && (( lvl < 8 )); then
+    if (( lvl < 5 )); then
       __sl_put "$__tc_fg_green" "$__tc_DIR  $__sl_path"
     else
       __sl_put "$__tc_fg_green" "$__tc_DIR  $__sl_base"
@@ -428,54 +500,60 @@ __sl_line1() {
     __sl_seg
   fi
 
-  (( __sl_git )) || return 0
-  dirty=$((__sl_g_s + __sl_g_m + __sl_g_u + __sl_g_c))
-  if (( __sl_g_pending || dirty )); then f=$__tc_fg_teal; else f=$__tc_fg_pink; fi
-  (( lvl >= 6 )) && branch=$__sl_branch_short
-  __sl_put "$f" "$__tc_GIT $branch"
-  if (( lvl < 1 )); then
-    [[ -n $j_wt ]] && __sl_put "$__tc_fg_gray" "  $__sl_FORK $j_wt"
-    [[ -n $j_pr ]] && __sl_put "$__tc_fg_sky" "  $__sl_PR #$j_pr"
-  fi
-  if (( __sl_g_pending )); then
-    __sl_put "$f" "  …"
-  elif (( lvl < 5 )); then
-    f=""
-    (( __sl_g_ah )) && { __sl_put "$__tc_fg_sky" " ^$__sl_g_ah"; f=1; }
-    (( __sl_g_be )) && { __sl_put "$__tc_fg_mauve" " v$__sl_g_be"; f=1; }
-    (( __sl_g_s )) && { __sl_put "$__tc_fg_green" " +$__sl_g_s"; f=1; }
-    (( __sl_g_m )) && { __sl_put "$__tc_fg_red" " *$__sl_g_m"; f=1; }
-    (( __sl_g_u )) && { __sl_put "$__tc_fg_peach" " ?$__sl_g_u"; f=1; }
-    (( __sl_g_c )) && { __sl_put "$__tc_fg_red" " !$__sl_g_c"; f=1; }
-    if (( lvl < 2 && __sl_g_add + __sl_g_del )); then
-      __sl_put "$__tc_fg_gray" "  $__sl_CODE "
-      __sl_put "$__tc_fg_green" "+$__sl_g_add"
-      __sl_put "$__tc_fg_red" " -$__sl_g_del"
+  if (( __sl_git )); then
+    dirty=$((__sl_g_s + __sl_g_m + __sl_g_u + __sl_g_c))
+    if (( __sl_g_pending || dirty )); then f=$__tc_fg_teal; else f=$__tc_fg_pink; fi
+    (( lvl >= 7 )) && branch=$__sl_branch_short
+    __sl_put "$f" "$__tc_GIT $branch"
+    if (( lvl < 1 )); then
+      [[ -n $j_wt ]] && __sl_put "$__tc_fg_gray" "  $__sl_FORK $j_wt"
+      [[ -n $j_pr ]] && __sl_put "$__tc_fg_sky" "  $__sl_PR #$j_pr"
     fi
-  else
-    # prompt-tc's own flag string: + * ? ^N vN
-    f=""
-    (( __sl_g_s )) && f+="+"
-    (( __sl_g_m || __sl_g_c )) && f+="*"
-    (( __sl_g_u )) && f+="?"
-    (( __sl_g_ah )) && f+="^$__sl_g_ah"
-    (( __sl_g_be )) && f+="v$__sl_g_be"
-    if [[ -n $f ]]; then
-      __tc_colorize_flags "$f"
-      __sl_put "" "  "
-      __sl_cur+=$__tc_flags_colored __sl_curp+=$f
+    if (( __sl_g_pending )); then
+      __sl_put "$f" "  …"
+    elif (( lvl < 6 )); then
+      (( __sl_g_ah )) && __sl_put "$__tc_fg_sky" " ^$__sl_g_ah"
+      (( __sl_g_be )) && __sl_put "$__tc_fg_mauve" " v$__sl_g_be"
+      (( __sl_g_s )) && __sl_put "$__tc_fg_green" " +$__sl_g_s"
+      (( __sl_g_m )) && __sl_put "$__tc_fg_red" " *$__sl_g_m"
+      (( __sl_g_u )) && __sl_put "$__tc_fg_peach" " ?$__sl_g_u"
+      (( __sl_g_c )) && __sl_put "$__tc_fg_red" " !$__sl_g_c"
+      if (( lvl < 3 && __sl_g_add + __sl_g_del )); then
+        __sl_put "$__tc_fg_gray" "  $__sl_CODE "
+        __sl_put "$__tc_fg_green" "+$__sl_g_add"
+        __sl_put "$__tc_fg_red" " -$__sl_g_del"
+      fi
+    else
+      # prompt-tc's own flag string: + * ? ^N vN
+      f=""
+      (( __sl_g_s )) && f+="+"
+      (( __sl_g_m || __sl_g_c )) && f+="*"
+      (( __sl_g_u )) && f+="?"
+      (( __sl_g_ah )) && f+="^$__sl_g_ah"
+      (( __sl_g_be )) && f+="v$__sl_g_be"
+      if [[ -n $f ]]; then
+        __tc_colorize_flags "$f"
+        __sl_put "" "  "
+        __sl_cur+=$__tc_flags_colored __sl_curp+=$f
+      fi
     fi
+    __sl_seg
   fi
-  __sl_seg
+  __sl_side left
+
+  (( lvl >= 4 )) && cells=5
+  (( lvl >= 7 )) && cells=0
+  __sl_ctx_seg "$cells" $(( lvl < 2 ))
+  __sl_side right
 }
 
-# ── line 2: session name ▶ context ▶ cost ▶ rate limits ──────────────────────
+# ── row 2: session name  ···  ◀ cost, time, lines ◀ rate limits ────────────────
 # $1 = how much to give up: 1 reset countdowns, 2 wall time, 3 lines Claude
-# wrote, 4 the session name's tail, 5 token counts and the 7-day limit, 6 half
-# the bar and the cost, 7 the rate limits, 8 the session name. The name goes
-# last: in a narrow split it is what tells one Claude pane from the next.
-__sl_line2() {
-  local lvl=$1 cells=10 full i bar="" rest="" fg name sep=""
+# wrote, 4 the session name's tail, 5 the 7-day limit, 6 the cost, 7 the rate
+# limits, 8 the session name. The name goes last: in a narrow split it is
+# what tells one Claude pane from the next.
+__sl_row2() {
+  local lvl=$1 name sep=""
   __sl_txt=() __sl_wid=()
 
   # Which conversation this is: the title Claude gave it, /rename or --name.
@@ -484,21 +562,7 @@ __sl_line2() {
     __sl_put "$__tc_fg_blue" "$__sl_SESSION  $name"
     __sl_seg
   fi
-
-  (( lvl >= 6 )) && cells=5
-  full=$(( (__sl_ctx * cells + 50) / 100 ))
-  (( full > cells )) && full=$cells
-  for ((i = 0; i < cells; i++)); do
-    if (( i < full )); then bar+=$__sl_FULL; else rest+=$__sl_EMPTY; fi
-  done
-  __sl_level_fg "$__sl_ctx"; fg=$__sl_v
-  __sl_put "$fg" "$__sl_CTX  $bar"
-  __sl_put "$__tc_fg_gray" "$rest"
-  __sl_put "$fg" " $__sl_ctx%"
-  if (( lvl < 5 )) && [[ -n $__sl_ctx_tok ]]; then
-    __sl_put "$__tc_fg_gray" " $__sl_ctx_tok"
-  fi
-  __sl_seg
+  __sl_side left
 
   if (( lvl < 6 )) && [[ -n $__sl_cost ]]; then
     __sl_put "$__tc_fg_sky" "\$$__sl_cost"; sep="  "
@@ -529,6 +593,7 @@ __sl_line2() {
     fi
     __sl_seg
   fi
+  __sl_side right
 }
 
 # ── values ───────────────────────────────────────────────────────────────────
@@ -607,18 +672,25 @@ if [[ -n $j_rl5$j_rl7 ]]; then
 fi
 
 # ── draw ─────────────────────────────────────────────────────────────────────
-__sl_budget=$(( ${COLUMNS:-0} - 4 ))
-(( ${COLUMNS:-0} > 0 )) || __sl_budget=100000
+__sl_known=0 __sl_budget=100000
+if (( ${COLUMNS:-0} > 4 )); then __sl_known=1 __sl_budget=$(( COLUMNS - 4 )); fi
+
+for __sl_lvl in 0 1 2 3 4 5 6 7 8 9; do
+  __sl_row1 "$__sl_lvl"; __sl_need
+  (( __sl_v <= __sl_budget )) && break
+done
+__sl_join; __sl_l1=$__sl_v
 
 for __sl_lvl in 0 1 2 3 4 5 6 7 8; do
-  __sl_line1 "$__sl_lvl"; __sl_capsule
-  (( __sl_outw <= __sl_budget )) && break
+  __sl_row2 "$__sl_lvl"; __sl_need
+  (( __sl_v <= __sl_budget )) && break
 done
-__sl_l1=$__sl_out
+__sl_join
 
-for __sl_lvl in 0 1 2 3 4 5 6 7 8; do
-  __sl_line2 "$__sl_lvl"; __sl_capsule
-  (( __sl_outw <= __sl_budget )) && break
-done
-
-printf '%s\n%s\n' "$__sl_l1" "$__sl_out"
+# A second row with nothing in it (no name yet, nothing spent, no plan
+# limits) is left out rather than drawn blank.
+if [[ -n $__sl_v ]]; then
+  printf '%s\n%s\n' "$__sl_l1" "$__sl_v"
+else
+  printf '%s\n' "$__sl_l1"
+fi

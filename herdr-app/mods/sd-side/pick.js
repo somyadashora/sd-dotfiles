@@ -143,7 +143,7 @@ function line(view, t, e, on, flat, keys) {
   const waiting = r?.kind === "waiting";
   const here = r ? r.focused : e.g.tab.active && e.s.active;
   const q = waiting ? questionOf(r.address) ?? r.report : null;
-  const where = r ? q ?? [r.branch && `⑂ ${r.branch}`, r.cwd].filter(Boolean).join("  ") : "tab";
+  const where = r ? q ?? [r.branch && `⑂ ${r.branch}`, r.dir].filter(Boolean).join("  ") : "tab";
   const place = flat ? [e.many ? e.m.name : "", e.s.name].filter(Boolean).join(" › ") : "";
   return h_flex().id(`sd-pk-${r ? r.address : e.g.tab.id}`).w_full().h(32).flex_none().pl(on ? 7 : 10).pr(10).gap(8)
     .items_center().rounded(7).cursor_pointer()

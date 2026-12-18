@@ -46,7 +46,7 @@ function card(t, r, k, many, keys) {
   const waiting = k === "waiting";
   const offline = r.kind === "offline";
   const q = waiting ? questionOf(r.address) : null;
-  const where = [r.branch, r.cwd].filter(Boolean).join(" · ");
+  const where = [r.branch, r.dir].filter(Boolean).join(" · ");
   const mc = machineColor(t, r.machine, keys);
   return h_flex().id(`sd-bc-${r.address}`).w_full().flex_none().items_stretch().rounded(10).overflow_hidden()
     .bg(waiting ? alpha(tint, 0.1) : t.raised).border(1).border_color(waiting ? alpha(tint, 0.38) : t.border)

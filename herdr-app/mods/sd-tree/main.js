@@ -97,6 +97,14 @@ export function chord(e) {
 const join = (dir, name) => (dir.endsWith("/") ? dir + name : `${dir}/${name}`);
 const parentOf = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const dirname = (abs) => abs.replace(/\/[^/]+\/?$/, "") || "/";
+// A folder as the shell prompts draw it (shell/prompt.sh): the last two
+// directories once it is deeper than that, "…" for the rest.
+//   ~/a/b -> ~/a/b    ~/a/b/c -> …/b/c    /usr/local/share -> …/local/share
+const shortPath = (p) => {
+  if (!p || p === "~" || p === "/") return p ?? "";
+  const parts = p.replace(/^~?\//, "").replace(/\/+$/, "").split("/");
+  return parts.length > 2 ? "…/" + parts.slice(-2).join("/") : p;
+};
 const basename = (abs) => abs.replace(/\/+$/, "").split("/").pop();
 const shellQuote = (s) => (/^[A-Za-z0-9_./~+-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'");
 const vimString = (s) => "'" + String(s).replace(/'/g, "''") + "'";
@@ -1003,7 +1011,8 @@ export default class SdTree extends View {
     this.sync(rows);
     const root = this.root ?? "";
     const h = home();
-    const shownRoot = !this.on && h && (root === h || root.startsWith(h + "/")) ? "~" + root.slice(h.length) : root;
+    const fullRoot = !this.on && h && (root === h || root.startsWith(h + "/")) ? "~" + root.slice(h.length) : root;
+    const shownRoot = shortPath(fullRoot);
     const where = this.on ? `${this.on}:` : "";
     const bar = this.drawBar(t);
     return v_flex().id("sd-tree").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
@@ -1011,7 +1020,9 @@ export default class SdTree extends View {
       .when(Boolean(font), (el) => el.font_family(font))
       .child(h_flex().h(32).flex_none().px(10).gap(6).items_center()
         .child(div().flex_none().text_color(t.ansi4).child(FOLDER.open))
-        .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.accent).child(where + (shownRoot || "No folder") + "/.."))
+        .child(div().id("sd-tree-root").flex_1().min_w(0).truncate().font_semibold().text_color(t.accent)
+          .when(fullRoot !== shownRoot, (el) => el.tooltip(where + fullRoot))
+          .child(where + (shownRoot || "No folder") + "/.."))
         .when(this.loading > 0, (el) => el.child(div().flex_none().text_color(t.dim).frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 90))))
       .when(this.help, (el) => el.child(this.drawHelp(t)))
       .when(!this.help, (el) => el.child(v_flex().id("sd-tree-rows").flex_1().min_h(0).overflow_y_scrollbar()

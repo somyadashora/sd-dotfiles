@@ -1383,7 +1383,8 @@ the window, in the pane's folder, and on its machine.
 **The pane header (sd-pane)** is tmux's `pane-border-format`: a ` 1/2 `
 pill (accent on the focused pane, as tmux's is mauve; position among
 `panes()` of the tab), the foreground program and its pid; on the right
-`pts/3 | PID: <shell pid>`; between them the app's own folder · branch, zoom
+`pts/3 | PID: <shell pid>`; between them the folder (the last two
+directories, as the prompts show it; the whole path on hover) · branch, zoom
 pill and agent state, and on hover the split / zoom / close buttons (the
 app's `mods/pane/*.svg`; `svg()` paths resolve against the app root, not
 the mod). The pids cost nothing: the app keeps every terminal's shell `pid`
@@ -1413,7 +1414,9 @@ as a chip on every row it read as noise. A tab with more than one
 pane is one box, "N panes" (and the tab's name) on top; a tab with no
 terminal (a mod's) is one row with its name. The focused row is filled with its space's colour, a
 waiting one red, and both get a second line: what it asks (read by the
-board, below), else its folder and branch. A capsule goes red while an
+board, below), else its folder (the last two directories, as everywhere;
+the whole path is in the tooltip and the picker searches it) and branch. A
+capsule goes red while an
 agent in it waits, green when one has finished. On top, one line names the
 agent that has waited longest (then the latest done) and goes there on
 click, else "All clear" with the counts; it ends with the **board button**
@@ -1732,13 +1735,18 @@ CHEATSHEET".
 
 `claude/statusline.sh` is Claude Code's `statusLine` command: Claude Code runs
 it after each assistant message (debounced 300 ms) with the session as JSON on
-stdin, and every line it prints is a row under the input box. Two rows of
-prompt-tc capsules — agent (when Claude Code sends one) ▶ model (+ effort,
+stdin, and every line it prints is a row under the input box. Two rows, each
+a prompt-tc capsule on the left and one pushed to the right edge: what and
+where on the left, how much on the right, so the gauges of both rows stack
+in one column, as a right-hand prompt does (the right capsule's arrows point
+left, U+E0B2). Row 1: agent (when Claude Code sends one) ▶ model (+ effort,
 fast mode, output style) ▶ directory ▶ git (branch, `^ahead vbehind`,
 `+staged *modified ?untracked !conflicted` file counts, then the uncommitted
-`+added -removed` lines against HEAD); and session name (when there is one) ▶
-context window (bar, %, tokens) ▶ session (cost, wall time, lines Claude
-wrote) ▶ plan rate limits (5h / 7d, with the reset countdown past 70%).
+`+added -removed` lines against HEAD) · · · context window (bar, %, tokens).
+Row 2: session name (when there is one) · · · session (cost, wall time, lines
+Claude wrote) ◀ plan rate limits (5h / 7d, with the reset countdown past
+70%). A second row with nothing in it is left out. The directory is the
+prompts' own: the last two directories (`…/mods/sd-side`).
 
 **It is a third front end to the prompt engine**, beside bash and zsh: it
 sources `shell/theme.sh` + `shell/prompt.sh` (~2 ms) and defines the two
@@ -1786,13 +1794,17 @@ message landing mid-`git` is not left showing a stale count.
   Control bytes are stripped from every JSON string, so data can never draw
   escapes.
 - **Narrow panes**: the budget is `COLUMNS - 4` (Claude Code's own advice; it
-  sets `COLUMNS`). Each row is rebuilt at give-up levels until it fits, least
-  useful first — row 1 (0–8): extras, line delta, agent → 12 cols, path →
-  basename, counts → prompt-tc's bare flags, long branch → 14 cols,
-  directory, agent. Row 2 (0–8): countdowns, wall time, lines written,
-  session name → 14 cols, tokens + 7d, half the bar + cost, the limits,
+  sets `COLUMNS`), and the right capsule ends exactly there: the gap between
+  the sides is the budget less both (at least 2). Without `COLUMNS` the
+  sides are joined by two spaces. Each row is rebuilt at give-up levels until
+  both sides fit, least useful first — row 1 (0–9): extras, tokens (the %
+  says it), line delta, agent → 12 cols + half the bar, path → basename,
+  counts → prompt-tc's bare flags, long branch → 14 cols + the bar (the %
+  stays), directory + agent, the model. Row 2 (0–8): countdowns, wall time,
+  lines written, session name → 14 cols, the 7d limit, the cost, the limits,
   session name. The session name goes LAST: in a narrow tmux/herdr split it
-  is what tells one Claude pane from the next. Fits 40 columns.
+  is what tells one Claude pane from the next; the context % is row 1's
+  last. Fits 40 columns.
 - **Session name** is `session_name`: absent until Claude titles the
   conversation or you `/rename` it (or start with `--name`). The agent is
   `agent.name`, present with `--agent` or agent settings.
@@ -1873,7 +1885,7 @@ written once, to the subset both run identically (no arrays; no `local path`,
 |---|---|
 | `shell/env.sh` | `SD_OS`, PATH (Homebrew on macOS, `~/.local/bin`, the repo's `bin/`), `EDITOR`/`VISUAL` (first of nvim / vim / vi installed), `RIPGREP_CONFIG_PATH`, `PAGER` — every shell, interactive or not; prints nothing |
 | `shell/theme.sh` | the seven palettes, and the helpers that make bat + fzf follow the active scheme |
-| `shell/prompt.sh` | the prompt engine: cached async git segment, compact path, the sd / tc / minimal / maximus layouts |
+| `shell/prompt.sh` | the prompt engine: cached async git segment, compact path (the last two directories, `…/dir3/dir4`; `SD_PROMPT_PATH_TOP_DIRS` / `_BOTTOM_DIRS` / `_MARKER`), the sd / tc / minimal / maximus layouts |
 | `shell/aliases.sh` | every alias and cheatsheet command |
 | `fzf/fzf.sh` | fzf colours, layout, previews, the `FZF CHEATSHEET`, fzf-git.sh |
 

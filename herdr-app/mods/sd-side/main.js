@@ -209,7 +209,7 @@ export default class SdSide extends View {
     const on = r.focused;
     const ink = on ? inkOn(color) : t.foreground;
     const sub = on ? alpha(ink, 0.72) : t.muted;
-    const now = waiting ? questionOf(r.address) ?? r.report ?? r.cwd : [r.cwd, r.branch].filter(Boolean).join(" · ");
+    const now = waiting ? questionOf(r.address) ?? r.report ?? r.dir : [r.dir, r.branch].filter(Boolean).join(" · ");
     const second = Boolean(now) && (on || waiting);
     return v_flex().id(id).w_full().min_w(0).h(second ? 44 : 30).flex_none().justify_center().pl(8).pr(5).rounded(7)
       .bg(on ? color : waiting ? alpha(t.blocked, 0.2) : alpha(t.foreground, 0)).when(on, (el) => el.shadow_sm())

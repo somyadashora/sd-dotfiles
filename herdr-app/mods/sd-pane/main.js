@@ -27,10 +27,19 @@ import { checking, exec, home, panes, props, run, shared, terminals, theme } fro
 // until asked, null while asking.
 const TTY = new Map();
 
-function folder(cwd) {
+// A folder as the shell prompts draw it (shell/prompt.sh): the last two
+// directories once it is deeper than that, "…" for the rest.
+//   ~/a/b -> ~/a/b    ~/a/b/c -> …/b/c    /usr/local/share -> …/local/share
+const shortPath = (p) => {
+  if (!p || p === "~" || p === "/") return p ?? "";
+  const parts = p.replace(/^~?\//, "").replace(/\/+$/, "").split("/");
+  return parts.length > 2 ? "…/" + parts.slice(-2).join("/") : p;
+};
+function folder(cwd, full = false) {
   if (!cwd) return "";
   const h = home();
-  return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
+  const p = cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
+  return full ? p : shortPath(p);
 }
 
 // "vps/t7" -> "vps"; "t7" (this computer) -> null.
@@ -158,7 +167,9 @@ export default class Pane extends View {
         })
         .child(svg("mods/pane/unzoom.svg").size(11))
         .child(`zoom · ${mine.length}`)))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(where))
+      .child(div().id(`sd-pane-w-${pane}`).flex_1().min_w(0).truncate().text_color(t.dim)
+        .when(folder(p.cwd, true) !== folder(p.cwd), (el) => el.tooltip(folder(p.cwd, true)))
+        .child(where))
       .when(st === "working", (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none()
         .text_color(t.working).spin(900)))
       .when(st === "blocked", (el) => el.child(div().flex_none().px(5).h(16).flex().items_center().rounded(4)
