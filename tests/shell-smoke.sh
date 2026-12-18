@@ -491,7 +491,7 @@ problems = [what for what, ok in [
     ("Agents board > off hides the board (so an unlinked sd-side leaves SD listed)",
      opts.get("board", {}).get("kind") == "switch" and opts["board"].get("default") is True
      and opts["board"].get("set") == {"off": {"sd-board": {"hidden": True}}}),
-    ("sd-bar wide enough for its buttons", bar.get("size") == {"px": 300 if power else 176}),
+    ("sd-bar wide enough for its buttons", bar.get("size") == {"px": 404 if power else 280}),
     ("Power Tools switches only with Power Tools",
      all((k in opts) == power for k in ("machine_stats", "stats_interval", "container_discovery"))),
     ("Docker scans off by default", not power or opts["container_discovery"]["default"] is False),
@@ -574,6 +574,32 @@ PY
   else
     fail "SD layout update (backups: $n_old)"
     sed 's/^/      | /' "$work/happ-up1.log" "$work/happ-up2.log" "$work/happ-up.log" 2>/dev/null
+  fi
+  # An SD whose sd-bar has the width it had before the agents button is
+  # widened once; a width someone chose is theirs.
+  narrow="$work/happ-narrow"
+  mkdir -p "$narrow/layouts"
+  for w in 176 333; do
+    python3 -I - "$happ/layouts/sd.json" "$narrow/layouts/sd.json" "$w" <<'PY'
+import json, sys
+sd = json.load(open(sys.argv[1]))
+def walk(n):
+    if n.get("id") == "sd-bar":
+        n["size"] = {"px": int(sys.argv[3])}
+    for c in n.get("children", []):
+        walk(c)
+walk(sd)
+json.dump(sd, open(sys.argv[2], "w"), indent=2)
+PY
+    HERDR_APP_HOME="$narrow" python3 -I "$repo/herdr-app/sd-layout" >"$work/happ-narrow-$w.log" 2>&1
+    cp "$narrow/layouts/sd.json" "$work/happ-narrow-$w.json"
+  done
+  if grep -q 'updated the SD layout' "$work/happ-narrow-176.log" && grep -q 'already there' "$work/happ-narrow-333.log" \
+      && python3 -I "$work/happ-check.py" "$work/happ-narrow-176.json" "$os" >>"$work/happ-narrow-176.log" 2>&1 \
+      && grep -q '"px": 333' "$work/happ-narrow-333.json"; then
+    pass "an SD from before the agents button gets a wider sd-bar; a width of your own stays"
+  else
+    fail "sd-bar widening"; sed 's/^/      | /' "$work"/happ-narrow-*.log
   fi
   # Herdr Power Tools (herdr-app/powertools fetches it; stand-ins here): the
   # layout takes git-panel, spaces-sidebar and machine-stats once their mods

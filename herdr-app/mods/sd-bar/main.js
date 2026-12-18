@@ -1,4 +1,6 @@
-// sd-bar — the diff, git, nvim and lazygit buttons after the tab bar's Files.
+// sd-bar — the agents, diff, git, nvim and lazygit buttons after the tab
+// bar's Files. (Herdr's own tab bar draws Files at its right end, so nothing
+// of ours can go to its left; the agents button is the first after it.)
 //
 // Each is ONE program per space, running in the background: click (or
 // Ctrl+b v / Ctrl+b Alt+g) and it fills the work area — the sidebar, the tab
@@ -28,6 +30,10 @@
 // repository; git-panel's own "open in the diff" lands in the same view
 // (herdr-app/powertools.patch: shared git-diff.open, then sd-bar.show-diff).
 //
+// And the agents board (sd-side's, the stack's "sd-board"), the same way:
+// the sidebar's board button and Ctrl+b A, once more in the tab bar, with
+// the sidebar's red count of agents waiting on you.
+//
 // With those two views the SD layout has no Changes panel, so while it is
 // shown sd-bar keeps "changes" out of shared("workspace.panels"), the list
 // the app's tab bar draws its Files / Changes buttons from, and puts back
@@ -37,8 +43,8 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import {
-  checking, exec, focused, hc, layout, machines, nextCommand, notify, panes, props, run,
-  setShared, shared, spaces, terminals, theme,
+  agents, checking, exec, focused, hc, layout, layoutOptions, machines, nextCommand, notify, panes, props,
+  run, setShared, shared, spaces, terminals, theme,
 } from "herdr";
 
 // The person's shell, interactive (login on macOS), then `exec "$@"`, as in
@@ -59,6 +65,7 @@ export const KINDS = {
 
 // The full-size views: a child of the WORK stack each (herdr-app/sd-layout).
 export const VIEWS = {
+  board: { label: "agents", icon: "mods/sd-side/board.svg", key: "Ctrl+b A", child: "sd-board", what: "agents board" },
   git: { label: "git", icon: "icons/git.svg", key: "Ctrl+b l", child: "sd-git" },
   diff: { label: "diff", icon: "mods/git-diff/split.svg", key: "Ctrl+b =", child: "sd-diff" },
 };
@@ -74,8 +81,19 @@ function findNode(node, id) {
   }
   return null;
 }
+// Black or white, whichever reads better on `c` (#rrggbb), as sd-side's.
+function inkOn(c) {
+  if (typeof c !== "string" || !/^#[0-9a-f]{6}$/i.test(c)) return "#000000";
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return (l + 0.05) / 0.05 >= 1.05 / (l + 0.05) ? "#000000" : "#ffffff";
+}
 const work = () => findNode(layout(), WORK);
-const hasView = (name) => Boolean(work()?.children?.some((c) => c.id === VIEWS[name].child));
+// In the layout, and for the board not turned off (Settings > Look >
+// Agents board; options act on the window, not the layout's tree).
+const hasView = (name) => Boolean(work()?.children?.some((c) => c.id === VIEWS[name].child))
+  && (name !== "board" || layoutOptions()?.board !== false);
 // "main" (the terminals) unless a view has the work area.
 const activeView = () => work()?.active ?? "main";
 const select = (child) => run("layout.select", { stack: WORK, child });
@@ -346,7 +364,8 @@ export default class SdBar extends View {
   // the terminals again.
   async view(name, cx) {
     if (!hasView(name)) {
-      notify({ title: `No ${VIEWS[name].label} view in this layout`,
+      if (name === "board") notify({ title: "No agents board here", body: "Settings > Look > Agents board turns it on.", level: "info" });
+      else notify({ title: `No ${VIEWS[name].label} view in this layout`,
         body: "It comes with Herdr Power Tools: run herdr-app/powertools, then Ctrl+b r.", level: "info" });
       return;
     }
@@ -444,27 +463,31 @@ export default class SdBar extends View {
     const active = activeView();
     this.follow(active, f, cx);
     const stop = (_e, cx) => cx.stop_propagation();
-    const pill = (id, k, on, dot, back) => h_flex().id(`sd-bar-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
-      .accessibility_label(k.label).tooltip(`${k.label}: show / back to ${back} (${k.key})`)
+    const pill = (id, k, on, dot, back, count = 0) => h_flex().id(`sd-bar-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
+      .accessibility_label(k.label).tooltip(`${k.what ?? k.label}: show / back to ${back} (${k.key})`)
       .text_size(12.5).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
       .hover((s) => s.bg(t.hover)).cursor_pointer().on_mouse_down("left", stop)
       .on_click((_e, cx) => this.clicked(id, cx))
       .child(svg(k.icon).size(14))
       .child(this.busy === id ? "…" : k.label)
-      .when(dot, (el) => el.child(div().size(5).rounded(3).bg(t.accent)));
+      .when(dot, (el) => el.child(div().size(5).rounded(3).bg(t.accent)))
+      .when(count > 0, (el) => el.child(div().px(5).rounded(5).bg(t.blocked).text_size(10.5).font_semibold()
+        .text_color(inkOn(t.blocked)).child(String(count))));
     const button = (kind) => {
       const running = space ? bigTerminal(kind, space) : null;
       const on = active === "main" && Boolean(st && st.kind === kind && this.visibleIn(st, f?.tab));
       return pill(kind, KINDS[kind], on, Boolean(running) && !on, "the background");
     };
     this.panels(cx);
-    // After the tab bar's Files: diff, git, nvim, lazygit.
-    const views = ["diff", "git"].filter(hasView);
+    // After the tab bar's Files: agents, diff, git, nvim, lazygit.
+    const views = ["board", "diff", "git"].filter(hasView);
+    const waiting = hasView("board") ? agents().filter((a) => a.status === "blocked").length : 0;
     return h_flex().id("sd-bar").size_full().items_end()
       .when(side === "right", (el) => el.pr(12))
       .when(side === "left", (el) => el.pl(11))
       .child(h_flex().h(35).flex_none().items_center()
-        .children(views.map((name) => pill(name, VIEWS[name], active === VIEWS[name].child, false, "the terminals")))
+        .children(views.map((name) => pill(name, VIEWS[name], active === VIEWS[name].child, false, "the terminals",
+          name === "board" ? waiting : 0)))
         .child(button("nvim")).child(button("lazygit")));
   }
 }

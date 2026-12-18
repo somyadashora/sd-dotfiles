@@ -53,7 +53,10 @@ gui:
     searchingActiveBorderColor:
       - "#f9e2af" # yellow
       - bold
-
-  # Commit authors in the commits panel — lavender for everyone.
-  authorColors:
-    "*": "#b4befe"
+    # Commit authors in the commits panel — lavender for everyone. Under
+    # gui.theme since lazygit 0.66: as gui.authorColors, the old place, lazygit
+    # moves it here itself and REWRITES this file (blank lines and comment
+    # alignment lost), which shows up as a change in this repo. An older
+    # lazygit ignores it here and colours authors its own way.
+    authorColors:
+      "*": "#b4befe"

@@ -1192,7 +1192,9 @@ runs, so the first cut, hidden like Power Tools' own layout has it (their
 status row un-hides it), drew no stats at all — full-size copies of
 git-panel (`sd-git`) and git-diff (`sd-diff`, props `{tab: "sd-diff"}`)
 in the `sd-work` stack after the board, sd-bar
-widened from 176 to 300px for their buttons, plus their switches (below).
+widened from 280 to 404px for their buttons, plus their switches (below).
+(Those widths include the agents button; an SD whose sd-bar has the widths
+from before it, 176 / 300, is widened once, and any other width is yours.)
 It is written, not linked, because the app
 writes into a personal layout (it enrols link handlers into its root) and
 main changes from release to release, so the repo keeps the recipe rather
@@ -1314,7 +1316,15 @@ a beat: it must be on screen first); J/K step through the files. Facts:
   terminals back (`follow()` in render, deferred out of the draw), or the
   focus would land in a pane nobody can see. Focus going to the view itself
   (no pane) does not count.
-- **No Changes tab.** The bar reads Files, diff, git, nvim, lazygit: Files
+- **No Changes tab.** The bar reads Files, agents, diff, git, nvim,
+  lazygit. **agents** is the agents board (`sd-board` in the stack, as
+  git and diff are views there): the sidebar's board button and
+  `prefix+A` once more, with the sidebar's icon and its red count of agents
+  waiting (`agents()` with status `blocked`), and gone where the board is
+  (Settings → Look → Agents board, read with `layoutOptions()`, since
+  options act on the window and not the layout's tree). It cannot go LEFT
+  of Files: sheet-tabs draws Files at its own right end, so whatever
+  another block draws is before the tabs or after Files. Files
   is the app's own button (sheet-tabs), drawn from shared
   `workspace.panels` (the welcome screen's choice; unset = both), and that
   list is global, not per layout. So while SD has no Changes block, sd-bar
@@ -1458,7 +1468,8 @@ space chips. Data, colours and marks are `lib.js`, shared with the board.
 after jkuepker/herdr-layouts', MIT): every agent on every machine in four
 columns — **Needs you** (longest waiting first), **Working**, **Done**,
 **Idle** (latest change first) — over the terminals. The sidebar's board
-button and `prefix+A` (sd-prefix's `board`) show it and take it away;
+button, sd-bar's **agents** button in the tab bar and `prefix+A`
+(sd-prefix's `board`) show it and take it away;
 opening a card, the Terminals button, or focus moving to another pane
 (sd-bar's `follow()`, as for the git views) bring the terminals back. A card:
 a bar in its column's colour, machine (with more than one) and space, how
@@ -2057,6 +2068,14 @@ either one ever executes the fixture's malicious branch name
   the nvim accent) + density settings (command log hidden, narrower side panel,
   Nerd Font icons). Font size itself is terminal-owned; lazygit can't set it.
   The nvim `<leader>lg` float opens at full editor size (plugins/lazygit.lua).
+  **lazygit writes this file** whenever it finds a key it has renamed or
+  moved (`migrateUserConfig` in its `pkg/config/app_config.go`): it
+  re-encodes the whole file, which drops the blank lines and the comment
+  alignment, and since the file is a link into this repo, that is a change
+  in the checkout after the first `lazygit`. So keys live where the newest
+  lazygit wants them (`authorColors` under `gui.theme`, since 0.66 — an older
+  lazygit ignores it there and colours authors its own way). When it happens
+  again, `git diff` on the file shows which key moved.
 
 ## Sublime Text
 

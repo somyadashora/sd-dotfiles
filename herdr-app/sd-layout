@@ -5,7 +5,7 @@
     (same place, same Files button; showing on the right)
   - sd-bar's buttons in the tab bar: right after Files on macOS; on Linux
     and Windows, where the tab bar ends with the window's own buttons, at
-    its left end
+    its left end. The first is the agents board's, as in the sidebar
   - sd-side, soft cards of machines, spaces and the terminals and agents
     in them, in place of Herdr's two lists (Spaces, Agents), which stay in
     the file, hidden (a hidden block's mod does not run): Settings > Look >
@@ -62,8 +62,11 @@ import sys
 import time
 
 NAV = {"id": "sd-nav", "type": "block", "size": {"px": 0}, "content": {"mod": "sd-nav"}}
-BAR_WIDTH = 176   # nvim and lazygit
-BAR_WIDE = 300    # and git and diff, with Herdr Power Tools
+BAR_WIDTH = 280   # agents (with its waiting count), nvim and lazygit
+BAR_WIDE = 404    # and git and diff, with Herdr Power Tools
+# The widths an older SD gave sd-bar, before its agents button: brought up
+# to the new ones. Any other width is someone's own and stays.
+OLD_BAR = ({"px": 176}, {"px": 300})
 # What an SD layout has; one that lacks any of them is brought up to date.
 OURS = ("sd-nav", "sd-bar", "sd-tree", "sd-side")
 # The agents board: sd-side again, as a view over the terminals.
@@ -335,7 +338,7 @@ def views(sd, on):
     if stack.get("active") not in {c.get("id") for c in stack["children"] if isinstance(c, dict)}:
         stack["active"] = "main"
     bar_node = find(sd, "sd-bar")
-    if bar_node is not None and bar_node.get("size") in ({"px": BAR_WIDTH}, {"px": BAR_WIDE}):
+    if bar_node is not None and bar_node.get("size") in ({"px": BAR_WIDTH}, {"px": BAR_WIDE}) + OLD_BAR:
         bar_node["size"] = {"px": BAR_WIDE if on else BAR_WIDTH}
 
 
@@ -447,6 +450,8 @@ def current(layout, have):
     if not all(hosts(layout, m) for m in OURS) or not thin(layout):
         return False
     if find(layout, "main") is not None and find(layout, BOARD["id"]) is None:
+        return False
+    if (find(layout, "sd-bar") or {}).get("size") in OLD_BAR:
         return False
     want = {"git-panel": {"git-panel", "git-diff"} <= have, "spaces-sidebar": "spaces-sidebar" in have}
     want["machine-stats"] = "machine-stats" in have
