@@ -41,10 +41,12 @@ render() {  # $1 = exit status to simulate
   ps=${ps//'%D{%H:%M:%S}'/HH:MM:SS}
   ps=${ps//'%!'/HIST}
   print -r -- "${(%)ps}"
+  [[ -z $RPROMPT ]] || print -r -- "RPROMPT ${(%)RPROMPT}"
 }
 
 # (not `prompt` as the loop variable: in zsh that is PROMPT itself)
-for layout in sd tc minimal maximus; do
+# zen before maximus: an RPROMPT left behind by zen would show in its renders.
+for layout in sd tc minimal zen maximus; do
   for scheme in default catppuccin monokai-pro tokyonight material kanagawa cyberdream; do
     "prompt-$layout" "$scheme" >/dev/null
     for d in clean dirty dirty/a/b/c/d/e plain evil; do
@@ -73,6 +75,13 @@ for COLUMNS in 80 68 53 50 47 40; do
   printf 'left out: kernel=%s osver=%s cpu=%s hist=%s\n' \
     "$__max_no_kernel" "$__max_no_osver" "$__max_no_cpu" "$__max_no_hist"
 done
+# prompt-zen in a window too narrow for both sides: the branch moves left.
+prompt-zen default >/dev/null
+for COLUMNS in 80 40 30 20; do
+  printf '### prompt=zen COLUMNS=%s\n' "$COLUMNS"
+  render 0
+done
+COLUMNS=200
 # The evil fixture's branch name runs `touch ~/PWNED` if a prompt ever
 # executes it instead of printing it.
 if [[ -e $HOME/PWNED ]]; then

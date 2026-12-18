@@ -57,7 +57,7 @@ fi
 __smoke_dir="$HOME/smoke-dir"
 mkdir -p "$__smoke_dir" && cd "$__smoke_dir" || __smoke_say 1 "cd into a test dir"
 
-for __smoke_p in prompt-sd prompt-tc prompt-minimal prompt-maximus; do
+for __smoke_p in prompt-sd prompt-tc prompt-minimal prompt-maximus prompt-zen; do
   case "$(type "$__smoke_p" 2>/dev/null)" in
     *function*) __smoke_say 0 "$__smoke_p is a function" ;;
     *) __smoke_say 1 "$__smoke_p is a function"; continue ;;
@@ -71,6 +71,13 @@ for __smoke_p in prompt-sd prompt-tc prompt-minimal prompt-maximus; do
     esac
   done
 done
+# prompt-zen draws no user name.
+prompt-zen >/dev/null
+__smoke_prompt
+case "$__smoke_ps" in
+  *"${__sd_tok_user:-?}"*) __smoke_say 1 "prompt-zen leaves the user out (got: $__smoke_ps)" ;;
+  *) __smoke_say 0 "prompt-zen leaves the user out" ;;
+esac
 # prompt-tc names the shell that draws it.
 if [ -n "${ZSH_VERSION:-}" ]; then __smoke_sh=zsh; else __smoke_sh=bash; fi
 prompt-tc >/dev/null

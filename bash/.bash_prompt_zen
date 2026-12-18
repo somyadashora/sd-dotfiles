@@ -1,0 +1,71 @@
+# shellcheck shell=bash disable=SC2154  # shared state lives in shell/prompt.sh + shell/theme.sh
+if [[ $- == *i* ]]; then
+
+# ──────────────────────────────────────────────────────────────────────────────
+#  Zen prompt — the smallest one. No user, no host:
+#      …/dir/sub +2 *3 ?1 ❯                                     main ^1
+#  The directory and what the working tree holds on the left (+ staged,
+#  * modified, ? untracked, ! conflicted — file counts), the branch at the
+#  right edge with ^ahead / vbehind. ❯ is green after a successful command,
+#  red after a failed one.
+#
+#  Switch to it:   prompt-zen [scheme]   (prompt-zen -h)
+#
+#  The layout is __zen_build_prompt in shell/prompt.sh, shared with zsh
+#  (which draws the right side as RPROMPT). bash has no right prompt, so the
+#  right side rides at the START of PS1 as one zero-width block: save the
+#  cursor (ESC 7), jump to its column (CSI n G), draw it, restore (ESC 8).
+#  The column is absolute, so nvim-bash's vi mode pill — which readline puts
+#  in front of PS1 — moves nothing. What bash cannot do is zsh's hiding the
+#  right side once the command line reaches it: typed text simply draws over
+#  it, and it is gone with the next prompt. The column is fixed when the
+#  prompt is drawn, so after a resize the next prompt has it right.
+#  Shares prompt-sd's __sd_c_* palette and schemes, as prompt-minimal does.
+# ──────────────────────────────────────────────────────────────────────────────
+
+__zen_prompt_command() {
+  local s=$? r o='\[' c='\]'
+  # Per-prompt history flush — see the twin comment in .bash_prompt's
+  # __sd_prompt_command (file-searching Ctrl+R needs it; up-arrow unaffected).
+  builtin history -a
+  __zen_build_prompt "$s"
+  if [[ -n $__sd_prompt_rvalue ]]; then
+    # One \[ \] around the whole block: readline does not nest them, so the
+    # colours' own markers come out first. (A branch name cannot hold a
+    # backslash, so every \[ and \] here is a colour's.)
+    r=${__sd_prompt_rvalue//"$o"/}
+    r=${r//"$c"/}
+    PS1="\[\e7\e[$((COLUMNS - __sd_prompt_rvalue_width))G${r}\e8\]${__sd_prompt_value}"
+  else
+    PS1=$__sd_prompt_value
+  fi
+}
+
+# Switch to this prompt, optionally picking a color scheme:
+#   prompt-zen             keep the current scheme (shared with prompt-sd)
+#   prompt-zen <scheme>    switch scheme + prompt in one go
+#   prompt-zen -h          usage (prompt-sd -h lists the schemes)
+# (Declared with the `function` keyword so a stray alias of the same name
+# can't alias-expand at parse time and abort sourcing this file.)
+function prompt-zen {
+  case "${1:-}" in
+    -h|--help)
+      __zen_prompt_zen_help
+      return 0
+      ;;
+    "") ;;
+    *)
+      if ! __sd_set_scheme "$1"; then
+        echo "prompt-zen: unknown scheme '$1' (see: prompt-sd -h)" >&2
+        return 1
+      fi
+      ;;
+  esac
+  PROMPT_COMMAND="__zen_prompt_command"
+  # Recolor the nvim-bash vi mode pill to this scheme (defined in
+  # .bash_aliases; a no-op unless the shell is in vi editing mode).
+  ! declare -F __nvim_bash_rebind >/dev/null || __nvim_bash_rebind
+  echo "switched to zen prompt (${__sd_scheme:-default} scheme)"
+}
+
+fi

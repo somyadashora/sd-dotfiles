@@ -17,7 +17,7 @@ source "${DOTFILES_DIR:-$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)}/shell/aliases.sh
 # insert, \e[2 q steady block = normal) and a colored pill at the start of the
 # prompt's last line: green " I " while inserting, mauve/purple " N " in
 # normal mode. The prompt itself is left alone — the pill works on whichever
-# of prompt-sd / prompt-tc / prompt-minimal is active, colored in that
+# of prompt-sd / prompt-tc / prompt-minimal / prompt-zen is active, colored in that
 # prompt's current scheme accents (see __nvim_bash_rebind). Both indicators
 # ride readline's show-mode-in-prompt strings — the ONLY mechanism that
 # live-updates as you hit Esc/i (PS1 is rebuilt once per prompt, so
@@ -29,7 +29,7 @@ source "${DOTFILES_DIR:-$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)}/shell/aliases.sh
 
 # __nvim_bash_rebind: (re)apply the vi mode-pill strings in the ACTIVE
 # prompt's scheme accents — prompt-tc's green/mauve/pill-dark roles, or the
-# staged/user roles (crust text) when prompt-sd or prompt-minimal (which
+# staged/user roles (crust text) when prompt-sd, prompt-minimal or prompt-zen (which
 # shares the __sd_c_* palette) owns PROMPT_COMMAND — falling back to
 # catppuccin mocha green/mauve/crust when no prompt file is loaded. \1..\2
 # wrap the non-printing escapes so prompt width stays correct; both pills
@@ -42,7 +42,8 @@ __nvim_bash_rebind() {
   # The palettes keep bare SGR parameters (__sd_sgr_* / __tc_sgr_* in
   # shell/theme.sh), which is exactly what the mode strings need.
   local ins cmd dark='38;2;17;17;27'
-  if [[ ${PROMPT_COMMAND:-} == *__sd_prompt_command* || ${PROMPT_COMMAND:-} == *__mini_prompt_command* ]]; then
+  if [[ ${PROMPT_COMMAND:-} == *__sd_prompt_command* || ${PROMPT_COMMAND:-} == *__mini_prompt_command* \
+     || ${PROMPT_COMMAND:-} == *__zen_prompt_command* ]]; then
     ins=${__sd_sgr_staged:-38;2;166;227;161}
     cmd=${__sd_sgr_user:-38;2;203;166;247}
   else

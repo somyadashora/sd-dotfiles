@@ -156,8 +156,11 @@ __sd_git_cache_file_for_root() {
 
 __sd_git_parse_status() {
   # Parse porcelain-v2 status once in the background and reduce it to compact
-  # prompt flags: + staged, * modified, ? untracked, ^ ahead, v behind.
-  local status_line=$1 line ahead behind staged modified untracked x y flags=""
+  # prompt flags: + staged, * modified, ? untracked, ^ ahead, v behind
+  # (__sd_git_parsed_flags), and to the counts behind them, "staged modified
+  # untracked conflicted ahead behind" (__sd_git_parsed_counts, prompt-zen's).
+  # A conflicted file sets both + and *, as it always has.
+  local status_line=$1 line ahead=0 behind=0 staged=0 modified=0 untracked=0 conflicted=0 x y flags=""
 
   while IFS= read -r line; do
     case "$line" in
@@ -168,25 +171,31 @@ __sd_git_parse_status() {
         ahead=${ahead#+}
         behind=${behind#-}
         ;;
-      [12]*|u*)
+      u*)
+        conflicted=$((conflicted + 1))
+        ;;
+      [12]*)
         x=${line:2:1}
         y=${line:3:1}
-        [[ "$x" != "." ]] && staged=1
-        [[ "$y" != "." ]] && modified=1
+        [[ "$x" != "." ]] && staged=$((staged + 1))
+        [[ "$y" != "." ]] && modified=$((modified + 1))
         ;;
       "? "*)
-        untracked=1
+        untracked=$((untracked + 1))
         ;;
     esac
   done <<< "$status_line"
+  [[ "$ahead" =~ ^[0-9]+$ ]] || ahead=0
+  [[ "$behind" =~ ^[0-9]+$ ]] || behind=0
 
-  [[ -n "$staged" ]] && flags+="+"
-  [[ -n "$modified" ]] && flags+="*"
-  [[ -n "$untracked" ]] && flags+="?"
-  [[ "$ahead" != "0" && -n "$ahead" ]] && flags+="^${ahead}"
-  [[ "$behind" != "0" && -n "$behind" ]] && flags+="v${behind}"
+  (( staged + conflicted > 0 )) && flags+="+"
+  (( modified + conflicted > 0 )) && flags+="*"
+  (( untracked > 0 )) && flags+="?"
+  (( ahead > 0 )) && flags+="^${ahead}"
+  (( behind > 0 )) && flags+="v${behind}"
 
-  printf '%s' "$flags"
+  __sd_git_parsed_flags=$flags
+  __sd_git_parsed_counts="$staged $modified $untracked $conflicted $ahead $behind"
 }
 
 __sd_git_refresh_status_async() {
@@ -195,7 +204,7 @@ __sd_git_refresh_status_async() {
   local repo_root=$1 cache_file=$2 now=$3
 
   (
-    local lock tmp untracked_mode status_line flags
+    local lock tmp untracked_mode status_line
     lock="${cache_file}.lock"
 
     (
@@ -210,13 +219,13 @@ __sd_git_refresh_status_async() {
         esac
 
         status_line=$(GIT_OPTIONAL_LOCKS=0 git -C "$repo_root" status --porcelain=2 --branch --untracked-files="$untracked_mode" 2>/dev/null) || exit
-        flags=$(__sd_git_parse_status "$status_line")
+        __sd_git_parse_status "$status_line"
         __sd_epoch; now=$__sd_epoch_value
 
         # Write to a temp file and atomically rename it so the foreground
         # prompt never reads a partially-written cache.
         tmp="${cache_file}.$$.$RANDOM.tmp"
-        { printf '%s\n' "$now"; printf '%s\n' "$flags"; } > "$tmp" && mv "$tmp" "$cache_file"
+        printf '%s\n' "$now" "$__sd_git_parsed_flags" "$__sd_git_parsed_counts" > "$tmp" && mv "$tmp" "$cache_file"
       fi
     ) >/dev/null 2>&1 &
   ) >/dev/null 2>&1
@@ -226,8 +235,9 @@ __sd_git_status_flags_cached() {
   # Read cached status flags immediately.  If the cache is missing or stale,
   # trigger a background refresh and return without blocking the prompt.
   __sd_git_status_flags=""
+  __sd_git_status_counts=""
 
-  local repo_root=$1 cache_file cache_time flags now ttl
+  local repo_root=$1 cache_file cache_time flags counts now ttl
   __sd_git_cache_file_for_root "$repo_root" || return 1
   cache_file=$__sd_git_prompt_cache_file
 
@@ -236,13 +246,18 @@ __sd_git_status_flags_cached() {
   [[ "$ttl" =~ ^[0-9]+$ ]] || ttl=30
 
   if [[ -r "$cache_file" ]]; then
-    # Cache format is two lines: unix timestamp, then compact flag string.
+    # Cache format: unix timestamp, compact flag string, then the counts
+    # (see __sd_git_parse_status). A cache an older prompt.sh wrote has no
+    # counts line: it is refreshed now, and read as flags only until then.
     {
       IFS= read -r cache_time || cache_time=0
       IFS= read -r flags || flags=""
+      IFS= read -r counts || counts=""
     } < "$cache_file"
     [[ "$cache_time" =~ ^[0-9]+$ ]] || cache_time=0
+    [[ -n "$counts" ]] || cache_time=0
     __sd_git_status_flags=$flags
+    __sd_git_status_counts=$counts
   else
     # First prompt in a repo shows `…` until the async refresh populates cache.
     cache_time=0
@@ -390,6 +405,8 @@ __sd_prompt_path_segment() {
     fi
   fi
 
+  # The bare text too, for prompts that measure it (prompt-zen).
+  __sd_prompt_path_text=$display
   __sd_prompt_escape "$display"
   __sd_prompt_path_value=$__sd_prompt_escaped_value
 }
@@ -443,6 +460,95 @@ __mini_build_prompt() {
   fi
 
   __sd_prompt_value="${__sd_c_user:-}${__sd_tok_user}${c_reset} ${__sd_c_path:-}${__sd_prompt_path_value}${c_reset}${__sd_git_prompt_segment_value} ${char}"
+}
+
+# ── prompt-zen: …/dir +2 *3 ?1 ❯ · · ·  main ^1 ──────────────────────────
+# Where you are and what the working tree holds, on the left; the branch, and
+# how far it is from its upstream, at the right edge. No user, no host.
+#   +N staged · *N modified · ?N untracked · !N conflicted   (files)
+#   ^N ahead · vN behind                                      (commits)
+# The counts come from the same cached background `git status` as every other
+# prompt, so drawing one costs no git run. The left side goes in
+# __sd_prompt_value, the right in __sd_prompt_rvalue (its width in
+# __sd_prompt_rvalue_width): zsh draws it as RPROMPT, bash as a zero-width
+# block at the end of the line (bash/.bash_prompt_zen). When the two sides
+# would not fit in $COLUMNS, or $COLUMNS is unknown, the branch joins the
+# left side instead and __sd_prompt_rvalue stays empty.
+__zen_mark() {  # COUNT SIGN COLOR: append "+2" to the marks, when COUNT > 0
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 0
+  if [[ -n "$__zen_marks_text" ]]; then
+    __zen_marks+=" " __zen_marks_text+=" "
+  fi
+  __zen_marks+="$3$2$1" __zen_marks_text+="$2$1"
+}
+
+__zen_build_prompt() {
+  local last_status=${1:-0} c_reset=$__sd_c_reset
+  local right="" right_w=0 left_git="" branch bc char w cols
+  local st=0 m=0 u=0 c=0 a=0 b=0
+  __sd_prompt_rvalue="" __sd_prompt_rvalue_width=0
+  __zen_marks="" __zen_marks_text=""
+
+  __sd_prompt_path_segment
+  if __sd_git_find && __sd_git_head_name "$__sd_git_dir"; then
+    __sd_git_status_flags_cached "$__sd_git_repo_root"
+    if [[ "$__sd_git_status_flags" == "…" ]]; then
+      __zen_marks="${__sd_c_dirty}…" __zen_marks_text="…"
+    elif [[ -n "$__sd_git_status_counts" ]]; then
+      read -r st m u c a b <<< "$__sd_git_status_counts"
+      __zen_mark "$st" + "$__sd_c_staged"
+      __zen_mark "$m" "*" "$__sd_c_mod"
+      __zen_mark "$u" "?" "$__sd_c_untr"
+      __zen_mark "$c" "!" "$__sd_c_err"
+    elif [[ -n "$__sd_git_status_flags" ]]; then
+      # A cache from before the counts: its flags, until the refresh lands.
+      __sd_git_colorize_flags "$__sd_git_status_flags"
+      __zen_marks=$__sd_git_flags_colored __zen_marks_text=$__sd_git_status_flags
+    fi
+
+    # The branch sits quietly in the muted dirty tone while files are
+    # changed, and takes the clean colour when nothing is.
+    bc=$__sd_c_dirty
+    [[ -z "$__zen_marks_text" ]] && bc=$__sd_c_clean
+    __sd_prompt_escape "$__sd_git_head_value"
+    branch=$__sd_prompt_escaped_value
+    # Widths are counted, not measured: the glyph is one column, though it
+    # is three bytes to a shell running in the C locale.
+    right="${bc}${__tc_GIT:+$__tc_GIT }${branch}"
+    right_w=${#__sd_git_head_value}
+    [[ -n "${__tc_GIT:-}" ]] && right_w=$((right_w + 2))
+    if [[ "$a" =~ ^[1-9][0-9]*$ ]]; then
+      right+=" ${__sd_c_ahead}^${a}" right_w=$((right_w + 2 + ${#a}))
+    fi
+    if [[ "$b" =~ ^[1-9][0-9]*$ ]]; then
+      right+=" ${__sd_c_behind}v${b}" right_w=$((right_w + 2 + ${#b}))
+    fi
+    right+=$c_reset
+  fi
+
+  if (( last_status == 0 )); then
+    char="${__sd_c_ok:-}❯${c_reset} "
+  else
+    char="${__sd_c_err:-}❯${c_reset} "
+  fi
+
+  if [[ -n "$right" ]]; then
+    # path, " marks", " ❯ " — and the right side needs a column of its own
+    # before it and leaves the last one empty, as zsh's RPROMPT does.
+    w=$(( ${#__sd_prompt_path_text} + 2 ))
+    [[ -n "$__zen_marks_text" ]] && w=$(( w + 1 + ${#__zen_marks_text} ))
+    cols=${COLUMNS:-0}
+    [[ "$cols" =~ ^[0-9]+$ ]] || cols=0
+    if (( cols > 0 && w + 1 + right_w + 1 <= cols )); then
+      __sd_prompt_rvalue=$right __sd_prompt_rvalue_width=$right_w
+    else
+      left_git=" $right"
+    fi
+  fi
+
+  __sd_prompt_value="${__sd_c_path:-}${__sd_prompt_path_value}${c_reset}"
+  [[ -n "$__zen_marks" ]] && __sd_prompt_value+=" ${__zen_marks}${c_reset}"
+  __sd_prompt_value+="${left_git} ${char}"
 }
 
 # ── prompt-tc: the TypeCraft two-line capsule prompt ─────────────────────────
@@ -855,6 +961,18 @@ __tc_prompt_tc_help() {
 __mini_prompt_minimal_help() {
   printf 'Usage: prompt-minimal [scheme]\n\n'
   printf 'Minimal one-line prompt: user, directory, git info, ❯.\n'
+  printf 'Shares prompt-sd'\''s color schemes — prompt-sd -h lists them.\n'
+  printf 'Current scheme: %s\n' "${__sd_scheme:-default}"
+}
+
+__zen_prompt_zen_help() {
+  printf 'Usage: prompt-zen [scheme]\n\n'
+  printf 'The smallest prompt: directory and the working tree on the left, the\n'
+  printf 'branch at the right edge. No user, no host.\n'
+  printf '  …/dir/sub +2 *3 ?1 !1 ❯                              main ^1 v2\n'
+  printf '  + staged · * modified · ? untracked · ! conflicted files\n'
+  printf '  ^ commits ahead of upstream · v behind\n'
+  printf 'In a window too narrow for both sides the branch moves left.\n'
   printf 'Shares prompt-sd'\''s color schemes — prompt-sd -h lists them.\n'
   printf 'Current scheme: %s\n' "${__sd_scheme:-default}"
 }

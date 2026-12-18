@@ -1,4 +1,4 @@
-# Prompts for zsh — prompt-sd / prompt-tc / prompt-minimal / prompt-maximus,
+# Prompts for zsh — prompt-sd / prompt-tc / prompt-minimal / prompt-maximus / prompt-zen,
 # the zsh half.
 #
 # What the prompts SHOW (cached async git segment, compact path, the sd / tc /
@@ -35,10 +35,13 @@ __sd_prompt_escape() { __sd_prompt_escaped_value=${1//\%/%%}; }
 __sd_set_scheme default
 __tc_set_scheme default
 
-# Which layout the hook draws: sd | tc | minimal | maximus (bash keeps this in
+# Which layout the hook draws: sd | tc | minimal | maximus | zen (bash keeps this in
 # PROMPT_COMMAND; zsh has one hook and a variable).
 typeset -g __sd_prompt_active=sd
 typeset -g __sd_prompt_base=''
+# Whether RPROMPT is prompt-zen's, so leaving zen clears it and nothing else
+# ever touches an RPROMPT set elsewhere.
+typeset -g __sd_rprompt_ours=0
 
 # The vi mode pill (nvim-zsh in zsh/.zsh_aliases). Empty unless vi mode is on;
 # __sd_zsh_apply_prompt puts it at the start of the prompt's LAST line, which
@@ -64,9 +67,17 @@ __sd_zsh_precmd() {
     tc)      __tc_build_prompt "$s" ;;
     minimal) __mini_build_prompt "$s" ;;
     maximus) __max_build_prompt "$s" ;;
+    zen)     __zen_build_prompt "$s" ;;
     *)       __sd_build_prompt "$s" ;;
   esac
   __sd_prompt_base=$__sd_prompt_value
+  # prompt-zen's right side is zsh's own right prompt (one column is left
+  # empty after it: ZLE_RPROMPT_INDENT, which the width check counts on).
+  if [[ $__sd_prompt_active == zen ]]; then
+    RPROMPT=$__sd_prompt_rvalue __sd_rprompt_ours=1
+  elif (( __sd_rprompt_ours )); then
+    RPROMPT='' __sd_rprompt_ours=0
+  fi
   # Every line starts in insert mode; nvim-zsh's keymap-select hook updates
   # the pill when that changes.
   (( ${+functions[__sd_vi_pill_for]} )) && __sd_vi_pill_for viins
@@ -83,9 +94,9 @@ precmd_functions=(__sd_zsh_precmd "${precmd_functions[@]}")
 # messages and exit codes as the bash commands.
 __sd_prompt_switch() {
   local cmd=$1 layout=$2 setter=$3 help=$4 see=$1
-  # The -h that lists the schemes: prompt-minimal shares prompt-sd's,
-  # prompt-maximus prompt-tc's.
-  see=${see/minimal/sd} see=${see/maximus/tc}
+  # The -h that lists the schemes: prompt-minimal and prompt-zen share
+  # prompt-sd's, prompt-maximus prompt-tc's.
+  see=${see/minimal/sd} see=${see/zen/sd} see=${see/maximus/tc}
   case "${5:-}" in
     -h|--help)
       "$help"
@@ -108,6 +119,7 @@ __sd_prompt_switch() {
 #   prompt-minimal [scheme]  user ~/path [branch|flags] ❯
 #   prompt-maximus [scheme]  prompt-tc's capsules over three lines, plus the
 #                            OS, kernel, shell, arch, CPU, cores and RAM
+#   prompt-zen [scheme]      …/path +2 *3 ?1 ❯ · · · branch ^1 (no user)
 #   prompt-sd -h             list available schemes
 function prompt-sd {
   __sd_prompt_switch prompt-sd sd __sd_set_scheme __sd_prompt_sd_help "$@" || return
@@ -127,4 +139,9 @@ function prompt-minimal {
 function prompt-maximus {
   __sd_prompt_switch prompt-maximus maximus __tc_set_scheme __max_prompt_maximus_help "$@" || return
   [[ ${1:-} == (-h|--help) ]] || echo "switched to maximus prompt (${__tc_scheme} scheme)"
+}
+
+function prompt-zen {
+  __sd_prompt_switch prompt-zen zen __sd_set_scheme __zen_prompt_zen_help "$@" || return
+  [[ ${1:-} == (-h|--help) ]] || echo "switched to zen prompt (${__sd_scheme:-default} scheme)"
 }

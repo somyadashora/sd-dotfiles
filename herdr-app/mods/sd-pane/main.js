@@ -8,6 +8,19 @@
 // what tmux-watch, kill and strace want. Between them, Herdr's own: the
 // folder and git branch, the zoom pill and the agent's state.
 //
+// In a git repository the branch is followed by what the working tree holds,
+// in muted colours — the prompts' marks with their counts, then the lines
+// changed against HEAD:
+//
+//   ~/src/chip · main  ^1 +2 *3 ?1  +120 -34
+//
+// That is one `git status` and one `git diff HEAD --numstat`, on the pane's
+// machine, per folder (panes in one folder share it), at most every 8 s
+// (20 s for another machine; three times that when a run took over 1.5 s),
+// and only for panes in the shown tab while the window is in front. A
+// command finishing in the pane (its foreground program changes) asks again
+// at once, so a commit shows when it is made.
+//
 // The pids cost nothing: Herdr keeps every terminal's shell pid and its
 // foreground process (pid, name) from herdr-core's events, in terminals().
 // The tty is not there, so `ps` is asked once per shell, on the pane's
@@ -21,11 +34,70 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { checking, exec, home, panes, props, run, shared, terminals, theme } from "herdr";
+import { checking, exec, focused, home, panes, props, run, shared, terminals, theme, window } from "herdr";
 
 // "machine|pid" -> tty ("pts/3", "ttys003"); "" when it has none; absent
 // until asked, null while asking.
 const TTY = new Map();
+
+// "machine|folder" -> { at, ms, busy, data }: the git counts the header shows
+// (data null when the folder is not a repository or git failed).
+const GIT = new Map();
+const GIT_SH = `
+g() { git --no-optional-locks -c core.fsmonitor=false "$@"; }
+g status --porcelain=2 --branch --untracked-files=normal 2>/dev/null || exit 3
+echo '#sd-numstat'
+if g rev-parse -q --verify HEAD >/dev/null 2>&1; then
+  g diff HEAD --numstat --no-renames --no-ext-diff 2>/dev/null
+else
+  g diff --cached --numstat --no-renames --no-ext-diff 2>/dev/null
+fi
+exit 0`;
+
+// porcelain v2 + numstat -> counts. A conflicted file counts once, as such.
+export function parseGit(out) {
+  const g = { staged: 0, modified: 0, untracked: 0, conflicted: 0, ahead: 0, behind: 0, added: 0, deleted: 0 };
+  let numstat = false;
+  for (const line of out.split("\n")) {
+    if (line === "#sd-numstat") numstat = true;
+    else if (numstat) {
+      const m = /^(\d+|-)\t(\d+|-)\t/.exec(line);
+      if (m && m[1] !== "-") g.added += Number(m[1]);
+      if (m && m[2] !== "-") g.deleted += Number(m[2]);
+    } else if (line.startsWith("# branch.ab ")) {
+      const m = /\+(\d+) -(\d+)/.exec(line);
+      if (m) [g.ahead, g.behind] = [Number(m[1]), Number(m[2])];
+    } else if (line.startsWith("u ")) g.conflicted++;
+    else if (line.startsWith("1 ") || line.startsWith("2 ")) {
+      if (line[2] !== ".") g.staged++;
+      if (line[3] !== ".") g.modified++;
+    } else if (line.startsWith("? ")) g.untracked++;
+  }
+  return g;
+}
+
+// The marks, prompt order: ^ahead vbehind, then +staged *modified ?untracked
+// !conflicted; then the lines. Each [text, theme slot, what it means].
+export function gitMarks(g) {
+  if (!g) return { files: [], lines: [] };
+  const files = [
+    ["^", g.ahead, "ansi6", "ahead of upstream"], ["v", g.behind, "ansi5", "behind upstream"],
+    ["+", g.staged, "ansi2", "staged"], ["*", g.modified, "ansi3", "modified"],
+    ["?", g.untracked, "dim", "untracked"], ["!", g.conflicted, "ansi1", "conflicted"],
+  ].filter((m) => m[1] > 0).map(([sign, n, slot, what]) => [`${sign}${n}`, slot, `${n} ${what}`]);
+  const lines = [["+", g.added, "ansi2"], ["-", g.deleted, "ansi1"]]
+    .filter((m) => m[1] > 0).map(([sign, n, slot]) => [`${sign}${n}`, slot]);
+  return { files, lines };
+}
+
+// A colour pulled toward the header's background: present, never loud.
+function mute(c, bg, w = 0.35) {
+  const hex = (x) => typeof x === "string" && /^#[0-9a-f]{6}$/i.test(x);
+  if (!hex(c) || !hex(bg)) return c;
+  const a = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  const b = [1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16));
+  return "#" + a.map((v, i) => Math.round(v + (b[i] - v) * w).toString(16).padStart(2, "0")).join("");
+}
 
 // A folder as the shell prompts draw it (shell/prompt.sh): the last two
 // directories once it is deeper than that, "…" for the rest.
@@ -70,8 +142,52 @@ function icon(p, size, color) {
 }
 
 export default class Pane extends View {
-  init() {
+  init(_props, cx) {
     this.hovered = false;
+    // What render last showed: the folder's key, the run it drew, the
+    // foreground program. The timer asks again when the folder's numbers are
+    // due, and redraws when another pane in the same folder fetched them.
+    this.gitKey = null;
+    this.gitSeen = 0;
+    this.lastFg = null;
+    if (!checking()) cx.timer.every(3000, (cx) => this.gitTick(cx));
+  }
+
+  gitTick(cx) {
+    const key = this.gitKey;
+    if (!key) return;
+    const e = GIT.get(key);
+    if (e && e.at !== this.gitSeen) return cx.notify();
+    this.git(key, cx);
+  }
+
+  // The counts for "machine|folder", fetched when due. Only for a pane in the
+  // shown tab of a window in front: a header nobody sees asks nothing.
+  git(key, cx, now = false) {
+    if (!key || checking()) return null;
+    const e = GIT.get(key) ?? { at: 0, ms: 0, busy: false, data: null };
+    GIT.set(key, e);
+    const [machine, ...rest] = key.split("|");
+    const remote = Boolean(machine);
+    const due = (remote ? 20000 : 8000) * (e.ms > 1500 ? 3 : 1);
+    const p = panes().find((x) => x.pane === props()?.pane);
+    const shown = p && focused()?.tab === p.tab && window()?.active !== false && window()?.visible !== false;
+    if (e.busy || !shown || (!now && Date.now() - e.at < due)) return e.data;
+    e.busy = true;
+    cx.spawn(async (cx) => {
+      const t0 = Date.now();
+      let data = null;
+      try {
+        const r = await exec("/bin/sh", ["-c", GIT_SH, "sd-pane"],
+          { cwd: rest.join("|"), on: remote ? machine : null, timeout: 20000 });
+        data = r.code === 0 ? parseGit(r.stdout) : null;
+      } catch (_e) {
+        data = null;
+      }
+      Object.assign(e, { data, busy: false, ms: Date.now() - t0, at: Date.now() });
+      cx.notify();
+    });
+    return e.data;
   }
 
   // The tty of shell `pid` on `machine`, asked once.
@@ -135,6 +251,21 @@ export default class Pane extends View {
     const where = p.branch ? `${folder(p.cwd)} · ${p.branch}` : folder(p.cwd);
     const st = p.status;
 
+    // The working tree's marks, where Herdr has found a branch.
+    const key = p.branch && p.cwd ? `${machineOf(address) ?? ""}|${p.cwd}` : null;
+    const fgNow = fg?.pid ?? null;
+    const ran = key && key === this.gitKey && this.lastFg !== null && fgNow !== this.lastFg;
+    this.gitKey = key;
+    this.lastFg = fgNow;
+    const g = key ? this.git(key, cx, ran) : null;
+    this.gitSeen = key ? GIT.get(key)?.at ?? 0 : 0;
+    const marks = gitMarks(g);
+    const bg = background ?? t.background;
+    const ink = (slot) => mute(slot === "dim" ? t.dim : t[slot] ?? t.dim, bg);
+    const tip = g ? [marks.files.map((m) => m[2]).join(" · "),
+      marks.lines.length ? `${g.added} lines added, ${g.deleted} deleted (against HEAD)` : ""]
+      .filter(Boolean).join("\n") : "";
+
     return h_flex()
       .id(`sd-pane-${pane}`)
       .size_full()
@@ -167,9 +298,17 @@ export default class Pane extends View {
         })
         .child(svg("mods/pane/unzoom.svg").size(11))
         .child(`zoom · ${mine.length}`)))
-      .child(div().id(`sd-pane-w-${pane}`).flex_1().min_w(0).truncate().text_color(t.dim)
-        .when(folder(p.cwd, true) !== folder(p.cwd), (el) => el.tooltip(folder(p.cwd, true)))
-        .child(where))
+      .child(h_flex().flex_1().min_w(0).gap(8).items_center().overflow_hidden()
+        .child(div().id(`sd-pane-w-${pane}`).min_w(0).truncate().text_color(t.dim)
+          .when(folder(p.cwd, true) !== folder(p.cwd), (el) => el.tooltip(folder(p.cwd, true)))
+          .child(where))
+        .when(marks.files.length + marks.lines.length > 0, (el) => el.child(
+          h_flex().id(`sd-pane-g-${pane}`).flex_none().gap(8).items_center().text_size(11)
+            .when(Boolean(tip), (d) => d.tooltip(tip))
+            .when(marks.files.length > 0, (d) => d.child(h_flex().gap(5)
+              .children(marks.files.map(([text, slot]) => div().text_color(ink(slot)).child(text)))))
+            .when(marks.lines.length > 0, (d) => d.child(h_flex().gap(4)
+              .children(marks.lines.map(([text, slot]) => div().text_color(ink(slot)).child(text))))))))
       .when(st === "working", (el) => el.child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none()
         .text_color(t.working).spin(900)))
       .when(st === "blocked", (el) => el.child(div().flex_none().px(5).h(16).flex().items_center().rounded(4)

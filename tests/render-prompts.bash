@@ -39,20 +39,41 @@ for d in clean dirty evil; do
   for _ in $(seq 50); do [[ -s $__sd_git_prompt_cache_file ]] && break; sleep 0.1; done
 done
 
+# prompt-zen's right side: zsh's RPROMPT, bash's zero-width block at the
+# start of PS1 (ESC 7, CSI col G, the text, ESC 8). It is printed on a line of
+# its own, the column checked here, so the two shells can still be compared.
+zen_right() {
+  local o='\[\e7\e[' rest col
+  rp=''
+  [[ $ps == "$o"* ]] || return 0
+  rest=${ps#"$o"}
+  col=${rest%%G*}
+  rest=${rest#*G}
+  rp=${rest%%'\e8\]'*}
+  ps=${rest#*'\e8\]'}
+  if (( col != COLUMNS - __sd_prompt_rvalue_width )); then
+    echo "FAIL: zen right side at column $col, not $((COLUMNS - __sd_prompt_rvalue_width))" >&2
+  fi
+  rp=${rp@P}
+}
+
 render() {  # $1 = exit status to simulate
   ( exit "$1" )
   eval "$PROMPT_COMMAND"
-  local ps=$PS1
+  local ps=$PS1 rp
   (( raw )) && printf 'RAW %q\n' "$ps"
+  zen_right
   ps=${ps//\\t/HH:MM:SS}
   ps=${ps//\\!/HIST}
   ps=${ps@P}
   ps=${ps//$'\001'/}
   ps=${ps//$'\002'/}
   printf '%s\n' "$ps"
+  [[ -z $rp ]] || printf 'RPROMPT %s\n' "$rp"
 }
 
-for prompt in sd tc minimal maximus; do
+# zen before maximus: an RPROMPT left behind by zen would show in its renders.
+for prompt in sd tc minimal zen maximus; do
   for scheme in default catppuccin monokai-pro tokyonight material kanagawa cyberdream; do
     "prompt-$prompt" "$scheme" >/dev/null
     for d in clean dirty dirty/a/b/c/d/e plain evil; do
@@ -81,6 +102,13 @@ for COLUMNS in 80 68 53 50 47 40; do
   printf 'left out: kernel=%s osver=%s cpu=%s hist=%s\n' \
     "$__max_no_kernel" "$__max_no_osver" "$__max_no_cpu" "$__max_no_hist"
 done
+# prompt-zen in a window too narrow for both sides: the branch moves left.
+prompt-zen default >/dev/null
+for COLUMNS in 80 40 30 20; do
+  printf '### prompt=zen COLUMNS=%s\n' "$COLUMNS"
+  render 0
+done
+COLUMNS=200
 # The evil fixture's branch name runs `touch ~/PWNED` if a prompt ever
 # executes it instead of printing it.
 if [[ -e $HOME/PWNED ]]; then

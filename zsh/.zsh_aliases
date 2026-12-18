@@ -18,7 +18,7 @@ typeset -g __sd_vi_on=0
 
 # __sd_vi_pill_for <keymap>: set __sd_vi_pill for that keymap, in the active
 # prompt's accents (the green/mauve/pill-dark roles of prompt-tc and
-# prompt-maximus, else prompt-sd's staged/user roles — prompt-minimal shares
+# prompt-maximus, else prompt-sd's staged/user roles — prompt-minimal and prompt-zen share
 # that palette), falling back to catppuccin mocha. Both pills are 4 cells wide, so the prompt never shifts.
 # Returns 1 for keymaps that are not a vi mode change (menu selection, …).
 __sd_vi_pill_for() {

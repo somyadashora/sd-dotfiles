@@ -220,7 +220,7 @@ writes (see **Themes** under `## Rex`).
 ## Tests and CI
 
 ```bash
-tests/prompt-parity.sh          # 286 prompt renders: bash == zsh byte for byte (needs bash >= 4.4)
+tests/prompt-parity.sh          # 360 prompt renders: bash == zsh byte for byte (needs bash >= 4.4)
 tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then interactive bash + zsh,
                                 # login and not, driven by tests/smoke-probe.sh; .tmux.conf; the
                                 # monitoring scripts' one-shot modes; the Claude status line through
@@ -1395,7 +1395,20 @@ the address prefix `vps/t7`), cached for good — a terminal's tty never
 changes — and never run under `herdr-app check`. Where sd-bar has swapped its
 terminal into the pane (`shared("sd-bar.shown")`), the header describes that
 one. Herdr's `sheet-pane` (Apache-2.0) is what it follows for colours on a
-program's own background.
+program's own background. In a git repository (Herdr gives the pane a
+`branch`) the branch is followed by the working tree in **muted** colours
+(each ansi slot mixed 35% toward the header's background): the prompts'
+marks with counts, `^ahead vbehind +staged *modified ?untracked !conflicted`,
+then the lines changed against HEAD, `+added -deleted`; the tooltip spells
+them out. Herdr's records carry no git status, so that is one `sh` script —
+`git status --porcelain=2 --branch` and `git diff HEAD --numstat`
+(`--cached` on an unborn branch), `--no-optional-locks`, fsmonitor off — per
+**folder** on the pane's machine, shared by every pane in it (`GIT`, keyed
+`machine|folder`), fetched at most every 8s (20s remote, three times that
+after a run over 1.5s) by a 3s timer, and only for a pane in the shown tab
+(`focused().tab`) of a window in front. A change of the pane's foreground
+pid (a command finished) fetches at once, so a commit shows when it is made.
+`parseGit` / `gitMarks` are exported for tests.
 
 **The sidebar (sd-side)** is soft cards in place of Herdr's two lists
 (Spaces, then Agents), after the sidebar of
@@ -1902,9 +1915,10 @@ Homebrew's site-functions on fpath, zsh-abbrev-alias, and
 zsh-autosuggestions + zsh-syntax-highlighting (the latter **last** — it wraps
 every widget that exists when it loads), each found in sd-tools, Homebrew or
 the distro path, each optional. **Parity is tested, not hoped for**:
-`tests/prompt-parity.sh` renders all 280 prompt × scheme × repo-state
-combinations, plus prompt-maximus at six widths, in both shells and requires
-byte-identical output — and fails if
+`tests/prompt-parity.sh` renders all 350 prompt × scheme × repo-state
+combinations, plus prompt-maximus at six widths and prompt-zen at four, in
+both shells and requires byte-identical output (prompt-zen's right side on a
+line of its own, bash's column checked against its width) — and fails if
 either one ever executes the fixture's malicious branch name
 (`$(touch PWNED)` / `%n` / backticks).
 
@@ -1916,7 +1930,7 @@ either one ever executes the fixture's malicious branch name
   `nvim-bash` / `emacs-bash`: per-shell vi editing mode (nvim as `$EDITOR`,
   live I/N mode pill at the start of the prompt's last line via readline's
   show-mode-in-prompt — the only mechanism that updates on Esc/i mid-edit)
-  and its undo. The active prompt is left as-is: the pill works on all four
+  and its undo. The active prompt is left as-is: the pill works on all five
   prompts, recolored to the active scheme's green/mauve roles —
   `__nvim_bash_rebind` reads the `__tc_fg_*` / `__sd_c_*` vars and
   the prompt commands call it after scheme switches (a no-op
@@ -1925,9 +1939,10 @@ either one ever executes the fixture's malicious branch name
   rebuilds and redraws the prompt, since zsh has no show-mode-in-prompt — and `nvim-bash` works there
   too, for the muscle memory
 - `bash/.bash_prompt` / `.bash_prompt_tc` / `.bash_prompt_minimal` /
-  `.bash_prompt_maximus` (zsh: all four in `zsh/.zsh_prompt`) — four prompt
-  styles, switched with the `prompt-sd` / `prompt-tc` / `prompt-minimal` /
-  `prompt-maximus` shell functions. All take an optional color-scheme
+  `.bash_prompt_maximus` / `.bash_prompt_zen` (zsh: all five in
+  `zsh/.zsh_prompt`) — five prompt styles, switched with the `prompt-sd` /
+  `prompt-tc` / `prompt-minimal` / `prompt-maximus` / `prompt-zen` shell
+  functions. All take an optional color-scheme
   argument (`-h` lists them: default, catppuccin, monokai-pro, tokyonight,
   material, kanagawa, cyberdream — palettes mirroring the nvim colorschemes).
   Switching a scheme also re-themes the rest of the shell: a matching
@@ -1947,6 +1962,23 @@ either one ever executes the fixture's malicious branch name
   status) borrows everything from `shell/prompt.sh` — the `__sd_c_*` palette
   (schemes shared with prompt-sd), compact-path builder, and cached async git
   segment — and supports the nvim-bash vi mode pill.
+  **prompt-zen** is the smallest, with no user or host: `…/dir/sub +2 *3 ?1 ❯`
+  on the left (file counts: staged, modified, untracked, `!` conflicted) and
+  the branch with `^ahead vbehind` at the right edge, in prompt-sd's palette.
+  The counts are a third line of the same async git cache (`__sd_git_parse_status`
+  writes `staged modified untracked conflicted ahead behind`; a cache an older
+  prompt.sh wrote has no such line and is refreshed at once), so it runs no
+  git of its own. `__zen_build_prompt` puts the left side in
+  `__sd_prompt_value` and the right in `__sd_prompt_rvalue` with its width
+  **counted** (the branch glyph is one column though three bytes in the C
+  locale). zsh draws the right side as `RPROMPT` (`__sd_rprompt_ours`, so
+  leaving zen clears only its own); bash has no right prompt, so it rides at
+  the **start** of PS1 as one zero-width `\[ESC7 CSI<col>G … ESC8\]` block
+  — absolute column, so readline's vi pill in front moves nothing, with the
+  colours' own `\[ \]` stripped since readline does not nest them. Where
+  bash differs: typed text that reaches the branch draws over it (zsh hides
+  it). Too narrow for both sides, or `$COLUMNS` unknown, and the branch joins
+  the left side — decided in shared code, so both shells agree.
   **prompt-maximus** is prompt-tc's capsules (palettes via `__tc_set_scheme`,
   git via `__tc_git_segment`, ❯ via `__tc_prompt_char`) over three lines —
   user@host · OS + version · kernel · shell + version / arch · CPU model ·
