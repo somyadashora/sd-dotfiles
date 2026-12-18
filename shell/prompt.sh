@@ -46,16 +46,17 @@ __sd_epoch() {
 : "${SD_GIT_PROMPT_UNTRACKED:=normal}"
 
 # How much of a deep directory the prompts (and the Claude status line) show:
-# the last BOTTOM directories, after the first TOP, with MARKER for what is
-# left out. Read at every prompt, so setting one in a running shell applies
-# at the next prompt. The default is the last two directories:
+# the last SD_PROMPT_PATH_DIRS directories (2), after the first
+# SD_PROMPT_PATH_LEAD_DIRS (0), with SD_PROMPT_PATH_MARKER (…) for what is
+# left out. Unset means the default, applied at every prompt, so setting one
+# (before or after sourcing, or in a running shell) applies at the next prompt.
 #   ~/dir1/dir2/dir3/dir4  -> …/dir3/dir4
 #   ~/dir1/dir2            -> ~/dir1/dir2       (not deeper: shown whole)
-# Example with top=2 and bottom=2:
+# Example with lead=2 and dirs=2:
 #   ~/dir1/dir2/dir3/dir4/dir5 -> ~/dir1/dir2/…/dir4/dir5
-: "${SD_PROMPT_PATH_TOP_DIRS:=0}"
-: "${SD_PROMPT_PATH_BOTTOM_DIRS:=2}"
-: "${SD_PROMPT_PATH_MARKER:=…}"
+# These used to be SD_PROMPT_PATH_TOP_DIRS / _BOTTOM_DIRS, assigned 2 and 2
+# when this file was sourced; a shell that sourced that version still holds
+# them, so they are no longer read: `source ~/.bashrc` picks up the change.
 
 # Small bit of shell state used to avoid recomputing paths every prompt.
 __sd_git_prompt_last_root=""
@@ -316,11 +317,11 @@ __sd_git_prompt_segment() {
 }
 
 __sd_prompt_path_segment() {
-  # Build a compact path for deep directories: SD_PROMPT_PATH_TOP_DIRS
-  # directories from the top, SD_PROMPT_PATH_BOTTOM_DIRS from the bottom,
+  # Build a compact path for deep directories: SD_PROMPT_PATH_LEAD_DIRS
+  # directories from the top, SD_PROMPT_PATH_DIRS from the bottom,
   # SD_PROMPT_PATH_MARKER between them (see the top of this file).
-  #   top=0 bottom=2:  ~/dir1/dir2/dir3/dir4     -> …/dir3/dir4
-  #   top=2 bottom=2:  ~/dir1/dir2/dir3/dir4/dir5 -> ~/dir1/dir2/…/dir4/dir5
+  #   lead=0 dirs=2:  ~/dir1/dir2/dir3/dir4      -> …/dir3/dir4
+  #   lead=2 dirs=2:  ~/dir1/dir2/dir3/dir4/dir5 -> ~/dir1/dir2/…/dir4/dir5
   # If the path is not deeper than top+bottom, it is shown in full. With no
   # top directories the ~ or / goes too: the marker already says "cut".
   #
@@ -331,8 +332,8 @@ __sd_prompt_path_segment() {
 
   local cwd=$PWD prefix rest count display top_dirs bottom_dirs top_path bottom_path tmp idx mark
 
-  top_dirs=${SD_PROMPT_PATH_TOP_DIRS:-0}
-  bottom_dirs=${SD_PROMPT_PATH_BOTTOM_DIRS:-2}
+  top_dirs=${SD_PROMPT_PATH_LEAD_DIRS:-0}
+  bottom_dirs=${SD_PROMPT_PATH_DIRS:-2}
   mark=${SD_PROMPT_PATH_MARKER-…}
   [[ "$top_dirs" =~ ^[0-9]+$ ]] || top_dirs=0
   [[ "$bottom_dirs" =~ ^[0-9]+$ ]] || bottom_dirs=2

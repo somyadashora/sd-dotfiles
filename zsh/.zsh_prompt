@@ -12,8 +12,8 @@
 # Tunables (set before sourcing, e.g. in ~/.zshrc):
 #   SD_GIT_PROMPT_CACHE_TTL   seconds cached git flags are trusted (15)
 #   SD_GIT_PROMPT_UNTRACKED   no|normal|all — `no` is fastest in huge repos
-#   SD_PROMPT_PATH_BOTTOM_DIRS  directories a deep path keeps (2: …/dir3/dir4);
-#   SD_PROMPT_PATH_TOP_DIRS / SD_PROMPT_PATH_MARKER   (see shell/prompt.sh)
+#   SD_PROMPT_PATH_DIRS       directories a deep path keeps (2: …/dir3/dir4);
+#   SD_PROMPT_PATH_LEAD_DIRS / SD_PROMPT_PATH_MARKER   (see shell/prompt.sh)
 
 source "$DOTFILES_DIR/shell/theme.sh"
 source "$DOTFILES_DIR/shell/prompt.sh"

@@ -1885,7 +1885,7 @@ written once, to the subset both run identically (no arrays; no `local path`,
 |---|---|
 | `shell/env.sh` | `SD_OS`, PATH (Homebrew on macOS, `~/.local/bin`, the repo's `bin/`), `EDITOR`/`VISUAL` (first of nvim / vim / vi installed), `RIPGREP_CONFIG_PATH`, `PAGER` — every shell, interactive or not; prints nothing |
 | `shell/theme.sh` | the seven palettes, and the helpers that make bat + fzf follow the active scheme |
-| `shell/prompt.sh` | the prompt engine: cached async git segment, compact path (the last two directories, `…/dir3/dir4`; `SD_PROMPT_PATH_TOP_DIRS` / `_BOTTOM_DIRS` / `_MARKER`), the sd / tc / minimal / maximus layouts |
+| `shell/prompt.sh` | the prompt engine: cached async git segment, compact path (the last two directories, `…/dir3/dir4`; `SD_PROMPT_PATH_DIRS` / `_LEAD_DIRS` / `_MARKER`, read at every prompt and never assigned at source time, so `source ~/.bashrc` applies a new default), the sd / tc / minimal / maximus layouts |
 | `shell/aliases.sh` | every alias and cheatsheet command |
 | `fzf/fzf.sh` | fzf colours, layout, previews, the `FZF CHEATSHEET`, fzf-git.sh |
 
