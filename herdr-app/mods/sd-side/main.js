@@ -14,6 +14,14 @@
 //   │ ╰──────────────────────────────────╯      │
 //   │   + New space                                │
 //   ╰──────────────────────────────────────────────╯
+//   ═══════════ (drag)                          the split
+//   ⌄ TASKS  Fix the parser               3/7   the tab you are in:
+//   ╭ ■ Fix the parser          NEEDS YOU ╮     each agent there, with
+//   │ ▬▬▬▬▬▬▬▬▬▬──────  3/7 done           │     its whole task list
+//   │ ✓ #1 Read the grammar                │     (tasks.js)
+//   │ ◐ #2 Writing the parser              │
+//   │ ○ #3 Tests                after #2   │
+//   ╰──────────────────────────────────────╯
 //   [ CPU ▬▬▬▬──── 37%  Memory ▬▬▬▬▬▬── 72% ]  machine-stats, when it runs
 //
 // A row: click shows that terminal (and the terminals, from the board or a
@@ -49,12 +57,15 @@ import {
   spaceColor, tipOf, windowHidden,
 } from "./lib.js";
 import { renderBoard } from "./board.js";
-import { readTasks, sideTaskLine, taskTip } from "./tasks.js";
+import { readTasks, sideTaskLine, taskPanel, taskTip } from "./tasks.js";
 import { initPick, renderPick } from "./pick.js";
 
 const RAIL = 120;
 const FOLDS = "folds";   // localStorage: "s:<space>" -> folded
 const OPEN = "open";     // localStorage: the machine tile picked, or ALL
+const SPLIT = "split";   // localStorage: the Tasks panel's share of the height
+const TFOLD = "tasks-folded";
+const SPLIT_DEFAULT = 0.42;
 const stop = (_e, cx) => cx.stop_propagation();
 
 function stored(key, fallback) {
@@ -75,6 +86,10 @@ export default class SdSide extends View {
     this.width = 268;
     this.folds = stored(FOLDS, {});
     this.open = stored(OPEN, ALL);
+    this.height = 600;
+    this.share = Math.min(0.8, Math.max(0.15, Number(stored(SPLIT, SPLIT_DEFAULT)) || SPLIT_DEFAULT));
+    this.tasksFolded = stored(TFOLD, false) === true;
+    this.drag = null;
     this.order = "";
     this.hover = null;
     this.pulseAt = 0;
@@ -378,6 +393,25 @@ export default class SdSide extends View {
       .when(Boolean(fresh), (el) => el.children([bar("CPU", fresh.cpu), bar("GPU", fresh.gpu), bar("Memory", fresh.ram), bar("Disk", fresh.disk)].filter(Boolean)));
   }
 
+  // The line between the cards and the Tasks panel: drag it; a double click
+  // puts it back.
+  divider(t) {
+    const on = this.drag != null;
+    return h_flex().id("sd-split").w_full().h(9).flex_none().justify_center().items_center().cursor_row_resize()
+      .hover((s) => s.bg(alpha(t.foreground, 0.04)))
+      .tooltip("Drag to resize the Tasks panel (double-click: back to the default)")
+      .on_mouse_down("left", (e, cx) => {
+        cx.stop_propagation();
+        if (e.click_count >= 2) {
+          this.drag = null;
+          this.share = SPLIT_DEFAULT;
+          localStorage.setItem(SPLIT, JSON.stringify(this.share));
+        } else this.drag = { y: e.position.y, share: this.share };
+        cx.notify();
+      })
+      .child(div().w(36).h(3).rounded(2).bg(on ? t.accent : t.border));
+  }
+
   rail(t, snap) {
     const board = this.boardButton(t, snap);
     return v_flex().id("sd-side-rail").size_full().items_center().gap(4).pt(6).overflow_y_scrollbar()
@@ -412,11 +446,32 @@ export default class SdSide extends View {
     const keys = snap.machines.map((m) => m.key);
     if (this.open !== ALL && !snap.mBy.has(this.open)) this.open = ALL;
     const root = v_flex().id("sd-side").size_full().min_h(0)
-      .on_size_change(({ width }, cx) => {
+      .on_size_change(({ width, height }, cx) => {
+        if (height > 0) this.height = height;
         if (Math.abs(width - this.width) >= 1) {
           this.width = width;
           cx.notify();
         }
+      })
+      // The split's drag follows the pointer anywhere in the window.
+      .on_window_mouse_move((e, cx) => {
+        if (!this.drag) return;
+        if (e.pressed_button !== "left") {
+          this.drag = null;
+          cx.notify();
+          return;
+        }
+        const s = Math.min(0.8, Math.max(0.15, this.drag.share - (e.position.y - this.drag.y) / Math.max(1, this.height)));
+        if (Math.abs(s - this.share) > 0.002) {
+          this.share = s;
+          cx.notify();
+        }
+      })
+      .on_window_mouse_up("left", (_e, cx) => {
+        if (!this.drag) return;
+        this.drag = null;
+        localStorage.setItem(SPLIT, JSON.stringify(this.share));
+        cx.notify();
       });
     if (this.width < RAIL) return root.child(this.rail(t, snap));
     const shown = snap.machines.filter((m) => (this.open === ALL ? m.spaces.length > 0 || m.key === LOCAL || m.layout !== "ready" : m.key === this.open));
@@ -426,6 +481,14 @@ export default class SdSide extends View {
         .child(this.tiles(t, snap, keys) ?? div())
         .children(shown.map((m) => this.card(t, m, keys)))
         .child(div().h(4).flex_none()))
+      .when(!this.tasksFolded, (el) => el.child(this.divider(t)))
+      .when(this.tasksFolded, (el) => el.child(div().w_full().h(1).flex_none().mt(4).bg(t.border)))
+      .child(div().w_full().flex_none().min_h(0).h(this.tasksFolded ? 28 : `${Math.round(this.share * 1000) / 10}%`)
+        .child(taskPanel(this, t, snap, this.tasksFolded, (cx) => {
+          this.tasksFolded = !this.tasksFolded;
+          localStorage.setItem(TFOLD, JSON.stringify(this.tasksFolded));
+          cx.notify();
+        })))
       .child(this.stats(t, snap) ?? div());
   }
 }

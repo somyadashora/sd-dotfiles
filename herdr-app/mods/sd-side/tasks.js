@@ -5,7 +5,7 @@
 //
 // Reading: one `sh` per machine (exec's `on`, so a remote space works), every
 // 4 s while the window shows, for the Claude Code agents that are working or
-// waiting, the focused one, and one whose state changed since it was last
+// waiting, those in the tab you are in, and one whose state changed since it was last
 // read (a turn that ended between two reads) — every Claude Code agent while
 // the board is on screen. An unchanged list costs a checksum. What was read is shared ("sd-side.tasks"), so the
 // sidebar, the board and the picker agree, and kept when Claude Code clears a
@@ -16,11 +16,13 @@
 // description on a click), after the Plans panel of FBisca/herdr-app-mods. In
 // the sidebar, the second line of an agent whose list is not finished (of the
 // focused one, finished or not; a waiting one keeps its question there): a
-// small bar, done / total and what it is doing now, or does next.
+// small bar, done / total and what it is doing now, or does next. Below the
+// cards, the Tasks panel: the whole list of each agent in the tab you are in,
+// as the Plans panel draws a plan (`taskPanel`); empty on a tab with no agent.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, setShared, shared } from "herdr";
-import { ICON, LOCAL, alpha, mono, windowHidden } from "./lib.js";
+import { ICON, LOCAL, alpha, dur, mark, mono, windowHidden } from "./lib.js";
 import { SCRIPT, nextEntry, openBlockers, progress, readOutput, stateOf, windowed } from "./task-data.js";
 
 const STORE = "sd-side.tasks";    // address -> { sid, stamp, start, tasks, at, gone, pid }
@@ -46,7 +48,7 @@ export function readTasks(cx, snap, board) {
   // state: the last updates of a turn come just before it ends.
   const stale = (r) => store[r.address]?.pid !== r.pid || store[r.address].at < now - r.ms + 3000;
   const want = snap.agents.filter((r) => isClaude(r) && r.kind !== "offline" && r.pid
-    && (board || r.kind === "working" || r.kind === "waiting" || r.focused || stale(r)));
+    && (board || r.kind === "working" || r.kind === "waiting" || r.focused || r.tab === snap.foc?.tab || stale(r)));
   const missing = want.some((r) => store[r.address]?.pid !== r.pid);
   if (now - (shared(LAST) ?? 0) < EVERY - 500 && !missing) return;
   if (!want.length) {
@@ -221,4 +223,94 @@ export function boardTasks(view, t, r, k) {
       .when(win.earlier > 0, (l) => l.child(fold(win.earlier, "earlier")))
       .children(win.shown.map(row))
       .when(win.more > 0, (l) => l.child(fold(win.more, "more")))));
+}
+
+// ---- the sidebar's Tasks panel ----
+const LABEL = { waiting: "Needs you", working: "Working", done: "Done", idle: "Idle", offline: "Offline" };
+const tone = (t, k) => ({ waiting: t.blocked, working: t.working, done: t.done })[k] ?? t.idle ?? t.dim;
+
+// The agents in the tab you are in, the focused pane's first.
+export function tabAgents(snap) {
+  const tab = snap.foc?.tab;
+  if (!tab) return [];
+  return snap.rows.filter((r) => r.agent && r.tab === tab).sort((a, b) => Number(b.focused) - Number(a.focused));
+}
+
+// One task, a line as the Plans panel draws a ticket: its mark, its number,
+// what it is (in its doing words while in progress), what it waits on; a
+// click shows its description under it.
+function panelTask(view, t, r, x, s, byId) {
+  const id = `${r.address}#${x.id}`;
+  const out = view.taskDesc === id && Boolean(x.description);
+  const waits = s === "waiting" ? openBlockers(x, byId) : [];
+  const band = s === "active" ? alpha(t.working, 0.12) : s === "blocked" ? alpha(t.blocked, 0.12) : null;
+  return v_flex().w_full().flex_none().rounded(6).when(Boolean(band), (el) => el.bg(band))
+    .child(h_flex().id(`sd-tp-${id}`).w_full().h(26).flex_none().px(6).gap(8).items_center().rounded(6)
+      .cursor_pointer().hover((st) => st.bg(band ? alpha(band, 0.2) : t.hover))
+      .tooltip(`#${x.id} · ${TIP[s] ?? s}${x.description ? "  ·  click for its description" : ""}`)
+      .on_mouse_down("left", stop)
+      .on_click((_e, cx) => { cx.stop_propagation(); view.taskDesc = out ? null : id; cx.notify(); })
+      .child(taskGlyph(t, s))
+      .child(div().w(22).flex_none().font_family(mono()).text_size(10).text_color(t.dim).child(`#${x.id}`))
+      .child(div().flex_1().min_w(0).truncate().text_size(12)
+        .text_color(s === "done" ? t.muted : s === "waiting" ? t.dim : t.foreground)
+        .when(s === "active" || s === "blocked", (el) => el.font_medium())
+        .child(s === "active" ? x.form ?? x.subject : x.subject))
+      .when(waits.length > 0, (el) => el.child(div().flex_none().font_family(mono()).text_size(10).text_color(t.dim)
+        .child(`after ${waits.map((w) => `#${w}`).join(" ")}`))))
+    .when(out, (el) => el.child(div().w_full().pl(50).pr(8).pb(6).text_size(11.5).text_color(t.muted).child(x.description)));
+}
+
+// One agent: a card with its state, the bar and the count, then every task.
+function panelAgent(view, t, r) {
+  const k = r.kind;
+  const c = tone(t, k);
+  const e = tasksOf(r);
+  const head = v_flex().w_full().px(10).pt(8).pb(e ? 6 : 8).gap(6)
+    .child(h_flex().w_full().gap(8).items_center()
+      .child(mark(t, k, r.ms))
+      .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground).child(r.title))
+      .child(div().flex_none().px(6).py(1).rounded(5).bg(alpha(c, 0.18)).font_family(mono()).text_size(10)
+        .font_semibold().text_color(c).child((LABEL[k] ?? k).toUpperCase())));
+  if (!isClaude(r)) {
+    return v_flex().id(`sd-tpa-${r.address}`).w_full().flex_none().rounded(10).bg(t.raised).border(1).border_color(t.border)
+      .child(head.child(div().text_size(11.5).text_color(t.dim).child(`Task lists are read for Claude Code; this is ${r.program?.name ?? "another agent"}.`)));
+  }
+  if (!e) {
+    return v_flex().id(`sd-tpa-${r.address}`).w_full().flex_none().rounded(10).bg(t.raised).border(1).border_color(t.border)
+      .child(head.child(div().text_size(11.5).text_color(t.dim).child("No task list (Claude Code keeps one with its Task tools).")));
+  }
+  const { byId, states } = lists(r, e);
+  const p = progress(e.tasks);
+  return v_flex().id(`sd-tpa-${r.address}`).w_full().flex_none().rounded(10).bg(t.raised)
+    .border(1).border_color(k === "waiting" ? alpha(t.blocked, 0.45) : t.border)
+    .child(head
+      .child(taskBar(t, states, { h: 5, most: 40 }))
+      .child(h_flex().w_full().gap(6).items_center().font_family(mono()).text_size(10.5)
+        .child(div().flex_none().text_color(p.finished ? t.done : t.foreground).child(`${p.done}/${p.total} done`))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${LABEL[k] ?? k} ${dur(r.ms)}`))))
+    .child(div().w_full().h(1).bg(t.border))
+    .child(v_flex().w_full().px(4).py(4).gap(1).children(e.tasks.map((x, i) => panelTask(view, t, r, x, states[i], byId))));
+}
+
+// The panel: a header (click to fold it), then each agent of the tab you
+// are in; empty on a tab with no agent.
+export function taskPanel(view, t, snap, folded, toggle) {
+  const rows = tabAgents(snap);
+  const first = rows.map(tasksOf).find(Boolean);
+  const p = first ? progress(first.tasks) : null;
+  return v_flex().id("sd-tp").w_full().h_full().min_h(0)
+    .child(h_flex().id("sd-tp-head").w_full().h(28).flex_none().px(12).gap(6).items_center().cursor_pointer()
+      .tooltip(folded ? "Show the tasks of this tab's agent" : "Fold the tasks")
+      .on_click((_e, cx) => { cx.stop_propagation(); toggle(cx); })
+      .child(svg(ICON(folded ? "chevron-right" : "chevron-down")).size(11).flex_none().text_color(t.dim))
+      .child(div().flex_none().font_family(mono()).text_size(10.5).font_semibold().text_color(t.muted).child("TASKS"))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim)
+        .child(rows.length ? (rows.length > 1 ? `${rows.length} agents in this tab` : rows[0].title) : ""))
+      .when(Boolean(p), (el) => el.child(div().flex_none().font_family(mono()).text_size(10.5)
+        .text_color(p.finished ? t.done : t.muted).child(`${p.done}/${p.total}`))))
+    .when(!folded, (el) => el.child(v_flex().id("sd-tp-body").w_full().flex_1().min_h(0).px(8).pb(8).gap(8).overflow_y_scrollbar()
+      .children(rows.map((r) => panelAgent(view, t, r)))
+      .when(!rows.length, (b) => b.child(v_flex().w_full().flex_1().min_h(40).justify_center().items_center().gap(4)
+        .child(div().text_size(11.5).text_color(t.dim).child("No agent in this tab"))))));
 }

@@ -1488,7 +1488,14 @@ is read here, and the only timers are a 30s redraw for the ages and the
 task lists' (below). A Claude Code agent's row has its task list on the
 second line while the list is not finished, and the focused row always: a
 small bar, done / total, what it is doing now (or does next; "all done").
-A waiting row keeps its question there. Under 120px
+A waiting row keeps its question there. Below the cards, the **Tasks panel**:
+every agent in the tab you are in (the focused pane's first), each as the
+Plans panel draws a plan — a card with its state pill, a bar, done / total,
+then every task (#id, mark, words, "after #n"; a click shows its
+description). On a tab with no agent it says so and is otherwise empty; for
+an agent that is not Claude Code it says lists are read for Claude Code. The
+line above it drags (its share of the height, 15–80%, kept in localStorage;
+a double click puts back 42%), and its header folds it to one line. Under 120px
 wide (the sidebar button's rail) it is the board button over a column of
 space chips. Data, colours and marks are `lib.js`, shared with the board.
 
@@ -1531,7 +1538,7 @@ spaces-sidebar (`task-data.js` / `tasks.js`, Apache-2.0), Claude Code only
   (`sessionId`) and one file per task in `tasks/<sessionId>/<n>.json`. The
   pid is the terminal's `foreground.pid` (`terminals()`), else a child of it
   (one `ps`). One `sh` per machine (`exec`'s `on`) every 4s, for the agents
-  working or waiting, the focused one, and any not read since a few seconds
+  working or waiting, those in the tab you are in, and any not read since a few seconds
   into its present state (a turn's last updates land just before it ends,
   often between two reads) — all Claude Code agents while the board is on
   screen — only while the window shows; a `cksum` of the files is the stamp, so an
