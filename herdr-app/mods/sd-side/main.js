@@ -1,15 +1,16 @@
-// sd-side — the SD layout's sidebar, and (props {role: "board"}) its agents
-// board. Soft cards after herdr-nightglass (PickleHik3, MIT), in place of
-// Herdr's two lists (Spaces, then Agents):
+// sd-side — the SD layout's sidebar, (props {role: "board"}) its agents
+// board, and (props {role: "pick"}) the Go to… picker. Soft cards after
+// herdr-nightglass (PickleHik3, MIT), in place of Herdr's two lists (Spaces,
+// then Agents):
 //
 //   [✓ All clear        2 working · 1 idle  ▦]   what needs you; ▦ the board
 //   [ This computer ][ vps ][ All ]             tiles, with more than one machine
 //   ╭ ▣ This computer        1 waiting · 2 working  + ╮   a card per machine
 //   │ ╭ S sd-dotfiles                  ⑂ main ╮      │   a capsule per space
-//   │ │ ■ Fix the parser          12m  t7      │      │   a row per terminal
+//   │ │ ■ Fix the parser             12m      │      │   a row per terminal
 //   │ │ ╭ ⊟ 2 panes ──────────────────╮        │      │   a split tab, boxed
-//   │ │ │ ● claude  Write tests   3m  t8│      │      │
-//   │ │ │ ○ ~/src                    t9│      │      │
+//   │ │ │ ● Write tests             3m │      │      │
+//   │ │ │ ○ src                        │      │      │
 //   │ ╰──────────────────────────────────╯      │
 //   │   + New space                                │
 //   ╰──────────────────────────────────────────────╯
@@ -24,7 +25,8 @@
 //
 // The board (board.js) is the same mod in a second block, a child of the
 // work area's stack: every agent in four columns. The ▦ button and Ctrl+b A
-// show it over the terminals and take it away again.
+// show it over the terminals and take it away again. The picker (pick.js,
+// Ctrl+b f / Ctrl+b w) is the same mod again, as a popup.
 //
 // agent.next / agent.prev walk the agents in this order (setAgentOrder).
 // Machine stats come from Herdr Power Tools' machine-stats (shared
@@ -38,9 +40,10 @@ import { checking, focused, openOverlay, props, run, setAgentOrder, shared, them
 import {
   ALL, ICON, LOCAL, OWN, PULSE_MS, STALE_MS, activeView, alpha, boardEnabled, boardShown, countText, counts, dur,
   icon, inkOn, mArg, machineColor, mark, mono, openRow, questionOf, readQuestions, showBoard, showTerminals, snapshot,
-  spaceColor, windowHidden,
+  spaceColor, tipOf, windowHidden,
 } from "./lib.js";
 import { renderBoard } from "./board.js";
+import { initPick, renderPick } from "./pick.js";
 
 const RAIL = 120;
 const FOLDS = "folds";   // localStorage: "s:<space>" -> folded
@@ -58,7 +61,9 @@ function stored(key, fallback) {
 
 export default class SdSide extends View {
   init(p, cx) {
-    this.role = (p ?? props())?.role === "board" ? "board" : "side";
+    const role = (p ?? props())?.role;
+    this.role = role === "board" || role === "pick" ? role : "side";
+    if (this.role === "pick") return initPick(this, p, cx);
     this.scroll = ScrollHandle.new();
     this.width = 268;
     this.folds = stored(FOLDS, {});
@@ -148,12 +153,12 @@ export default class SdSide extends View {
     const tint = waiting ? t.blocked : t.done;
     return base.pl(10).pr(board ? 4 : 8).bg(alpha(tint, waiting ? 0.16 : 0.12)).border(1).border_color(alpha(tint, waiting ? 0.45 : 0.35))
       .cursor_pointer().hover((s) => s.bg(alpha(tint, waiting ? 0.24 : 0.18)))
-      .tooltip([r.title, `${waiting ? "Waiting on you" : "Finished"} · ${r.machineName} › ${r.spaceName}`,
-        questionOf(r.address) ?? r.report ?? "", more > 0 ? `${more} more` : ""].filter(Boolean).join("\n"))
+      .tooltip([`${waiting ? "Waiting on you" : "Finished"}: ${r.machineName} › ${r.spaceName}`,
+        questionOf(r.address) ?? r.report ?? "", more > 0 ? `${more} more` : "", `terminal ${r.address}`].filter(Boolean).join("  ·  "))
       .on_click(() => openRow(r))
       .child(mark(t, r.kind, r.ms))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(r.title))
-      .child(div().flex_none().px(6).py(1).rounded(5).bg(tint).font_family(mono()).text_size(10.5).text_color(inkOn(tint)).child(r.short))
+      .child(div().flex_none().px(6).py(1).rounded(5).bg(tint).font_family(mono()).text_size(10.5).text_color(inkOn(tint)).child(dur(r.ms)))
       .when(more > 0, (el) => el.child(div().flex_none().font_family(mono()).text_size(10.5).text_color(t.muted).child(`+${more}`)))
       .when(Boolean(board), (el) => el.child(board));
   }
@@ -194,8 +199,9 @@ export default class SdSide extends View {
     return v_flex().w_full().flex_none().gap(4).children(rows);
   }
 
-  // A terminal: mark, title, how long, its t-chip (× on hover). The focused
-  // and the waiting one get a second line: what it asks, else where it is.
+  // A terminal: mark, title, how long (× on hover). The focused and the
+  // waiting one get a second line: what it asks, else where it is. Its id
+  // (t7, what hc takes) is in the tooltip.
   row(t, r, color, inSplit) {
     const id = `sd-row-${r.address}`;
     const hover = this.hover === id;
@@ -208,7 +214,7 @@ export default class SdSide extends View {
     return v_flex().id(id).w_full().min_w(0).h(second ? 44 : 30).flex_none().justify_center().pl(8).pr(5).rounded(7)
       .bg(on ? color : waiting ? alpha(t.blocked, 0.2) : alpha(t.foreground, 0)).when(on, (el) => el.shadow_sm())
       .cursor_pointer().hover((s) => s.bg(on ? color : waiting ? alpha(t.blocked, 0.28) : t.hover))
-      .when(!second && Boolean(r.cwd), (el) => el.tooltip([r.cwd, r.branch && `⑂ ${r.branch}`].filter(Boolean).join("  ")))
+      .tooltip(tipOf(r, !second))
       .on_hover((h, cx) => this.hovered(id, h, cx))
       .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); openRow(r); })
       .on_mouse_down("right", (_e, cx) => {
@@ -222,13 +228,10 @@ export default class SdSide extends View {
         .when(!r.agent && Boolean(icon(r.program, 12, sub)) && !r.program?.shell, (el) => el.child(icon(r.program, 12, sub)))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(ink).when(on, (el) => el.font_semibold()).child(r.title))
         .when(r.agent && r.kind !== "offline", (el) => el.child(div().flex_none().font_family(mono()).text_size(10.5).text_color(sub).child(dur(r.ms))))
-        .child(hover && r.kind !== "offline"
-          ? h_flex().id(`${id}-x`).size(18).flex_none().justify_center().items_center().rounded(5)
-            .bg(on ? alpha(ink, 0.15) : t.raised).hover((s) => s.bg(alpha(t.blocked, 0.3))).tooltip("Close terminal")
-            .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("pane.close", { pane: r.pane }); })
-            .child(svg(ICON("x")).size(11).text_color(ink))
-          : h_flex().h(18).flex_none().px(6).rounded(5).items_center().font_family(mono()).text_size(10.5)
-            .bg(on ? alpha(ink, 0.15) : t.raised).text_color(sub).child(r.short)))
+        .when(hover && r.kind !== "offline", (el) => el.child(h_flex().id(`${id}-x`).size(18).flex_none().justify_center()
+          .items_center().rounded(5).bg(on ? alpha(ink, 0.15) : t.raised).hover((s) => s.bg(alpha(t.blocked, 0.3))).tooltip("Close terminal")
+          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("pane.close", { pane: r.pane }); })
+          .child(svg(ICON("x")).size(11).text_color(ink)))))
       .when(second, (el) => el.child(div().pl(20).w_full().min_w(0).h(16).overflow_hidden()
         .child(div().w_full().truncate().font_family(mono()).text_size(10.5).text_color(on ? sub : waiting ? t.blocked : t.dim).child(now))));
   }
@@ -384,6 +387,7 @@ export default class SdSide extends View {
 
   render(cx) {
     const t = theme();
+    if (this.role === "pick") return renderPick(this, t, cx);
     const snap = snapshot();
     this.pulse(snap, cx);
     if (this.role === "board") {

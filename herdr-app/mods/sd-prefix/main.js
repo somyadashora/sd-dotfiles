@@ -468,6 +468,13 @@ const FNS = {
     else notify({ title: "No agent needs you", body: "Nothing is blocked or newly done.", level: "info" });
   },
 
+  // Go to… (sd-side's picker): every terminal on every machine, named as the
+  // tab bar names it. A popup of its own, opened once this one is gone.
+  pick(self) {
+    self.dismiss();
+    openOverlay({ mod: "sd-side", kind: "popup", at: "top", offset: 40, width: 680, height: 0.8, props: { role: "pick" } });
+  },
+
   // The agents board (sd-side, SD layout): over the terminals, or back.
   board(self) {
     self.dismiss();

@@ -51,7 +51,7 @@ function card(t, r, k, many, keys) {
   return h_flex().id(`sd-bc-${r.address}`).w_full().flex_none().items_stretch().rounded(10).overflow_hidden()
     .bg(waiting ? alpha(tint, 0.1) : t.raised).border(1).border_color(waiting ? alpha(tint, 0.38) : t.border)
     .opacity(offline ? 0.6 : 1).cursor_pointer().hover((s) => s.bg(waiting ? alpha(tint, 0.16) : t.hover))
-    .tooltip(offline ? `${r.machineName} is unreachable: its last known state` : `Open ${r.short}`)
+    .tooltip(offline ? `${r.machineName} is unreachable: its last known state` : `Open  ·  terminal ${r.address}`)
     .on_click(() => openRow(r))
     .child(div().w(3).flex_none().bg(tint))
     .child(v_flex().flex_1().min_w(0).px(10).py(9).gap(5)
@@ -73,8 +73,8 @@ function card(t, r, k, many, keys) {
         .when(k === "done", (el) => el.child(button(t, `sd-bd-${r.address}`, "Dismiss", false, tint, () => dismiss([r]))))
         .child(div().flex_1())
         .when(Boolean(icon(r.program, 14, t.muted)), (el) => el.child(icon(r.program, 14, t.muted)))
-        .child(div().flex_none().px(5).rounded(5).bg(mc).font_family(mono()).text_size(10.5).font_medium()
-          .text_color(inkOn(mc)).child(r.short))));
+        .when(Boolean(r.program?.name), (el) => el.child(div().flex_none().max_w(96).truncate().text_size(11)
+          .text_color(t.muted).child(r.program.name)))));
 }
 
 function column(t, k, rows, many, keys) {

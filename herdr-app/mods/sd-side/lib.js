@@ -142,10 +142,28 @@ const homeOf = (cwd) => {
   return m ? m[1] : null;
 };
 
+// A row's tooltip: where it is (when the row does not already say), then the
+// terminal's id — the address hc takes (`hc read t7`), and a link in any
+// terminal's output.
+export function tipOf(r, where = true) {
+  return [where && r.cwd, where && r.branch && `⑂ ${r.branch}`, `terminal ${r.address}`].filter(Boolean).join("  ·  ");
+}
+
+// A name the person gave a tab, for a tab that is one terminal: the tab bar
+// shows it, so the row does too. A tab Herdr named after its program is not
+// one (the tab bar follows the agent's live title there). A split keeps its
+// panes' own titles; its box carries the tab's name.
+export function tabTitle(tab, own, prog) {
+  if (!tab?.named || own.length !== 1) return null;
+  const name = String(tab.name ?? "").trim();
+  return name && name !== prog?.name ? name : null;
+}
+
 // Everything both views draw, from one pass: machines (this computer first)
 // with their spaces, each space's tabs as groups of rows (one row per
-// terminal), the counts, and the agents in tree order.
-export function snapshot() {
+// terminal), the counts, and the agents in tree order. `all`: tabs put away
+// too (the picker).
+export function snapshot({ all = false } = {}) {
   const sp = spaces(), ps = panes(), foc = focused();
   const termBy = new Map(terminals().map((x) => [x.address, x]));
   const agentBy = new Map(agents().map((a) => [a.address, a]));
@@ -172,7 +190,7 @@ export function snapshot() {
     for (const tab of s.tabs ?? []) {
       const own = byTab.get(tab.id) ?? [];
       const wants = tab.status === "blocked" || tab.status === "done";
-      if (tab.settled && !tab.active && !wants) {
+      if (!all && tab.settled && !tab.active && !wants) {
         space.settled++;
         continue;
       }
@@ -184,12 +202,13 @@ export function snapshot() {
         const status = agent ? (p.status === "blocked" ? "waiting" : p.status) : p.program?.shell ? "shell" : "program";
         const prog = p.program ?? a?.program;
         const cwd = tilde(p.cwd, homeOf(p.cwd));
-        const title = p.name || (agent && (a?.title || p.title)) || (p.program?.shell ? base(cwd) || prog?.name : prog?.name) || short(p.terminal);
+        const title = p.name || tabTitle(tab, own, prog) || (agent && (a?.title || p.title))
+          || (p.program?.shell ? base(cwd) || prog?.name : prog?.name) || short(p.terminal);
         const r = {
           address: p.terminal, short: short(p.terminal), pane: p.pane, space: s.id, spaceName: s.name,
           tab: tab.id, tabName: tab.name, machine: m.key, machineName: m.name, agent,
           status, kind: offline ? "offline" : status, program: prog, title: String(title).trim() || short(p.terminal),
-          cwd, branch: p.branch, focused: foc?.pane === p.pane, pinned: Boolean(a?.pinned),
+          cwd, branch: p.branch, focused: foc?.pane === p.pane, pinned: Boolean(a?.pinned), settled: Boolean(tab.settled),
           ms: sinceOf(p.terminal, status, a?.since, term, tab, now), report: agent ? reportText(term) : null,
         };
         group.rows.push(r);

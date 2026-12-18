@@ -1404,9 +1404,14 @@ ansi 4/6/2/3/5), in it a **capsule** per space — a band with an initial chip
 in the space's colour (Herdr's own `shared("space.colors")`, else ansi
 5/4/6/2/3; never red, which is "needs you"), the name and branch — then a
 **row per terminal**: status mark, title, how long in that state (agents
-only), and its `t`-chip, the address `hc` takes. A tab with more than one
-pane is one box, "N panes" on top; a tab with no terminal (a mod's) is one
-row with its name. The focused row is filled with its space's colour, a
+only). The title is the tab's own name when someone renamed the tab and it
+is one terminal (`tabTitle()`; a name Herdr gave it after its program does
+not count, as in the tab bar), else the pane's name, the agent's live title,
+a shell's folder, the program. The terminal's id (`t7`, the address `hc`
+takes, and a link in any terminal's output) is only in the row's tooltip:
+as a chip on every row it read as noise. A tab with more than one
+pane is one box, "N panes" (and the tab's name) on top; a tab with no
+terminal (a mod's) is one row with its name. The focused row is filled with its space's colour, a
 waiting one red, and both get a second line: what it asks (read by the
 board, below), else its folder and branch. A capsule goes red while an
 agent in it waits, green when one has finished. On top, one line names the
@@ -1444,7 +1449,7 @@ a bar in its column's colour, machine (with more than one) and space, how
 long, the title, for a waiting one an "ASKS YOU" box, `branch · folder`,
 Answer / Open (`agent.focus`), Dismiss for a finished one (into Idle until
 it finishes again; `shared("sd-side.dismissed")`, so every copy agrees),
-the program's icon and `t`-chip. The question is the lowest line of the
+the program's icon and name. The question is the lowest line of the
 agent's screen that ends in "?", read with `hc read` for at most 8 waiting
 agents every 5s, **only while the board is on screen and the window
 visible**, into `shared("sd-side.questions")`, which the sidebar's rows
@@ -1453,6 +1458,24 @@ quote too. Chips filter by machine when more than one has agents. Settings
 turns it off; that option is also what keeps SD listed without sd-side,
 as `sidebar` is (see **A missing mod**).
 
+**Go to… (`prefix+f`, `prefix+w`)** is sd-side a third time, `props {role:
+"pick"}`, opened by sd-prefix's `pick` as a popup (`at: "top"`), so it needs
+no layout and no link of its own. Herdr's own picker (`mods/picker`, still
+on `Ctrl+Shift+K` / `Cmd+P`) lists tabs by `name`, which for a tab nobody
+renamed is its **position** (`Model::tab_name`: "1", "2"), while the tab bar
+draws the program or the agent's live title there, and it names only agents
+beside a tab — so a tab running nvim read as "1" and nothing else. The SD
+picker has a line per terminal on every machine, grouped like the sidebar
+(machine › space heading, then each tab's terminals; a mod's tab by its
+name; tabs put away too, `snapshot({all: true})`), named as the sidebar
+names it, with the program beside the title, its state mark, branch and
+folder (for a waiting agent the question instead) and how long. Typing
+filters on all of it plus tab, space, machine, state words (`waiting`,
+`needs you`, `done`…) and the id: every word must match, a hit at the start
+of the title first. Arrows or `Ctrl+n` / `Ctrl+p` move (no app binding
+takes those), Enter goes (`openRow`, so the terminals come back over the
+board or a git view), Esc closes; it opens on the focused pane, and ends
+with New tab / New space (on each machine).
 **Herdr Power Tools** ([stefanoginella/herdr-powertools](https://github.com/stefanoginella/herdr-powertools),
 Apache-2.0): four of its mods. **git-panel** (commit graph, branches,
 stage, commit, fetch / pull / push; palette "Git: …"; in SD only the

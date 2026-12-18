@@ -41,7 +41,7 @@ PANES:
   Ctrl+b + Ctrl+i            - Forward again
 
 SPACES (HERDR'S WORKSPACES):
-  Ctrl+b + w                 - Go to… spaces, tabs, agents
+  Ctrl+b + w                 - Go to… any terminal, named as its tab shows it
   Ctrl+b + f                 - Go to… (herdr-navigator's key)
   Ctrl+b + Shift+n           - New space
   Ctrl+b + Shift+w           - Rename space
@@ -134,7 +134,14 @@ a row per terminal (a split tab boxed); Ctrl+b a walks agents in that order.
   hover                      - x closes a row; + and x on a space's band
   chevron                    - Fold / unfold a space (kept)
   right-click                - Its menu: rename, colour, close
+  hover a row                - Its folder, branch, terminal id (hc read t7)
   Settings > Look > Sidebar > Herdr's: Herdr's own Spaces and Agents.
+
+GO TO (Ctrl+b f, Ctrl+b w): every terminal on every machine, named as its
+tab shows it, with its program, state and folder. Type: every word must
+match (title, program, space, folder, branch, "waiting", the id).
+  Up Down / Ctrl+n p         - Move; Enter goes there, Esc closes
+  Ctrl+Shift+K (Cmd+P) is still Herdr's own picker.
 
 AGENTS BOARD: Needs you / Working / Done / Idle, over the terminals.
   A waiting card quotes what it asks; Answer goes there, Dismiss puts a
