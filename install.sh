@@ -9,6 +9,7 @@
 #   ./install.sh --no-shell-rc          leave ~/.bashrc / ~/.zshrc alone
 #   ./install.sh --no-gitconfig         leave ~/.gitconfig alone
 #   ./install.sh --no-claude-settings   leave ~/.claude/settings.json alone
+#   ./install.sh --no-herdr-skills      write no Claude Code skills for herdr
 #
 # Runs under macOS's /bin/bash 3.2, so: no associative arrays, no ${x,,}.
 
@@ -19,12 +20,14 @@ DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DO_SHELL_RC=1
 DO_GITCONFIG=1
 DO_CLAUDE=1
+DO_HERDR_SKILLS=1
 for arg in "$@"; do
     case "$arg" in
         --no-shell-rc)  DO_SHELL_RC=0 ;;
         --no-gitconfig) DO_GITCONFIG=0 ;;
         --no-claude-settings) DO_CLAUDE=0 ;;
-        -h|--help)      sed -n '3,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --no-herdr-skills) DO_HERDR_SKILLS=0 ;;
+        -h|--help)      sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "install.sh: unknown option '$arg' (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -65,20 +68,23 @@ create_symlink() {
     echo "Created symlink: $target -> $source"
 }
 
-# ensure_rc_block FILE PATTERN TEXT — append TEXT to FILE between marker
-# lines, unless FILE already mentions PATTERN (a hand-written source line from
-# an older setup counts: it is never duplicated or rewritten).
+# ensure_rc_block FILE PATTERN TEXT [OPEN CLOSE] — append TEXT to FILE between
+# marker lines, unless FILE already mentions PATTERN (a hand-written source
+# line from an older setup counts: it is never duplicated or rewritten).
+# OPEN / CLOSE: the markers, for a file that is not shell (markdown's are
+# HTML comments).
 ensure_rc_block() {
     local file=$1 pattern=$2 text=$3
+    local open=${4:-"# >>> sd-dotfiles >>>"} close=${5:-"# <<< sd-dotfiles <<<"}
     if [ -f "$file" ] && grep -qF "$pattern" "$file"; then
         echo "Already set up: $file"
         return
     fi
     {
         [ -s "$file" ] && echo
-        echo "# >>> sd-dotfiles >>>"
+        echo "$open"
         printf '%s\n' "$text"
-        echo "# <<< sd-dotfiles <<<"
+        echo "$close"
     } >> "$file"
     echo "Added sd-dotfiles block to $file"
 }
@@ -309,6 +315,8 @@ create_symlink "$DOTFILES_DIR/rex/init.lua" "$REX_DIR/init.lua"
 #                     herdr-app/sd-layout — after Herdr has started once; an
 #                     older SD gains the blocks it lacks (the old file kept),
 #                     and uses the Power Tools mods exactly where installed
+#   AGENTS.local.md   a marked block pointing agents at herdr-app/agent-notes.md
+#                     (below)
 HERDR_APP_DIR="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
 mkdir -p "$HERDR_APP_DIR/mods" "$HERDR_APP_DIR/themes"
 herdr_app_keys=keys.json
@@ -323,6 +331,19 @@ for theme in "$DOTFILES_DIR"/herdr-app/themes/*.json; do
     create_symlink "$theme" "$HERDR_APP_DIR/themes/${theme##*/}"
 done
 ensure_herdr_app_settings
+# AGENTS.local.md: the app's guide for agents (its AGENTS.md, rewritten on
+# every start) has them read this file, and keep their notes about the
+# machine in it; Herdr never writes it. So it is not a link, which would put
+# an agent's notes in the repo, but a block appended once, pointing at the
+# repo's herdr-app/agent-notes.md: which files here are links or generated,
+# and what to change instead. The person's own lines stay as they are.
+ensure_rc_block "$HERDR_APP_DIR/AGENTS.local.md" "herdr-app/agent-notes.md" \
+"This Herdr app was set up by sd-dotfiles, the person's dotfiles repository
+at $DOTFILES_DIR_GIT. Its keys.json, sd-* mods and sd-* themes are links into
+that repository, or files its scripts write. Before changing keys, layouts,
+themes or mods, read $DOTFILES_DIR_GIT/herdr-app/agent-notes.md: it says
+which file to change instead. Notes about this machine go outside this block." \
+    "<!-- >>> sd-dotfiles >>> -->" "<!-- <<< sd-dotfiles <<< -->"
 if command -v python3 >/dev/null 2>&1; then
     python3 "$DOTFILES_DIR/herdr-app/sd-layout" || :
 else
@@ -350,6 +371,13 @@ for theme in "$DOTFILES_DIR"/claude/themes/*.json; do
     [ -e "$theme" ] || continue
     create_symlink "$theme" "$CLAUDE_DIR/themes/${theme##*/}"
 done
+# Claude Code skills for herdr, the Herdr app and herdr-core (hc), each
+# written from that program's own `--skill` (claude/herdr-skills), so it
+# matches the version installed here; nothing for a program that is not.
+# getdotfiles runs it again after a pull, which follows a Herdr update.
+if [ "$DO_HERDR_SKILLS" = 1 ]; then
+    "$DOTFILES_DIR/claude/herdr-skills" || :
+fi
 
 # Sublime Text configuration: the whole sublime/ dir becomes Packages/User,
 # so settings edited inside Sublime land straight in the repo. Machine-local

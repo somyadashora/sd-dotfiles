@@ -15,7 +15,8 @@
 # that fix it, runs `herdr config check` when herdr reads its config from
 # this repo, names any Herdr app mod or theme the pull brought that is not
 # linked yet, and exits non-zero if any of that went wrong, so the tmux /
-# herdr / Rex popups stay open on failure.
+# herdr / Rex popups stay open on failure. Then it brings Claude Code's
+# herdr skills up to date (claude/herdr-skills), which is never a failure.
 #
 # One script for every entry point: the shell (bin/ is on PATH), tmux's
 # prefix+g d f, herdr's prefix+Alt+d and Rex's "SD: getdotfiles".
@@ -91,16 +92,30 @@ if [ -z "$conflicts" ] && [ -L "$happ/keys.json" ]; then
       case $f in */mods/*) t=mods/${f##*/} ;; *) t=themes/${f##*/} ;; esac
       [ -e "$happ/$t" ] || [ -L "$happ/$t" ] || new="$new $t"
     done
+    # The block pointing the app's agents at herdr-app/agent-notes.md.
+    grep -qF herdr-app/agent-notes.md "$happ/AGENTS.local.md" 2>/dev/null ||
+      new="$new AGENTS.local.md"
     if [ -n "$new" ]; then
       rc=1
       echo
-      echo "getdotfiles: the update brought Herdr app files that are not linked yet:"
+      echo "getdotfiles: the update brought Herdr app files that are not set up yet:"
       for t in $new; do echo "    $t"; done
-      echo "  Link them (install.sh is safe to run again), then restart the app"
+      echo "  Set them up (install.sh is safe to run again), then restart the app"
       echo "  with Ctrl+b r:"
       echo "    \"$repo/install.sh\""
     fi
   fi
+fi
+
+# Claude Code's skills for herdr, the Herdr app and hc come from each
+# program's own --skill, so they follow a Herdr update; refreshed here, where
+# install.sh set Claude Code up (its statusline.sh links into this repo).
+# Says only what changed; never a problem for rc.
+cdir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+if [ -L "$cdir/statusline.sh" ] && [ -x "$repo/claude/herdr-skills" ]; then
+  case $(readlink "$cdir/statusline.sh") in
+    "$repo"/*) "$repo/claude/herdr-skills" -q || : ;;
+  esac
 fi
 
 if [ "$rc" = 0 ]; then

@@ -43,9 +43,13 @@ completion dir is group-writable); and `~/.gitconfig` includes the alias and
 delta files. Claude Code's `~/.claude/settings.json` gets a `statusLine`
 pointing at the linked script (see `## Claude Code status line`), which is
 JSON, not a marked block; the Herdr app's `settings.json` gets a theme and
-font where it has none, and `layouts/sd.json` is written once from the app's
-own main layout (see `## Herdr app`). `--no-shell-rc` / `--no-gitconfig` /
-`--no-claude-settings` skip those. A second run changes nothing
+font where it has none, `layouts/sd.json` is written once from the app's
+own main layout, and its `AGENTS.local.md` gets a marked block pointing the
+app's agents at `herdr-app/agent-notes.md` (see `## Herdr app`); and
+`~/.claude/skills/` gets herdr / herdr-app / herdr-core skills written from
+each installed program's own `--skill` (see `## AI coding skills`).
+`--no-shell-rc` / `--no-gitconfig` / `--no-claude-settings` /
+`--no-herdr-skills` skip those. A second run changes nothing
 (`tests/shell-smoke.sh` checks).
 
 ## Installation
@@ -231,8 +235,12 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # picker lists having a file; ghostty-theme writing, listing and
                                 # removing ~/.config/ghostty/theme.local for every theme; getdotfiles
                                 # failing, with the fix, on a pull that leaves a file in conflict
-                                # or brings a Herdr app mod / theme not linked yet;
-                                # the Herdr app's links, settings.json merge, SD layout and its
+                                # or brings a Herdr app mod / theme not linked yet
+                                # or finds no agent-notes block; the herdr skills
+                                # written from stand-ins' --skill (herbstluftwm's hc
+                                # ignored, others' skills left alone, removed with their
+                                # program); the Herdr app's links, settings.json merge,
+                                # AGENTS.local.md block, SD layout and its
                                 # agents board (and an
                                 # older one brought up to date; Power Tools taken in where
                                 # installed and given back where not; what is not linked
@@ -806,6 +814,37 @@ skills **only if one doesn't already exist** — it never edits an existing
 overwrites; `--regen-only` refreshes the project-agnostic skills, preserving the
 customized `sd-rtl-style` template. Nothing is installed globally — per-project only.
 
+**Herdr skills, global** (`claude/herdr-skills`, POSIX sh) — the exception,
+because they describe programs on the machine rather than a project. herdr,
+the Herdr app and herdr-core each print their own agent skill, matched to
+their version: `herdr --skill` (a complete SKILL.md, bundled in the binary;
+it acts only where `HERDR_ENV=1`, i.e. in TUI panes), `herdr-app --skill`
+(the app's manual for driving its window; in 0.1.21 plain markdown with no
+skill header) and `hc --skill` (herdr-core's: start, read, message and wait
+on terminals and agents — not seen here, as the container has no hc). The
+script writes each installed one to
+`${CLAUDE_CONFIG_DIR:-~/.claude}/skills/{herdr,herdr-app,herdr-core}/SKILL.md`,
+adds a header (name + a "use only when the user mentions Herdr" description,
+after herdr's own) where the program prints none, and a comment line saying
+it was written here. Nothing is copied into the repo. Rules:
+
+- A program counts only when `--version` names it (`herdr `, `herdr-app `,
+  `hc `): herbstluftwm ships an unrelated `hc`. It looks where the app
+  itself looks for herdr-core (`src/core_bin.rs`: PATH, `~/.local/bin`,
+  Homebrew, mise, Nix, cargo, the macOS bundle, under the name `hc` or
+  `herdr-core`), and for the app also in `/Applications/Herdr.app`, whose
+  binary is `Herdr` (it links `~/.local/bin/herdr-app` itself).
+  `--version` and `--skill` both answer before the app opens a window.
+- A SKILL.md without that comment line (`npx skills add herdrdev/herdr`,
+  or a person) and a linked skill directory are **left alone**. A skill
+  written here whose program is gone is removed. A file is rewritten only
+  when its text changed (the version is in the comment line, so an update
+  rewrites it), so a second run changes nothing.
+- `install.sh` runs it (`--no-herdr-skills` opts out); `getdotfiles` runs it
+  again with `-q` (only what changed) after every pull where
+  `~/.claude/statusline.sh` links into the checkout, which is what follows a
+  Herdr update. It never fails either of them.
+
 ## tmux architecture
 
 Config: `tmux/.tmux.conf`. **Two prefixes, both real**: `Ctrl+Space`
@@ -949,7 +988,10 @@ any unmerged file with the `git checkout HEAD -- FILE` / `stash show -p` /
 bad file) when `~/.config/herdr/config.toml` links into the repo, names any
 Herdr app mod or theme in the repo with no link in the app's home (only
 where the app's `keys.json` links into this checkout; see **A missing mod**
-under `## Herdr app`), and exits non-zero so the popups stay open. The config tells you to pick themes in the
+under `## Herdr app`) or an app home whose `AGENTS.local.md` has no
+agent-notes block, and exits non-zero so the popups stay open. Last, it
+refreshes Claude Code's herdr skills (`claude/herdr-skills -q`, see
+`## AI coding skills`), which is never a failure. The config tells you to pick themes in the
 terminal rather than in herdr.
 
 **herdr joins the seamless `Alt+hjkl` navigation** that tmux and nvim share
@@ -1672,6 +1714,27 @@ which is what sd-side's filled chips and rows need). They join the app's theme l
 like Claude Code's settings.json): the app writes that file itself, so it is
 never linked, and a choice made in Settings is never overwritten. A layout
 that sets its own theme (the shipped `terminals`, `win98`) keeps it.
+
+**Notes for the app's agents** (`herdr-app/agent-notes.md`). The app
+rewrites `AGENTS.md` in its home on every start: its guide for an agent
+asked to change Herdr, which says to edit `keys.json`, layouts and mods in
+place. Here that edits a link into this repo (an agent's key change lands
+in the generated `keys.json`, which `gen-keys` overwrites and whose
+`--check` then fails the smoke test) or a file a script rewrites
+(`layouts/sd.json` after `sd-layout --force`). The guide also has agents
+read `AGENTS.local.md`, which Herdr never writes, and keep their notes about
+the machine there. So `install.sh` appends a block to that file once,
+between `<!-- >>> sd-dotfiles >>> -->` markers (`ensure_rc_block` with
+markdown markers; the person's lines kept), naming the checkout and
+pointing at `herdr-app/agent-notes.md`: what in the home is whose (keys →
+the `GROUPS` table in `gen-keys`, mods → `herdr-app/mods`, Power Tools →
+`powertools.patch`, themes → `rex/gen-themes`, SD → `sd-layout`), how to
+check (`gen-keys --check`, `gen-themes --check`, `herdr-app check`, the
+smoke test), that `ctrl-alt-shift-escape` moves the `keys.json` link aside
+(`./install.sh` puts it back), and to commit only when asked. A block, not
+a link: a linked `AGENTS.local.md` would put an agent's machine notes in
+the repo, as herdr's own writes into `config.toml` once did. The notes
+themselves live in the repo, so a pull updates them with no install.
 
 `herdr-app-cs` prints `cheatsheet.txt`; `prefix+alt+c` shows it in the
 popup, `prefix+?` the whole table. No equivalent in the app, so not bound:
@@ -2525,7 +2588,8 @@ hdr / hdrl / hdra  # herdr / herdr session list / herdr session attach
 sofle-cs      # print the Sofle keymap (generated ASCII diagram, all layers)
 getdotfiles   # bin/getdotfiles: pull this repo; reports a file left in conflict,
               # a herdr config.toml herdr cannot load, or a Herdr app
-              # mod / theme the pull brought that install.sh has not linked
+              # mod / theme the pull brought that install.sh has not linked;
+              # then refreshes Claude Code's herdr skills
 nvim-zsh      # vi editing mode in THIS zsh, with an I/N pill (emacs-zsh undoes;
               # nvim-bash / emacs-bash are the bash versions, and work in zsh too)
 prompt-check  # verify Nerd Font glyphs render correctly

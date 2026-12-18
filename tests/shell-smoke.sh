@@ -8,7 +8,9 @@
 #   4. the monitoring scripts' one-shot modes (tmux status scripts, sysmon,
 #      tmux-watch, watch-ps) — the GNU/BSD-sensitive code, run for real
 #   5. Claude Code's status line, run through the link install.sh made
-#   6. Claude Code's themes: committed files match claude/gen-themes
+#   6. Claude Code's themes: committed files match claude/gen-themes; the
+#      herdr skills written from each program's --skill (fakes here), left
+#      alone where not ours, removed with their program, unchanged on rerun
 #   7. Rex: init.lua parses (when a Lua is installed), its mocha theme has
 #      exactly ghostty/config's colours, the generated pastel themes match
 #      rex/gen-themes, and every theme the picker lists has a file
@@ -16,9 +18,9 @@
 #      command writing, listing and removing that file for every theme
 #   9. getdotfiles: a pull that leaves herdr/config.toml in conflict fails,
 #      naming the file and the fix; so does one that brings a Herdr app mod
-#      or theme not linked yet
+#      or theme not linked yet, or finds no agent-notes block
 #  10. the Herdr app: keys, mods and themes linked into its home, settings.json
-#      merged, the SD layout written from a main.json (and an older SD one
+#      merged, AGENTS.local.md given its block (the person's lines kept), the SD layout written from a main.json (and an older SD one
 #      brought up to date, once; what is not linked yet named), keys.json and the
 #      Ctrl+b table matching herdr-app/gen-keys, every JSON file parsing, and
 #      the mods' JavaScript parsing (when node is installed)
@@ -99,9 +101,25 @@ cat > "$happ/layouts/main.json" <<'JSON'
             { "id": "files", "type": "block", "content": { "mod": "files" } },
             { "id": "changes", "type": "block", "content": { "mod": "changes", "props": { "bare": true } } } ] } ] } ] } ] } ] }
 JSON
+# The person's own notes for the app's agents: install.sh appends its block
+# below them.
+printf '# My notes\n\nThe work machine.\n' > "$happ/AGENTS.local.md"
+# Stand-ins for herdr, the Herdr app and herdr-core, each answering
+# --version and --skill as the real ones do (herdr's skill has its header;
+# the app's has none), so install.sh writes the three Claude Code skills.
+# First on PATH for install.sh only.
+fakebin="$work/fakebin"
+mkdir -p "$fakebin"
+fake() { # NAME VERSION SKILL-TEXT
+  printf '#!/bin/sh\ncase $1 in --version) echo "%s" ;; --skill) cat <<'"'"'SKILL'"'"'\n%s\nSKILL\n;; *) exit 2 ;; esac\n' "$2" "$3" > "$fakebin/$1"
+  chmod +x "$fakebin/$1"
+}
+fake herdr "herdr 0.9.5" "$(printf -- '---\nname: herdr\ndescription: "Control Herdr."\n---\n\n# Herdr\n\nRun herdr.')"
+fake herdr-app "herdr-app 0.1.21" "$(printf '# herdr-app: drive the window\n\nRun herdr-app ls.')"
+fake hc "hc 0.1.11" "$(printf '# hc\n\nRun hc ls.')"
 
 echo "== install.sh ($("$SMOKE_BASH" -c 'echo "bash $BASH_VERSION"'), $os)"
-if "$SMOKE_BASH" "$repo/install.sh" >"$work/install1.log" 2>&1; then
+if PATH="$fakebin:$PATH" "$SMOKE_BASH" "$repo/install.sh" >"$work/install1.log" 2>&1; then
   pass "install.sh"
 else
   fail "install.sh exited non-zero"; sed 's/^/      | /' "$work/install1.log"
@@ -181,13 +199,38 @@ else
   fail "Herdr app settings.json:"; sed 's/^/      | /' "$happ/settings.json"
 fi
 
-happ_state="$happ/settings.json $happ/layouts/sd.json"
+# AGENTS.local.md: the person's lines, then one block pointing at the notes.
+if grep -q '^The work machine\.$' "$happ/AGENTS.local.md" \
+    && [ "$(grep -c '^<!-- >>> sd-dotfiles >>> -->$' "$happ/AGENTS.local.md")" = 1 ] \
+    && grep -q '^<!-- <<< sd-dotfiles <<< -->$' "$happ/AGENTS.local.md" \
+    && grep -qF "$repo/herdr-app/agent-notes.md" "$happ/AGENTS.local.md" && [ -f "$repo/herdr-app/agent-notes.md" ]; then
+  pass "Herdr app AGENTS.local.md: one block pointing at herdr-app/agent-notes.md, the person's notes kept"
+else
+  fail "Herdr app AGENTS.local.md:"; sed 's/^/      | /' "$happ/AGENTS.local.md"
+fi
+
+# The three herdr skills, from the stand-ins' --skill: herdr's own header,
+# a header added to the other two, the note saying who wrote them.
+sk="$HOME/.claude/skills"
+bad=""
+for n in herdr herdr-app herdr-core; do
+  f="$sk/$n/SKILL.md"
+  [ "$(sed -n 1p "$f" 2>/dev/null)" = "---" ] && grep -q "^name: $n\$" "$f" && grep -q '^description: "' "$f" \
+    && grep -q 'Written by sd-dotfiles (claude/herdr-skills)' "$f" && grep -q '^Run ' "$f" || bad="$bad $n"
+done
+if [ -z "$bad" ]; then
+  pass "install.sh wrote the herdr, herdr-app and herdr-core skills from their --skill"
+else
+  fail "herdr skills wrong or missing:$bad"; grep -i skill "$work/install1.log" | sed 's/^/      | /'
+fi
+
+happ_state="$happ/settings.json $happ/layouts/sd.json $happ/AGENTS.local.md $sk/herdr/SKILL.md $sk/herdr-app/SKILL.md $sk/herdr-core/SKILL.md"
 # shellcheck disable=SC2086  # $rcs is a list of space-free paths
 before=$(cksum $rcs "$HOME/.gitconfig" "$settings" $happ_state 2>&1)
-"$SMOKE_BASH" "$repo/install.sh" >"$work/install2.log" 2>&1 || fail "install.sh second run exited non-zero"
+PATH="$fakebin:$PATH" "$SMOKE_BASH" "$repo/install.sh" >"$work/install2.log" 2>&1 || fail "install.sh second run exited non-zero"
 # shellcheck disable=SC2086
 after=$(cksum $rcs "$HOME/.gitconfig" "$settings" $happ_state 2>&1)
-if [ "$before" = "$after" ] && ! grep -qE 'Created symlink|Added sd-dotfiles|now includes|Backing up|Added statusLine|Wrote ' "$work/install2.log"; then
+if [ "$before" = "$after" ] && ! grep -qE 'Created symlink|Added sd-dotfiles|now includes|Backing up|Added statusLine|Wrote |Updated |Removed ' "$work/install2.log"; then
   pass "second install.sh run changes nothing"
 else
   fail "second install.sh run changed something"; sed 's/^/      | /' "$work/install2.log" | head -n 20
@@ -348,6 +391,38 @@ elif python3 -I "$repo/claude/gen-themes" --check >"$work/themes.log" 2>&1; then
   pass "claude/themes/*.json match claude/gen-themes"
 else
   fail "claude/gen-themes --check"; sed 's/^/      | /' "$work/themes.log"
+fi
+
+echo "== herdr skills"
+# claude/herdr-skills on its own, under dash where there is one (it is POSIX
+# sh): a herbstluftwm `hc` is not herdr-core, which is found in
+# ~/.local/bin as herdr-core instead; a skill it did not write is left
+# alone; a second run with -q says nothing; a program that goes takes its
+# skill with it, and a new version rewrites one.
+hs="$work/hskills"
+mkdir -p "$hs/bin" "$hs/home/.local/bin" "$hs/cc/skills/herdr"
+cp "$fakebin/herdr-app" "$hs/bin/"
+printf '#!/bin/sh\necho "herbstclient 0.9"\n' > "$hs/bin/hc"
+sed 's/hc 0.1.11/hc 0.1.12/' "$fakebin/hc" > "$hs/home/.local/bin/herdr-core"
+cp "$fakebin/herdr" "$hs/bin/herdr"
+chmod +x "$hs/bin/"* "$hs/home/.local/bin/herdr-core"
+printf -- '---\nname: herdr\n---\nMine.\n' > "$hs/cc/skills/herdr/SKILL.md"
+hs_sh="sh"
+command -v dash >/dev/null 2>&1 && hs_sh=dash
+hs_run() { HOME="$hs/home" CLAUDE_CONFIG_DIR="$hs/cc" PATH="$hs/bin:/usr/bin:/bin" "$hs_sh" "$repo/claude/herdr-skills" "$@"; }
+hs_run >"$hs/1.log" 2>&1
+hs_run -q >"$hs/2.log" 2>&1
+rm "$hs/bin/herdr-app"
+sed -i.bak 's/hc 0.1.12/hc 0.1.13/' "$hs/home/.local/bin/herdr-core"
+hs_run -q >"$hs/3.log" 2>&1
+if grep -q 'left alone' "$hs/1.log" && [ "$(cat "$hs/cc/skills/herdr/SKILL.md")" = "$(printf -- '---\nname: herdr\n---\nMine.')" ] \
+    && grep -q '^Wrote Claude Code skill herdr-app' "$hs/1.log" && grep -q '(from .hc --skill., hc 0.1.12)' "$hs/1.log" \
+    && [ ! -s "$hs/2.log" ] \
+    && grep -q '^Removed Claude Code skill herdr-app' "$hs/3.log" && [ ! -e "$hs/cc/skills/herdr-app" ] \
+    && grep -q '^Updated Claude Code skill herdr-core.*hc 0.1.13' "$hs/3.log" && ! grep -q 'left alone' "$hs/3.log"; then
+  pass "herdr-skills ($hs_sh): hc checked by --version, others' skills left alone, quiet rerun, removed and updated"
+else
+  fail "herdr-skills:"; cat "$hs/1.log" "$hs/2.log" "$hs/3.log" | sed 's/^/      | /'
 fi
 
 echo "== rex"
@@ -783,11 +858,13 @@ ln -s "$gd/app-down/herdr-app/mods/sd-a" "$gd/app/mods/sd-a"
 if HERDR_APP_HOME="$gd/app" "$gd/app-down/bin/getdotfiles" >"$gd/app.log" 2>&1; then
   fail "getdotfiles exited 0 with a Herdr app mod not linked"; sed 's/^/      | /' "$gd/app.log"
 elif grep -q '^    mods/sd-b$' "$gd/app.log" && grep -q '^    themes/sd-t.json$' "$gd/app.log" \
+    && grep -q '^    AGENTS.local.md$' "$gd/app.log" \
     && ! grep -q 'mods/sd-a' "$gd/app.log" && grep -q 'install.sh' "$gd/app.log"; then
   ln -s "$gd/app-down/herdr-app/mods/sd-b" "$gd/app/mods/sd-b"
+  printf 'read herdr-app/agent-notes.md\n' > "$gd/app/AGENTS.local.md"
   mkdir -p "$gd/app/themes" && ln -s "$gd/app-down/herdr-app/themes/sd-t.json" "$gd/app/themes/sd-t.json"
   if HERDR_APP_HOME="$gd/app" "$gd/app-down/bin/getdotfiles" >"$gd/app2.log" 2>&1; then
-    pass "getdotfiles: names Herdr app mods and themes not linked yet, quiet once they are"
+    pass "getdotfiles: names Herdr app mods, themes and the notes block not set up yet, quiet once they are"
   else
     fail "getdotfiles: still failing with every Herdr app file linked"; sed 's/^/      | /' "$gd/app2.log"
   fi

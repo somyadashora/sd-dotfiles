@@ -1,0 +1,136 @@
+#!/bin/sh
+# herdr-skills — Claude Code skills for herdr (the TUI), the Herdr app and
+# herdr-core (hc), written from each program's own `--skill`, so a skill
+# always matches the version installed on this machine. Nothing is copied
+# into this repo: the text is the program's, and changes with it.
+#
+#   skills/herdr       `herdr --skill`      the skill file bundled in herdr
+#                                           (it acts only inside a herdr
+#                                           pane, where HERDR_ENV=1)
+#   skills/herdr-app   `herdr-app --skill`  the app's manual for driving its
+#                                           window, printed without a skill
+#                                           header, so one is added here
+#   skills/herdr-core  `hc --skill`         herdr-core's manual: start, read,
+#                                           message and wait on terminals and
+#                                           agents (a header if it has none)
+#
+# Into ${CLAUDE_CONFIG_DIR:-~/.claude}/skills/<name>/SKILL.md, with a line
+# saying it was written here. A SKILL.md without that line (`npx skills add`,
+# or a person) and a linked skill directory are left alone; a skill written
+# here for a program no longer installed is removed. A file is written only
+# when its text changed, so a second run changes nothing. install.sh runs
+# this, and getdotfiles again after a pull, which is what brings a skill up
+# to date after a Herdr update.
+#
+#   claude/herdr-skills         write / update / remove; say how each stands
+#   claude/herdr-skills -q      say only what changed
+#
+# A program counts only when `--version` names it: some window managers ship
+# an unrelated `hc` (herbstluftwm's client). POSIX sh: bash 3.2 and dash.
+set -u
+
+quiet=0
+case ${1:-} in
+  "") ;;
+  -q|--quiet) quiet=1 ;;
+  -h|--help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  *) echo "herdr-skills: unknown option '$1' (see --help)" >&2; exit 2 ;;
+esac
+
+skills=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills
+MARK='Written by sd-dotfiles (claude/herdr-skills)'
+
+say() { [ "$quiet" = 1 ] || printf '%s\n' "$*"; }
+# shellcheck disable=SC2088  # a literal ~ is the point: it is shown, not run
+short() { case $1 in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf '%s' "$1" ;; esac; }
+
+# With a time limit where there is `timeout` (coreutils; not on macOS): a
+# program that hangs must not hold up install.sh.
+run() {
+  if command -v timeout >/dev/null 2>&1; then timeout 20 "$@"; else "$@"; fi
+}
+
+# The NAME a shell would run, if it is a file (not a function or an alias).
+onpath() {
+  p=$(command -v "$1" 2>/dev/null) || return 0
+  case $p in /*) printf '%s' "$p" ;; esac
+}
+
+# locate WANT PATH... — the first PATH that runs and whose --version starts
+# with WANT. Sets bin and version; bin is empty when none does.
+locate() {
+  want=$1; shift
+  bin="" version=""
+  for c in "$@"; do
+    [ -n "$c" ] && [ -f "$c" ] && [ -x "$c" ] || continue
+    v=$(run "$c" --version </dev/null 2>/dev/null | head -n 1)
+    case $v in "$want"*) bin=$c version=$v; return 0 ;; esac
+  done
+}
+
+# skill NAME LABEL DESCRIPTION — bring skills/NAME/SKILL.md in line with
+# `$bin --skill` (LABEL is the command as a person types it), or remove the
+# one written here when bin is empty. DESCRIPTION is the header's, used only
+# when the program prints none.
+skill() {
+  name=$1 label=$2 desc=$3
+  dir=$skills/$name file=$skills/$name/SKILL.md
+  if [ -L "$dir" ] || { [ -e "$file" ] && ! grep -qF "$MARK" "$file"; }; then
+    say "Claude Code skill $name: left alone, not written by sd-dotfiles ($(short "$dir"))"
+    return
+  fi
+  if [ -z "$bin" ]; then
+    if [ -e "$file" ]; then
+      rm -f "$file"
+      rmdir "$dir" 2>/dev/null
+      echo "Removed Claude Code skill $name ($label is not installed)"
+    else
+      say "Claude Code skill $name: no $label installed"
+    fi
+    return
+  fi
+  text=$(run "$bin" --skill </dev/null 2>/dev/null) || text=""
+  if [ -z "$text" ]; then
+    echo "Claude Code skill $name: '$label --skill' printed nothing ($version), so it is left as it was"
+    return
+  fi
+  mkdir -p "$dir" || return
+  note="<!-- $MARK from \`$label --skill\` ($version). Rewritten when that changes: edit nothing here. -->"
+  tmp=$dir/.SKILL.md.$$
+  case $text in
+    ---*)
+      # Already a skill: its own header, then the note.
+      printf '%s\n' "$text" | awk -v note="$note" '{ print } NR > 1 && !done && $0 == "---" { print note; done = 1 }' >"$tmp"
+      ;;
+    *)
+      { printf '%s\n' '---' "name: $name" "description: \"$desc\"" '---' "$note" ''
+        printf '%s\n' "$text"; } >"$tmp"
+      ;;
+  esac
+  if [ -f "$file" ] && cmp -s "$tmp" "$file"; then
+    rm -f "$tmp"
+    say "Claude Code skill $name: up to date ($version)"
+    return
+  fi
+  what=Wrote
+  [ -f "$file" ] && what=Updated
+  mv "$tmp" "$file" && echo "$what Claude Code skill $name: $(short "$file") (from '$label --skill', $version)"
+}
+
+locate "herdr " "$(onpath herdr)" "${HERDR_BIN_PATH:-}" "$HOME/.local/bin/herdr" "$HOME/.cargo/bin/herdr"
+skill herdr herdr "Control herdr, a terminal multiplexer for coding agents. Use only when the user mentions herdr or asks to use herdr to inspect or control its panes, tabs, workspaces or another agent. Requires HERDR_ENV=1."
+
+locate "herdr-app " "$(onpath herdr-app)" "$HOME/.local/bin/herdr-app" \
+  /Applications/Herdr.app/Contents/MacOS/Herdr "$HOME/Applications/Herdr.app/Contents/MacOS/Herdr"
+skill herdr-app herdr-app "Drive the Herdr desktop app's window with the herdr-app CLI: list its spaces, tabs and panes, run app commands, change its layouts, keys, themes and mods, save a picture of it. Use only when the user mentions Herdr or the Herdr app, or asks to change what its window shows. To start, read, message or wait on terminals and agents, use the herdr-core skill (hc) instead."
+
+# Where the app itself looks for herdr-core (src/core_bin.rs): PATH, then its
+# installer's, Homebrew's, mise's, Nix's and cargo's folders, and the macOS
+# bundle. It is called hc or herdr-core, and `--version` says `hc X.Y.Z`.
+hcb=$HOME/.local/share/herdr-core
+locate "hc " "$(onpath hc)" "$(onpath herdr-core)" "$HOME/.local/bin/hc" "$HOME/.local/bin/herdr-core" \
+  /opt/homebrew/bin/hc /usr/local/bin/hc "$HOME/.local/share/mise/shims/hc" "$HOME/.nix-profile/bin/hc" \
+  /run/current-system/sw/bin/hc "$HOME/.cargo/bin/hc" "$hcb/current/Contents/MacOS/herdr-core" \
+  "$hcb/current/Contents/MacOS/hc" "$hcb/Herdr Core.app/Contents/MacOS/herdr-core"
+skill herdr-core hc "Run and coordinate terminals and coding agents with hc, the command line of herdr-core (the engine behind Herdr): start a program or agent, read its screen, send it text, wait for it, here or on another machine. Use only when the user mentions Herdr, herdr-core or hc, or asks to use them to run or watch another agent or program. Do not use merely because a task could run in the background or in parallel."
+exit 0
