@@ -36,9 +36,7 @@
 // show it over the terminals and take it away again. The picker (pick.js,
 // Ctrl+b f / Ctrl+b w) is the same mod again, as a popup.
 //
-// A Claude Code agent's row has its task list on the second line while the
-// list is not finished, and on the focused row (tasks.js): a small bar, done /
-// total, what it is doing now.
+// Task lists are in the Tasks panel under the cards, not on the rows.
 //
 // agent.next / agent.prev walk the agents in this order (setAgentOrder).
 // Machine stats come from Herdr Power Tools' machine-stats (shared
@@ -57,7 +55,7 @@ import {
   spaceColor, tipOf, windowHidden,
 } from "./lib.js";
 import { renderBoard } from "./board.js";
-import { readTasks, sideTaskLine, taskPanel, taskTip } from "./tasks.js";
+import { readTasks, taskPanel } from "./tasks.js";
 import { initPick, renderPick } from "./pick.js";
 
 const RAIL = 120;
@@ -234,12 +232,11 @@ export default class SdSide extends View {
     const ink = on ? inkOn(color) : t.foreground;
     const sub = on ? alpha(ink, 0.72) : t.muted;
     const now = waiting ? questionOf(r.address) ?? r.report ?? r.dir : [r.dir, r.branch].filter(Boolean).join(" · ");
-    const tasks = sideTaskLine(t, r, on ? ink : null);
-    const second = Boolean(tasks) || (Boolean(now) && (on || waiting));
+    const second = Boolean(now) && (on || waiting);
     return v_flex().id(id).w_full().min_w(0).h(second ? 44 : 30).flex_none().justify_center().pl(8).pr(5).rounded(7)
       .bg(on ? color : waiting ? alpha(t.blocked, 0.2) : alpha(t.foreground, 0)).when(on, (el) => el.shadow_sm())
       .cursor_pointer().hover((s) => s.bg(on ? color : waiting ? alpha(t.blocked, 0.28) : t.hover))
-      .tooltip([taskTip(r), tipOf(r, !second || Boolean(tasks))].filter(Boolean).join("  ·  "))
+      .tooltip(tipOf(r, !second))
       .on_hover((h, cx) => this.hovered(id, h, cx))
       .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); openRow(r); })
       .on_mouse_down("right", (_e, cx) => {
@@ -258,7 +255,7 @@ export default class SdSide extends View {
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("pane.close", { pane: r.pane }); })
           .child(svg(ICON("x")).size(11).text_color(ink)))))
       .when(second, (el) => el.child(div().pl(20).w_full().min_w(0).h(16).overflow_hidden()
-        .child(tasks ?? div().w_full().truncate().font_family(mono()).text_size(10.5).text_color(on ? sub : waiting ? t.blocked : t.dim).child(now))));
+        .child(div().w_full().truncate().font_family(mono()).text_size(10.5).text_color(on ? sub : waiting ? t.blocked : t.dim).child(now))));
   }
 
   // A tab with more than one pane: its rows in one box, "N panes" on top.

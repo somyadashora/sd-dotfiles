@@ -1,5 +1,5 @@
 // sd-side: the task list each Claude Code agent keeps (its TaskCreate /
-// TaskUpdate tools), read for the agents board and the sidebar. task-data.js
+// TaskUpdate tools), read for the agents board and the sidebar's Tasks panel. task-data.js
 // says where the lists are and how they are read; this file reads them and
 // draws them.
 //
@@ -13,12 +13,10 @@
 //
 // Drawing: on a board card, a bar with a segment per task, done / total, the
 // task in progress and the list itself (folded past 8 lines; a task's
-// description on a click), after the Plans panel of FBisca/herdr-app-mods. In
-// the sidebar, the second line of an agent whose list is not finished (of the
-// focused one, finished or not; a waiting one keeps its question there): a
-// small bar, done / total and what it is doing now, or does next. Below the
-// cards, the Tasks panel: the whole list of each agent in the tab you are in,
-// as the Plans panel draws a plan (`taskPanel`); empty on a tab with no agent.
+// description on a click), after the Plans panel of FBisca/herdr-app-mods.
+// Below the sidebar's cards, the Tasks panel: the whole list of each agent in
+// the tab you are in, as the Plans panel draws a plan (`taskPanel`); empty on
+// a tab with no agent. The sidebar's rows carry no task line.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, setShared, shared } from "herdr";
@@ -141,31 +139,6 @@ function lists(r, e) {
 function nowText(r, cur) {
   if (!cur) return null;
   return cur.status === "active" && r.kind === "working" ? cur.form ?? cur.subject : cur.subject;
-}
-
-// The sidebar's second line: for an agent whose list is not finished, and for
-// the focused one, a small bar, done / total and what it is doing (or does
-// next; "all done"). Null for a waiting one (its question has the line) and
-// for one with no list.
-export function sideTaskLine(t, r, ink = null) {
-  const e = r.kind !== "waiting" && r.kind !== "offline" ? tasksOf(r) : null;
-  if (!e) return null;
-  const p = progress(e.tasks);
-  if (p.finished && !r.focused) return null;
-  const { states } = lists(r, e);
-  const sub = ink ? alpha(ink, 0.72) : t.muted;
-  return h_flex().w_full().min_w(0).h(16).gap(6).items_center()
-    .child(div().w(32).flex_none().child(taskBar(t, states, { h: 3, most: 8, ink })))
-    .child(div().flex_none().font_family(mono()).text_size(10).text_color(sub).child(`${p.done}/${p.total}`))
-    .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(sub).child(p.finished ? "all done" : nowText(r, p.current) ?? ""));
-}
-// The same in words, for a row's tooltip.
-export function taskTip(r) {
-  const e = tasksOf(r);
-  if (!e) return null;
-  const p = progress(e.tasks);
-  const now = p.finished ? "all done" : nowText(r, p.current);
-  return `tasks ${p.done}/${p.total}${now ? `: ${now}` : ""}`;
 }
 
 // A board card's task list. `view` keeps, per agent, whether the list is

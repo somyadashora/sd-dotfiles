@@ -1485,10 +1485,8 @@ whole window). Machine stats come from Power Tools' machine-stats
 (`shared("machine-stats")`, figures older than 3 min ignored) as bars in a
 card at the bottom, for the picked machine or the focused space's; nothing
 is read here, and the only timers are a 30s redraw for the ages and the
-task lists' (below). A Claude Code agent's row has its task list on the
-second line while the list is not finished, and the focused row always: a
-small bar, done / total, what it is doing now (or does next; "all done").
-A waiting row keeps its question there. Below the cards, the **Tasks panel**:
+task lists' (below). The rows carry no task line (it was there, and
+repeated the panel). Below the cards, the **Tasks panel**:
 every agent in the tab you are in (the focused pane's first), each as the
 Plans panel draws a plan — a card with its state pill, a bar, done / total,
 then every task (#id, mark, words, "after #n"; a click shows its
