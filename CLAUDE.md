@@ -1305,8 +1305,10 @@ a beat: it must be on screen first); J/K step through the files. The git
 button does the same with `git-panel.focus`. **Both views read the
 keyboard** (our `sd-keys.js`, below): in the git view j/k (↓/↑) move the
 selection over the commits, Ctrl+d/u and Space / Shift+Space by half and
-whole pages, g/G to the ends, and Enter shows the selected commit (or the
-uncommitted changes) in the diff view, which then has the keyboard; in the
+whole pages, g/G to the ends, Enter shows the selected commit (or the
+uncommitted changes) in the diff view, which then has the keyboard, and
+Ctrl+j/k scroll the pane under the graph (the commit's message and files) a
+file row at a time; in the
 diff view J/K stay the files and the file itself scrolls — Ctrl+d/u half a
 page, Space / Shift+Space and PgDn/PgUp a page, Ctrl+e/y a line, g/G (Home /
 End) the ends, n/N (or `]c` `[c` / `]h` `[h`, as the explorer and nvim
@@ -1318,7 +1320,12 @@ the keyboard: only while the view's own handle does (`is_focused()`).
 Rows are moved by **index**, never by pixels, since a mod's scroll handle
 only takes `scroll_to_item`: a row is brought to the top by the row half a
 screen below it with `"center"`, which lands the same whichever edge the
-`"top"` strategy leans to. Facts:
+`"top"` strategy leans to. The pane under the graph is a plain scroll area,
+whose handle can only bring a child on screen with the least scrolling, so
+its first child is a 1px marker put where the area's edge should go
+(`lowerMark`): brought on screen, it moves the area by exactly the step,
+never past what there was to scroll, and the next render after the one that
+drew it puts it back. Facts:
 
 - git-diff is made for a pane in one tab: it takes only requests for its
   `tab`, and refreshes only while that tab is on screen. So the view's copy

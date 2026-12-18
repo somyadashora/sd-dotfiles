@@ -60,17 +60,18 @@ index 131fbc4..c23ad65 100644
  }
 diff --git a/packages/git-diff/mods/git-diff/sd-keys.js b/packages/git-diff/mods/git-diff/sd-keys.js
 new file mode 100644
-index 0000000..e530480
+index 0000000..42ee1ae
 --- /dev/null
 +++ b/packages/git-diff/mods/git-diff/sd-keys.js
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,213 @@
 +// Added by sd-dotfiles; not part of Herdr Power Tools. Its herdr-app/powertools
 +// adds it here, the same file in git-panel and git-diff, with the lines that
 +// call it in main.js.
 +//
 +// The keyboard of the SD layout's full-size git and diff views:
 +//   graphKey()  git-panel: j/k (or ↓/↑) over the commits, Enter shows the
-+//               selected one in the diff view, g/G the ends, Ctrl+d/u half pages
++//               selected one in the diff view, g/G the ends, Ctrl+d/u half pages,
++//               Ctrl+j/k scroll the pane under the graph (message and files)
 +//   diffKey()   git-diff: scroll a long file — Ctrl+d/u half a page, Space and
 +//               Shift+Space a page, Ctrl+e/y a line, g/G the ends, n/N (or
 +//               ]c [c, ]h [h, as in the explorer and nvim) the next and the
@@ -80,7 +81,7 @@ index 0000000..e530480
 +// view has the keyboard, only while the view itself has it.
 +
 +import { div } from "gpui-kit";
-+import { v_flex, h_flex } from "gpui-base";
++import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 +import { settings } from "herdr";
 +
 +// A keypress by name: a typed character as typed ("G", "?"), a named key
@@ -170,6 +171,36 @@ index 0000000..e530480
 +  return true;
 +}
 +
++// The pane under the graph — a commit's message and files, or the uncommitted
++// changes — scrolled by Ctrl+j / Ctrl+k, a file row at a time. A plain scroll
++// area can only be told "bring child n on screen, scrolling as little as it
++// takes", so its first child is a 1px marker (lowerMark), put where the edge
++// should go: brought on screen, it moves the area by exactly the step. It
++// stays inside what was there to scroll, so the area grows by nothing, and is
++// put back at the top by the next render after the one that drew it.
++export const LOWER_STEP = 25;
++export function lowerScrolls(view) {
++  view.sdLowerScroll = ScrollHandle.new();
++  view.sdWorkScroll = ScrollHandle.new();
++}
++export function lowerMark(view) {
++  const y = view.sdMark;
++  if (y != null) { if (view.sdMarkDrawn) view.sdMark = null; else view.sdMarkDrawn = true; }
++  return div().absolute().left(6).top(y ?? 6).w(y == null ? 0 : 1).h(y == null ? 0 : 1);
++}
++function lowerKey(view, k) {
++  const h = view.sel?.kind === "work" ? view.sdWorkScroll : view.sdLowerScroll;
++  if (!h) return;
++  const y = h.offset()?.y ?? 0, seen = h.viewport_size()?.height ?? 0, all = h.content_size()?.height ?? 0;
++  const by = k === "ctrl-j" ? LOWER_STEP : -LOWER_STEP;
++  const to = Math.max(0, Math.min(all - seen, y + by));
++  if (!seen || Math.abs(to - y) < 0.5) return;
++  // Down: the marker's bottom where the area's should be; up: its top.
++  view.sdMark = by > 0 ? to + seen - 1 : to;
++  view.sdMarkDrawn = false;
++  h.scroll_to_item(0);
++}
++
 +// The git view's keys. `view` is git-panel: its commits (the uncommitted
 +// changes first when there are any, sha `work`), selection and `scroll`.
 +export function graphKey(view, e, cx, row, work) {
@@ -181,6 +212,12 @@ index 0000000..e530480
 +    return true;
 +  }
 +  if (k === "?") { view.sdHelp = true; cx.stop_propagation(); return true; }
++  if (k === "ctrl-j" || k === "ctrl-k") {
++    // Only where the pane is drawn: under the graph, or under Refs for a stash.
++    if (view.root && view.sel && (view.view !== "refs" || view.sel.kind === "stash")) lowerKey(view, k);
++    cx.stop_propagation();
++    return true;
++  }
 +  const n = view.commits?.length ?? 0;
 +  if (view.view === "refs" || !n) return false;
 +  const s = view.sel, at = s?.kind === "work" ? view.index.get(work) ?? -1 : s?.kind === "commit" ? view.index.get(s.sha) ?? -1 : -1;
@@ -236,6 +273,7 @@ index 0000000..e530480
 +export const GRAPH_KEYS = [
 +  ["Commits", [["j  k  ↓  ↑", "next / previous commit"], ["Ctrl+d  Ctrl+u", "half a page down / up"],
 +    ["Space  Shift+Space", "a page down / up (PgDn PgUp)"], ["g  G", "first / last commit read (Home End)"]]],
++  ["Below the graph", [["Ctrl+j  Ctrl+k", "scroll the message and the files down / up"]]],
 +  ["Show", [["Enter", "the selected commit in the diff view"], ["click a file", "that file in the diff view"]]],
 +  ["Elsewhere", [["Ctrl+b =", "the diff of what is not committed"], ["Ctrl+b l", "back to the terminals"]]],
 +];
@@ -297,11 +335,11 @@ index 0000000..eb66384
 +  return tab === VIEW && find(layout(), WORK)?.active === VIEW;
 +}
 diff --git a/packages/git-panel/mods/git-panel/main.js b/packages/git-panel/mods/git-panel/main.js
-index 0c91547..3db494c 100644
+index 0c91547..d500abd 100644
 --- a/packages/git-panel/mods/git-panel/main.js
 +++ b/packages/git-panel/mods/git-panel/main.js
 @@ -1,3 +1,5 @@
-+// Modified by sd-dotfiles: edit() opens the file in the SD layout's full-size nvim, and pane() a diff in its full-size diff view (sd-nvim.js); j/k over the commits, Enter for the diff, ? for the keys (sd-keys.js).
++// Modified by sd-dotfiles: edit() opens the file in the SD layout's full-size nvim, and pane() a diff in its full-size diff view (sd-nvim.js); j/k over the commits, Enter for the diff, Ctrl+j/k for the pane below, ? for the keys (sd-keys.js).
 +//
  // The Git panel: the history of the repository the focused pane is in, as a graph, with its
  // branches, remotes, tags and stashes, and what is not committed yet. A click on a file shows
@@ -311,11 +349,19 @@ index 0c91547..3db494c 100644
  import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, props, openOverlay, nextCommand, run, shared, setShared, layout, checking, window as app } from "herdr";
  import Menu, { any, height } from "./menu.js";
 +import { sdDiff, sdNvim } from "./sd-nvim.js";
-+import { graphKey, helpCard, GRAPH_KEYS } from "./sd-keys.js";
++import { graphKey, helpCard, GRAPH_KEYS, lowerScrolls, lowerMark } from "./sd-keys.js";
  import Naming from "./naming.js";
  import BranchPicker, { missingUpstreamBadge } from "./review-base.js";
  import Confirm from "./confirm.js";
-@@ -223,6 +227,7 @@ export default class GitPanel extends View {
+@@ -168,6 +172,7 @@ export default class GitPanel extends View {
+     this.pending = {};
+     this.handle = cx.focus_handle();
+     this.scroll = VirtualListScrollHandle.new();
++    lowerScrolls(this);
+     this.tasks = [];
+     this.cost = 0;
+     this.paths = new Map();
+@@ -223,6 +228,7 @@ export default class GitPanel extends View {
          else if (c === "push") this.push(cx);
          else if (c === "write") this.generate(cx);
          else if (c === "branches") this.branches();
@@ -323,7 +369,7 @@ index 0c91547..3db494c 100644
          cx.notify();
        }
      });
-@@ -1035,6 +1040,7 @@ export default class GitPanel extends View {
+@@ -1035,6 +1041,7 @@ export default class GitPanel extends View {
      const f = focused(), tab = targetTab ?? f?.tab;
      if (targetTab && targetTab !== f?.tab) return;
      if (!tab || !this.root) return;
@@ -331,7 +377,7 @@ index 0c91547..3db494c 100644
      const here = panes().filter((p) => p.tab === tab), there = here.find((p) => p.mod === mod);
      const beside = here.find((p) => p.pane === f.pane) ?? here[0];
      if (!there && !beside) return;
-@@ -1066,6 +1072,7 @@ export default class GitPanel extends View {
+@@ -1066,6 +1073,7 @@ export default class GitPanel extends View {
    }
  
    edit(path) {
@@ -339,7 +385,7 @@ index 0c91547..3db494c 100644
      this.pane(EDITOR, { path: `${this.root}/${path}` });
    }
  
-@@ -1185,7 +1192,7 @@ export default class GitPanel extends View {
+@@ -1185,7 +1193,7 @@ export default class GitPanel extends View {
          .on_scroll_wheel((_e, cx) => { if (this.nearEnd()) this.loadMore(cx); })
          // A row's click says which row, not which keys were held: the press does, and it
          // comes here first (a row stops nothing). Kept for the click that follows it.
@@ -348,7 +394,26 @@ index 0c91547..3db494c 100644
          .child(v_virtual_list("git-panel", n, ROW, (i) => commits[i].sha, (range) => {
            const out = [];
            for (let i = range.start; i < Math.min(n, range.end); i++) {
-@@ -1702,11 +1709,12 @@ export default class GitPanel extends View {
+@@ -1535,7 +1543,7 @@ export default class GitPanel extends View {
+     if (!total) rows.push(div().px(8).py(10).text_size(12).text_color(t.dim).child("Committed. Nothing else to commit."));
+     return v_flex().size_full().min_h(0)
+       .child(div().flex_1().min_h(0).relative()
+-        .child(v_flex().id("git-work").absolute().inset_0().overflow_y_scroll().p(6).children(rows))
++        .child(v_flex().id("git-work").absolute().inset_0().overflow_y_scroll().track_scroll(this.sdWorkScroll).p(6).child(lowerMark(this)).children(rows))
+         .child(Scrollbar.vertical("git-work").absolute().inset_0()))
+       .when(Boolean(this.drafts.get(this.draftKey)?.suggestion), el => el.child(
+         h_flex().px(10).pt(4).child(this.button(t, "git-use-generated", ICON("write"), "Replace the draft with the generated message",
+@@ -1570,7 +1578,8 @@ export default class GitPanel extends View {
+     if (files.length > FILES) rows.push(div().px(8).h(22).text_size(11).text_color(t.dim).child(`and ${files.length - FILES} more`));
+     const add = files.reduce((n, f) => n + (f.add || 0), 0), del = files.reduce((n, f) => n + (f.del || 0), 0);
+     return div().size_full().relative()
+-      .child(v_flex().id("git-changed").absolute().inset_0().overflow_y_scroll().p(6)
++      .child(v_flex().id("git-changed").absolute().inset_0().overflow_y_scroll().track_scroll(this.sdLowerScroll).p(6)
++        .child(lowerMark(this))
+         .child(top(d))
+         .child(this.heading(t, d?.loading || !d ? "Reading…" : d.error ? "Could not be read" : `${files.length} file${files.length === 1 ? "" : "s"}`,
+           [div().text_color(t.ansi2).child(add ? `+${add}` : ""), div().text_color(t.ansi1).child(del ? `−${del}` : "")]))
+@@ -1702,11 +1711,12 @@ export default class GitPanel extends View {
      // line. A window (`props().overlay`, a pinned folder) is never in the sheet; `props().bare`
      // says so outright.
      const p = props(), bare = this.bare = p?.bare === true || (!p?.overlay && !this.pin && inSheet());
@@ -362,7 +427,7 @@ index 0c91547..3db494c 100644
          if (e.key === "escape" && this.typing) { this.typing = false; this.handle.focus(); cx.stop_propagation(); cx.notify(); }
          // In the filter, Escape empties it, and with nothing in it gives the keyboard back.
          else if (e.key === "escape" && this.finding) {
-@@ -1727,6 +1735,7 @@ export default class GitPanel extends View {
+@@ -1727,6 +1737,7 @@ export default class GitPanel extends View {
          .child(div().flex_none().relative().h(lower).border_t(1).border_color(this.dragging ? t.accent : t.border)
            .child(this.detail(t))
            .child(this.splitter(t, lower))));
@@ -384,17 +449,18 @@ index 13737ef..0fdf9ff 100644
        "title": "Git: Switch Branch",
 diff --git a/packages/git-panel/mods/git-panel/sd-keys.js b/packages/git-panel/mods/git-panel/sd-keys.js
 new file mode 100644
-index 0000000..e530480
+index 0000000..42ee1ae
 --- /dev/null
 +++ b/packages/git-panel/mods/git-panel/sd-keys.js
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,213 @@
 +// Added by sd-dotfiles; not part of Herdr Power Tools. Its herdr-app/powertools
 +// adds it here, the same file in git-panel and git-diff, with the lines that
 +// call it in main.js.
 +//
 +// The keyboard of the SD layout's full-size git and diff views:
 +//   graphKey()  git-panel: j/k (or ↓/↑) over the commits, Enter shows the
-+//               selected one in the diff view, g/G the ends, Ctrl+d/u half pages
++//               selected one in the diff view, g/G the ends, Ctrl+d/u half pages,
++//               Ctrl+j/k scroll the pane under the graph (message and files)
 +//   diffKey()   git-diff: scroll a long file — Ctrl+d/u half a page, Space and
 +//               Shift+Space a page, Ctrl+e/y a line, g/G the ends, n/N (or
 +//               ]c [c, ]h [h, as in the explorer and nvim) the next and the
@@ -404,7 +470,7 @@ index 0000000..e530480
 +// view has the keyboard, only while the view itself has it.
 +
 +import { div } from "gpui-kit";
-+import { v_flex, h_flex } from "gpui-base";
++import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 +import { settings } from "herdr";
 +
 +// A keypress by name: a typed character as typed ("G", "?"), a named key
@@ -494,6 +560,36 @@ index 0000000..e530480
 +  return true;
 +}
 +
++// The pane under the graph — a commit's message and files, or the uncommitted
++// changes — scrolled by Ctrl+j / Ctrl+k, a file row at a time. A plain scroll
++// area can only be told "bring child n on screen, scrolling as little as it
++// takes", so its first child is a 1px marker (lowerMark), put where the edge
++// should go: brought on screen, it moves the area by exactly the step. It
++// stays inside what was there to scroll, so the area grows by nothing, and is
++// put back at the top by the next render after the one that drew it.
++export const LOWER_STEP = 25;
++export function lowerScrolls(view) {
++  view.sdLowerScroll = ScrollHandle.new();
++  view.sdWorkScroll = ScrollHandle.new();
++}
++export function lowerMark(view) {
++  const y = view.sdMark;
++  if (y != null) { if (view.sdMarkDrawn) view.sdMark = null; else view.sdMarkDrawn = true; }
++  return div().absolute().left(6).top(y ?? 6).w(y == null ? 0 : 1).h(y == null ? 0 : 1);
++}
++function lowerKey(view, k) {
++  const h = view.sel?.kind === "work" ? view.sdWorkScroll : view.sdLowerScroll;
++  if (!h) return;
++  const y = h.offset()?.y ?? 0, seen = h.viewport_size()?.height ?? 0, all = h.content_size()?.height ?? 0;
++  const by = k === "ctrl-j" ? LOWER_STEP : -LOWER_STEP;
++  const to = Math.max(0, Math.min(all - seen, y + by));
++  if (!seen || Math.abs(to - y) < 0.5) return;
++  // Down: the marker's bottom where the area's should be; up: its top.
++  view.sdMark = by > 0 ? to + seen - 1 : to;
++  view.sdMarkDrawn = false;
++  h.scroll_to_item(0);
++}
++
 +// The git view's keys. `view` is git-panel: its commits (the uncommitted
 +// changes first when there are any, sha `work`), selection and `scroll`.
 +export function graphKey(view, e, cx, row, work) {
@@ -505,6 +601,12 @@ index 0000000..e530480
 +    return true;
 +  }
 +  if (k === "?") { view.sdHelp = true; cx.stop_propagation(); return true; }
++  if (k === "ctrl-j" || k === "ctrl-k") {
++    // Only where the pane is drawn: under the graph, or under Refs for a stash.
++    if (view.root && view.sel && (view.view !== "refs" || view.sel.kind === "stash")) lowerKey(view, k);
++    cx.stop_propagation();
++    return true;
++  }
 +  const n = view.commits?.length ?? 0;
 +  if (view.view === "refs" || !n) return false;
 +  const s = view.sel, at = s?.kind === "work" ? view.index.get(work) ?? -1 : s?.kind === "commit" ? view.index.get(s.sha) ?? -1 : -1;
@@ -560,6 +662,7 @@ index 0000000..e530480
 +export const GRAPH_KEYS = [
 +  ["Commits", [["j  k  ↓  ↑", "next / previous commit"], ["Ctrl+d  Ctrl+u", "half a page down / up"],
 +    ["Space  Shift+Space", "a page down / up (PgDn PgUp)"], ["g  G", "first / last commit read (Home End)"]]],
++  ["Below the graph", [["Ctrl+j  Ctrl+k", "scroll the message and the files down / up"]]],
 +  ["Show", [["Enter", "the selected commit in the diff view"], ["click a file", "that file in the diff view"]]],
 +  ["Elsewhere", [["Ctrl+b =", "the diff of what is not committed"], ["Ctrl+b l", "back to the terminals"]]],
 +];

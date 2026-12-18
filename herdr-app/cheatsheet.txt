@@ -121,6 +121,7 @@ drops. ? in either view shows its keys.
   git: j k / Down Up         - Next / previous commit
   git: Enter                 - That commit (or what is not committed) in diff
   git: Ctrl+d/u Space g G    - Half a page, a page, first / last
+  git: Ctrl+j Ctrl+k         - Scroll its message and files, below the graph
   git: click a commit        - Its message and the files it changed
   git: click a file          - Its diff, in the full-size diff view
   diff: J K / Down Up        - Next / previous file (in a history: commit)

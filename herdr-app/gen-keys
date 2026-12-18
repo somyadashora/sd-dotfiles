@@ -393,6 +393,7 @@ def cheatsheet():
         "  %-*s - %s" % (w, "git: j k / Down Up", "Next / previous commit"),
         "  %-*s - %s" % (w, "git: Enter", "That commit (or what is not committed) in diff"),
         "  %-*s - %s" % (w, "git: Ctrl+d/u Space g G", "Half a page, a page, first / last"),
+        "  %-*s - %s" % (w, "git: Ctrl+j Ctrl+k", "Scroll its message and files, below the graph"),
         "  %-*s - %s" % (w, "git: click a commit", "Its message and the files it changed"),
         "  %-*s - %s" % (w, "git: click a file", "Its diff, in the full-size diff view"),
         "  %-*s - %s" % (w, "diff: J K / Down Up", "Next / previous file (in a history: commit)"),
