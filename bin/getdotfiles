@@ -14,9 +14,10 @@
 # So after the pull this lists any file left in conflict with the commands
 # that fix it, runs `herdr config check` when herdr reads its config from
 # this repo, names any Herdr app mod or theme the pull brought that is not
-# linked yet, and exits non-zero if any of that went wrong, so the tmux /
-# herdr / Rex popups stay open on failure. Then it brings Claude Code's
-# herdr skills up to date (claude/herdr-skills), which is never a failure.
+# linked yet or Claude Code mod it does not load yet, and exits non-zero if
+# any of that went wrong, so the tmux / herdr / Rex popups stay open on
+# failure. Then it brings Claude Code's herdr skills up to date
+# (claude/herdr-skills), which is never a failure.
 #
 # One script for every entry point: the shell (bin/ is on PATH), tmux's
 # prefix+g d f, herdr's prefix+Alt+d and Rex's "SD: getdotfiles".
@@ -107,11 +108,41 @@ if [ -z "$conflicts" ] && [ -L "$happ/keys.json" ]; then
   fi
 fi
 
+# Claude Code's mods (claude/mods/*) load from this checkout through
+# settings.json's env.CLAUDE_CODE_PLUGIN_DIRS, which install.sh fills in, so
+# an update to a mod needs nothing, but a NEW mod is not in the list until
+# install.sh runs again. Only where install.sh set Claude Code up for this
+# checkout (its statusline.sh links here) and the list names a mod at all
+# (not --no-claude-settings). Matched by name, as the path may be ~/….
+cdir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+if [ -z "$conflicts" ] && [ -L "$cdir/statusline.sh" ] &&
+  grep -q '/claude/mods/' "$cdir/settings.json" 2>/dev/null; then
+  case $(readlink "$cdir/statusline.sh") in
+    "$repo"/*)
+      new=""
+      for d in "$repo"/claude/mods/*/; do
+        [ -f "$d.claude-plugin/plugin.json" ] || continue
+        n=${d%/}; n=${n##*/}
+        grep -qF -e "/claude/mods/$n:" -e "/claude/mods/$n\"" "$cdir/settings.json" ||
+          new="$new $n"
+      done
+      if [ -n "$new" ]; then
+        rc=1
+        echo
+        echo "getdotfiles: the update brought Claude Code mods that are not loaded yet:"
+        for n in $new; do echo "    claude/mods/$n"; done
+        echo "  Add them to $cdir/settings.json (install.sh is safe to run"
+        echo "  again), then start Claude Code again:"
+        echo "    \"$repo/install.sh\""
+      fi
+      ;;
+  esac
+fi
+
 # Claude Code's skills for herdr, the Herdr app and hc come from each
 # program's own --skill, so they follow a Herdr update; refreshed here, where
 # install.sh set Claude Code up (its statusline.sh links into this repo).
 # Says only what changed; never a problem for rc.
-cdir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 if [ -L "$cdir/statusline.sh" ] && [ -x "$repo/claude/herdr-skills" ]; then
   case $(readlink "$cdir/statusline.sh") in
     "$repo"/*) "$repo/claude/herdr-skills" -q || : ;;

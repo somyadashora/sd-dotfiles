@@ -152,6 +152,91 @@ PY
     echo "Added statusLine to $file"
 }
 
+# ensure_claude_mods — have Claude Code load this repo's mods (claude/mods/*)
+# in every session. A folder outside a command line reaches it only through
+# CLAUDE_CODE_PLUGIN_DIRS, read from the process or from settings.json's
+# `env` block, so it goes there. What the list already holds stays where it
+# is; an entry for one of our mods from elsewhere (a checkout that moved)
+# gives way to this checkout's. Written as ~/… when the checkout is under
+# $HOME, as the git include is. jq, else python3, as for the status line.
+ensure_claude_mods() {
+    local file="$CLAUDE_DIR/settings.json" d p rest names="" want="" cur="" new="" missing="" tmp
+    for d in "$DOTFILES_DIR"/claude/mods/*/; do
+        [ -f "$d.claude-plugin/plugin.json" ] || continue
+        d=${d%/}
+        names="$names:${d##*/}"
+        # shellcheck disable=SC2088  # Claude Code expands the ~ itself
+        case "$d" in "$HOME"/*) d="~/${d#"$HOME"/}" ;; esac
+        want="$want${want:+:}$d"
+    done
+    [ -n "$want" ] || return 0
+    if [ -s "$file" ]; then
+        if command -v jq >/dev/null 2>&1; then
+            cur=$(jq -r '.env.CLAUDE_CODE_PLUGIN_DIRS // ""' "$file" 2>/dev/null) || cur="?"
+        elif command -v python3 >/dev/null 2>&1; then
+            cur=$(python3 -c 'import json, sys
+print(json.load(open(sys.argv[1])).get("env", {}).get("CLAUDE_CODE_PLUGIN_DIRS", ""))' "$file" 2>/dev/null) || cur="?"
+        else
+            cur="?"
+        fi
+        if [ "$cur" = "?" ]; then
+            echo "Could not add the Claude Code mods to $file (no jq or python3, or it is not valid JSON)."
+            echo "  Add by hand:  \"env\": { \"CLAUDE_CODE_PLUGIN_DIRS\": \"$want\" }"
+            return
+        fi
+    fi
+    rest=$want
+    while [ -n "$rest" ]; do
+        p=${rest%%:*}
+        case "$rest" in *:*) rest=${rest#*:} ;; *) rest="" ;; esac
+        case ":$cur:" in *":$p:"*) ;; *) missing="$missing $p" ;; esac
+    done
+    if [ -z "$missing" ]; then
+        echo "Already set up: $file (Claude Code mods)"
+        return
+    fi
+    # Keep every entry but one naming a mod of ours from another place.
+    rest=$cur
+    while [ -n "$rest" ]; do
+        p=${rest%%:*}
+        case "$rest" in *:*) rest=${rest#*:} ;; *) rest="" ;; esac
+        p=${p%/}
+        [ -n "$p" ] || continue
+        case "${p%/*}" in
+            */claude/mods) case "$names:" in *":${p##*/}:"*) continue ;; esac ;;
+        esac
+        case ":$want:" in *":$p:"*) continue ;; esac
+        new="$new${new:+:}$p"
+    done
+    new="$new${new:+:}$want"
+    if [ ! -s "$file" ]; then
+        printf '{\n  "env": {\n    "CLAUDE_CODE_PLUGIN_DIRS": "%s"\n  }\n}\n' "$new" > "$file"
+        echo "Wrote $file: Claude Code now loads the mods in claude/mods"
+        return
+    fi
+    tmp="$file.sd-dotfiles.$$"
+    if command -v jq >/dev/null 2>&1 &&
+        jq --arg v "$new" '.env = ((.env // {}) + {CLAUDE_CODE_PLUGIN_DIRS: $v})' "$file" > "$tmp" 2>/dev/null; then
+        :
+    elif command -v python3 >/dev/null 2>&1 && python3 - "$file" "$new" > "$tmp" 2>/dev/null <<'PY'
+import json, sys
+with open(sys.argv[1]) as f:
+    d = json.load(f)
+d.setdefault("env", {})["CLAUDE_CODE_PLUGIN_DIRS"] = sys.argv[2]
+print(json.dumps(d, indent=2))
+PY
+    then
+        :
+    else
+        rm -f "$tmp"
+        echo "Could not add the Claude Code mods to $file."
+        echo "  Add by hand:  \"env\": { \"CLAUDE_CODE_PLUGIN_DIRS\": \"$new\" }"
+        return
+    fi
+    cat "$tmp" > "$file" && rm -f "$tmp"
+    echo "Claude Code now loads the mods in claude/mods ($file, env.CLAUDE_CODE_PLUGIN_DIRS)"
+}
+
 # ensure_herdr_app_settings — the Herdr app's settings.json gets this repo's
 # theme and the prompt's Nerd Font, each only when it has none: Herdr writes
 # the file itself (Settings), so it is merged, never linked, and a choice
@@ -360,6 +445,13 @@ mkdir -p "$CLAUDE_DIR"
 create_symlink "$DOTFILES_DIR/claude/statusline.sh" "$CLAUDE_DIR/statusline.sh"
 if [ "$DO_CLAUDE" = 1 ]; then
     ensure_claude_statusline
+fi
+# Claude Code mods (claude/mods/*: sd-sidebar, a sidebar of agents, tasks,
+# context and limits, git and files, and replies kept to a readable width),
+# loaded from this checkout through settings.json's env block, so a pull
+# reaches every session and a running one reloads them on its own.
+if [ "$DO_CLAUDE" = 1 ]; then
+    ensure_claude_mods
 fi
 # Claude Code's terminal themes: one per prompt scheme (claude/themes/sd-*.json,
 # written by claude/gen-themes). Claude Code lists every file in its themes

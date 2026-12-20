@@ -10,7 +10,11 @@
 #   5. Claude Code's status line, run through the link install.sh made
 #   6. Claude Code's themes: committed files match claude/gen-themes; the
 #      herdr skills written from each program's --skill (fakes here), left
-#      alone where not ours, removed with their program, unchanged on rerun
+#      alone where not ours, removed with their program, unchanged on rerun;
+#      the mods in claude/mods added to settings.json's
+#      CLAUDE_CODE_PLUGIN_DIRS (other folders kept, a stale one of ours
+#      replaced), their JSON parsing, and `claude plugin validate` + `claude
+#      plugin test` on each where Claude Code is installed
 #   7. Rex: init.lua parses (when a Lua is installed), its mocha theme has
 #      exactly ghostty/config's colours, the generated pastel themes match
 #      rex/gen-themes, and every theme the picker lists has a file
@@ -18,7 +22,8 @@
 #      command writing, listing and removing that file for every theme
 #   9. getdotfiles: a pull that leaves herdr/config.toml in conflict fails,
 #      naming the file and the fix; so does one that brings a Herdr app mod
-#      or theme not linked yet, or finds no agent-notes block
+#      or theme not linked yet, finds no agent-notes block, or brings a
+#      Claude Code mod settings.json does not load yet
 #  10. the Herdr app: keys, mods and themes linked into its home, settings.json
 #      merged, AGENTS.local.md given its block (the person's lines kept), the SD layout written from a main.json (and an older SD one
 #      brought up to date, once; what is not linked yet named), keys.json and the
@@ -70,9 +75,11 @@ export GIT_CONFIG_NOSYSTEM=1 TERM=xterm-256color
 export USER=${USER:-$(id -un)}
 
 # A Claude Code settings.json that already exists: install.sh must add its
-# statusLine and keep what was there.
+# statusLine and keep what was there, and add the mods to the plugin folders
+# it lists, keeping another one and replacing ours from a checkout that moved.
 mkdir -p "$HOME/.claude"
-printf '{\n  "theme": "dark"\n}\n' > "$HOME/.claude/settings.json"
+printf '{\n  "theme": "dark",\n  "env": {\n    "CLAUDE_CODE_PLUGIN_DIRS": "/opt/other-mod:/old/place/claude/mods/sd-sidebar"\n  }\n}\n' \
+  > "$HOME/.claude/settings.json"
 # The Herdr app as it is after its first start: a settings.json with a font
 # already chosen (install.sh must add the theme and keep that font) and its
 # main layout, which install.sh makes the SD layout from. A cut-down main
@@ -189,6 +196,26 @@ else
   fail "settings.json:"; sed 's/^/      | /' "$settings"
 fi
 
+# The mods: every claude/mods folder after the other folder already listed,
+# the stale path to ours gone.
+want="/opt/other-mod"
+for d in "$repo"/claude/mods/*/; do
+  [ -f "$d.claude-plugin/plugin.json" ] && want="$want:${d%/}"
+done
+if command -v jq >/dev/null 2>&1; then
+  got=$(jq -r '.env.CLAUDE_CODE_PLUGIN_DIRS' "$settings" 2>&1)
+elif command -v python3 >/dev/null 2>&1; then
+  got=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["env"]["CLAUDE_CODE_PLUGIN_DIRS"])' "$settings" 2>&1)
+else
+  got=$want
+  echo "   no jq or python3: CLAUDE_CODE_PLUGIN_DIRS merge not tested"
+fi
+if [ "$got" = "$want" ]; then
+  pass "Claude Code mods added to CLAUDE_CODE_PLUGIN_DIRS, the other folder kept, the stale one replaced"
+else
+  fail "CLAUDE_CODE_PLUGIN_DIRS is '$got', want '$want'"
+fi
+
 # The Herdr app's settings.json: the theme added, the font already there kept.
 if grep -q '"theme": "sd-catppuccin-mocha"' "$happ/settings.json" &&
   grep -q '"font": "Iosevka"' "$happ/settings.json" && grep -q '"zoom": 1.25' "$happ/settings.json"; then
@@ -230,7 +257,7 @@ before=$(cksum $rcs "$HOME/.gitconfig" "$settings" $happ_state 2>&1)
 PATH="$fakebin:$PATH" "$SMOKE_BASH" "$repo/install.sh" >"$work/install2.log" 2>&1 || fail "install.sh second run exited non-zero"
 # shellcheck disable=SC2086
 after=$(cksum $rcs "$HOME/.gitconfig" "$settings" $happ_state 2>&1)
-if [ "$before" = "$after" ] && ! grep -qE 'Created symlink|Added sd-dotfiles|now includes|Backing up|Added statusLine|Wrote |Updated |Removed ' "$work/install2.log"; then
+if [ "$before" = "$after" ] && ! grep -qE 'Created symlink|Added sd-dotfiles|now includes|Backing up|Added statusLine|now loads|Wrote |Updated |Removed ' "$work/install2.log"; then
   pass "second install.sh run changes nothing"
 else
   fail "second install.sh run changed something"; sed 's/^/      | /' "$work/install2.log" | head -n 20
@@ -392,6 +419,38 @@ elif python3 -I "$repo/claude/gen-themes" --check >"$work/themes.log" 2>&1; then
 else
   fail "claude/gen-themes --check"; sed 's/^/      | /' "$work/themes.log"
 fi
+
+echo "== claude mods"
+# Each mod's manifest and hooks list parse; where Claude Code is installed,
+# its own validator passes the mod (manifest, hooks module, the rules on how
+# a module may use $) and the mod's tests pass under its test kit. CI has no
+# Claude Code, so there only the JSON is checked.
+for d in "$repo"/claude/mods/*/; do
+  [ -f "$d.claude-plugin/plugin.json" ] || continue
+  m=${d%/}; m=${m##*/}
+  if command -v python3 >/dev/null 2>&1; then
+    if python3 -I -c 'import json, sys
+for f in sys.argv[1:]: json.load(open(f))' "$d.claude-plugin/plugin.json" "${d}hooks/hooks.json" 2>"$work/mod-json.err"; then
+      pass "$m: plugin.json and hooks.json parse"
+    else
+      fail "$m: JSON"; sed 's/^/      | /' "$work/mod-json.err"
+    fi
+  fi
+  if ! command -v claude >/dev/null 2>&1; then
+    echo "   no claude: $m not validated or tested"
+    continue
+  fi
+  if claude plugin validate "$d" >"$work/mod-validate.log" 2>&1; then
+    pass "$m: claude plugin validate"
+  else
+    fail "$m: claude plugin validate"; sed 's/^/      | /' "$work/mod-validate.log" | tail -n 20
+  fi
+  if claude plugin test "$d" >"$work/mod-test.log" 2>&1; then
+    pass "$m: claude plugin test ($(grep -E '^ *[0-9]+ pass' "$work/mod-test.log" | tr -s ' ' | sed 's/^ //'))"
+  else
+    fail "$m: claude plugin test"; sed 's/^/      | /' "$work/mod-test.log" | tail -n 30
+  fi
+done
 
 echo "== herdr skills"
 # claude/herdr-skills on its own, under dash where there is one (it is POSIX
@@ -870,6 +929,32 @@ elif grep -q '^    mods/sd-b$' "$gd/app.log" && grep -q '^    themes/sd-t.json$'
   fi
 else
   fail "getdotfiles: unlinked Herdr app files not named"; sed 's/^/      | /' "$gd/app.log"
+fi
+# Claude Code loads the repo's mods from settings.json's
+# CLAUDE_CODE_PLUGIN_DIRS, so a pull that brings a new mod must say so: only
+# where install.sh set Claude Code up for this checkout (statusline.sh links
+# here) and the list names a mod at all.
+mkdir -p "$gd/up/claude/mods/sd-a/.claude-plugin" "$gd/up/claude/mods/sd-b/.claude-plugin"
+printf '#!/bin/sh\n' > "$gd/up/claude/statusline.sh"
+printf '{}\n' > "$gd/up/claude/mods/sd-a/.claude-plugin/plugin.json"
+printf '{}\n' > "$gd/up/claude/mods/sd-b/.claude-plugin/plugin.json"
+gdgit -C "$gd/up" add . && gdgit -C "$gd/up" commit -qm d
+git clone -q "$gd/up" "$gd/cc-down"
+mkdir -p "$gd/cc"
+ln -s "$gd/cc-down/claude/statusline.sh" "$gd/cc/statusline.sh"
+printf '{ "env": { "CLAUDE_CODE_PLUGIN_DIRS": "/x:%s/claude/mods/sd-a" } }\n' "$gd/cc-down" > "$gd/cc/settings.json"
+if CLAUDE_CONFIG_DIR="$gd/cc" "$gd/cc-down/bin/getdotfiles" >"$gd/cc.log" 2>&1; then
+  fail "getdotfiles exited 0 with a Claude Code mod not loaded"; sed 's/^/      | /' "$gd/cc.log"
+elif grep -q '^    claude/mods/sd-b$' "$gd/cc.log" && ! grep -q 'claude/mods/sd-a$' "$gd/cc.log" \
+    && grep -q 'install.sh' "$gd/cc.log"; then
+  printf '{ "env": { "CLAUDE_CODE_PLUGIN_DIRS": "~/x/claude/mods/sd-a:/y/claude/mods/sd-b" } }\n' > "$gd/cc/settings.json"
+  if CLAUDE_CONFIG_DIR="$gd/cc" "$gd/cc-down/bin/getdotfiles" >"$gd/cc2.log" 2>&1; then
+    pass "getdotfiles: names a Claude Code mod settings.json does not load, quiet once it does"
+  else
+    fail "getdotfiles: still failing with every Claude Code mod listed"; sed 's/^/      | /' "$gd/cc2.log"
+  fi
+else
+  fail "getdotfiles: unloaded Claude Code mod not named"; sed 's/^/      | /' "$gd/cc.log"
 fi
 
 echo

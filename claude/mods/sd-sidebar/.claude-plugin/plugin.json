@@ -1,0 +1,32 @@
+{
+  "name": "sd-sidebar",
+  "version": "1.0.0",
+  "description": "A sidebar beside the conversation: agent tree, task list, context and plan limits, git, files touched. Replies kept to a readable width.",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "toggleKey": {
+      "type": "string",
+      "title": "Toggle key",
+      "description": "The chord that shows and hides the sidebar (ctrl+x then a letter no other chord uses).",
+      "default": "ctrl+x s"
+    },
+    "proseWidth": {
+      "type": "number",
+      "title": "Reply width",
+      "description": "Columns a reply's text wraps at on a wider terminal; 0 keeps the full width.",
+      "default": 110
+    },
+    "width": {
+      "type": "number",
+      "title": "Sidebar width",
+      "description": "Columns the sidebar asks for when docked beside the transcript.",
+      "default": 44
+    },
+    "autoOpen": {
+      "type": "boolean",
+      "title": "Open at start",
+      "description": "Open the sidebar when a session starts, on a terminal wide enough to dock it, until it is closed once.",
+      "default": true
+    }
+  }
+}

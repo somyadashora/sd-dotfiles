@@ -28,6 +28,7 @@ herdr-app/mods/sd-* → ~/.config/herdr-app/mods/  (one link per mod directory)
 herdr-app/themes/*.json → ~/.config/herdr-app/themes/  (one link per file)
 claude/statusline.sh → ~/.claude/statusline.sh  ($CLAUDE_CONFIG_DIR when set)
 claude/themes/*.json → ~/.claude/themes/  (one link per file; same dir rule)
+claude/mods/*       → loaded in place: settings.json's env.CLAUDE_CODE_PLUGIN_DIRS
 sublime/            → ~/.config/sublime-text/Packages/User  (ST3 dir if that's what exists;
                       macOS: ~/Library/Application Support/Sublime Text/Packages/User)
 ```
@@ -41,8 +42,10 @@ shells, which never read `.bashrc`); `~/.zshenv` sets `skip_global_compinit=1`
 ours — double the startup cost, and a y/n prompt in every shell when a
 completion dir is group-writable); and `~/.gitconfig` includes the alias and
 delta files. Claude Code's `~/.claude/settings.json` gets a `statusLine`
-pointing at the linked script (see `## Claude Code status line`), which is
-JSON, not a marked block; the Herdr app's `settings.json` gets a theme and
+pointing at the linked script (see `## Claude Code status line`) and
+`env.CLAUDE_CODE_PLUGIN_DIRS` naming the mods in `claude/mods/` (see
+`## Claude Code sidebar mod`), which is JSON, not a marked block; the Herdr
+app's `settings.json` gets a theme and
 font where it has none, `layouts/sd.json` is written once from the app's
 own main layout, and its `AGENTS.local.md` gets a marked block pointing the
 app's agents at `herdr-app/agent-notes.md` (see `## Herdr app`); and
@@ -236,7 +239,12 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # removing ~/.config/ghostty/theme.local for every theme; getdotfiles
                                 # failing, with the fix, on a pull that leaves a file in conflict
                                 # or brings a Herdr app mod / theme not linked yet
-                                # or finds no agent-notes block; the herdr skills
+                                # or finds no agent-notes block, or brings a Claude Code
+                                # mod settings.json does not load; the Claude Code mods
+                                # added to CLAUDE_CODE_PLUGIN_DIRS (another folder kept, a
+                                # stale one replaced), their JSON parsing, and, where
+                                # claude is installed, `claude plugin validate` + `claude
+                                # plugin test` on each; the herdr skills
                                 # written from stand-ins' --skill (herbstluftwm's hc
                                 # ignored, others' skills left alone, removed with their
                                 # program); the Herdr app's links, settings.json merge,
@@ -988,8 +996,10 @@ any unmerged file with the `git checkout HEAD -- FILE` / `stash show -p` /
 bad file) when `~/.config/herdr/config.toml` links into the repo, names any
 Herdr app mod or theme in the repo with no link in the app's home (only
 where the app's `keys.json` links into this checkout; see **A missing mod**
-under `## Herdr app`) or an app home whose `AGENTS.local.md` has no
-agent-notes block, and exits non-zero so the popups stay open. Last, it
+under `## Herdr app`), an app home whose `AGENTS.local.md` has no
+agent-notes block, or a Claude Code mod in `claude/mods/` that
+settings.json's `CLAUDE_CODE_PLUGIN_DIRS` does not list (see
+`## Claude Code sidebar mod`), and exits non-zero so the popups stay open. Last, it
 refreshes Claude Code's herdr skills (`claude/herdr-skills -q`, see
 `## AI coding skills`), which is never a failure. The config tells you to pick themes in the
 terminal rather than in herdr.
@@ -2052,6 +2062,111 @@ one restart.
 - Terminal only: the desktop and mobile apps take a theme from a plugin mod
   (`$.theme.set`), a different format, not done here.
 
+## Claude Code sidebar mod (`claude/mods/sd-sidebar`)
+
+A Claude Code **mod** (a plugin whose `hooks/register.tsx` hooks the
+engine's events and render sites; Claude Code 2.1.353's mod API, written
+from its bundled `plugin-authoring` skill and checked against a real
+session in tmux). It draws a pane, `SD`, beside the conversation with what
+the status line has no room for:
+
+- **Header**: model (`Opus 5.5`), effort, the session's state (`◐` and this
+  turn's stopwatch while busy, `■` and what it waits for, `○ idle`), then
+  this turn's cost, else the last turn's time and cost, else the session's
+  age.
+- **Gauges**: context, the 5-hour and 7-day limits as bars coloured by
+  level (60% warning, 80% error), the reset countdown past 70%, the session's
+  cost, and a **Compact now** button at 80% context (`$.session.compact()`).
+- **Agents**: `$.agent.list()` as a tree (`parentId`), the working ones first
+  and oldest first, five finished ones newest first and "+N earlier". A
+  working agent's current step (its `label`) is a dim `│` line under it.
+  Enter or a click opens a row: description, model, tokens, age and a **View
+  transcript** button (`$.ui.view({ agentId })`).
+- **Tasks**: the list Claude keeps with TaskCreate / TaskUpdate, read from
+  `${CLAUDE_CONFIG_DIR:-~/.claude}/tasks/<sessionId>/*.json` (the same files
+  sd-side reads, with the same rule for where the current list starts,
+  ported as `listStart`) and kept current between reads from the TaskCreate /
+  TaskUpdate calls themselves (`tool.call`). Past 8 the finished head folds
+  to one line.
+- **Git** in the prompts' marks (`^1 *2 ?1` …) and `+added -deleted`
+  against HEAD, and **files** edited this session (Edit / Write /
+  NotebookEdit calls), newest first; Enter on one types `@path ` into the
+  prompt.
+
+Toggled by **`ctrl+x s`** (`ui.key`) or **`/side`** (`open`, `close`, no word
+toggles). It opens at start unless it was closed last time (`$.store`, kept
+across sessions). Three more hooks: while the sidebar is open the status line
+keeps only its first row (the second is what the sidebar shows); with it
+closed, a band above the prompt says when context or the 5-hour limit passes
+80% (Compact now / Hide, hidden until the next 5% step); and **replies keep
+to 110 columns** on a terminal wider than that.
+
+Options (`userConfig`, shown in `/config` as "Toggle key · sd-sidebar",
+"Reply width", "Sidebar width", "Open at start", and stored under
+settings.json's `pluginConfigs["sd-sidebar"]`): `toggleKey` (`ctrl+x s`),
+`proseWidth` (110; 0 turns it off), `width` (44, the dock's columns),
+`autoOpen` (true).
+
+**Loading.** `install.sh` (`ensure_claude_mods`) adds every `claude/mods/*`
+folder to `env.CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`: Claude
+Code reads plugin folders from `--plugin-dir` or from that variable, in the
+process environment or that file's `env` block (never a project's settings).
+The mods load in place, so a pull reaches them and an interactive session
+reloads a mod when its files change. Other folders in the list are kept; an
+entry ending in `/claude/mods/<one of ours>` from elsewhere (a checkout that
+moved) is replaced; `~/…` when the checkout is under `$HOME`; jq, else
+python3; `--no-claude-settings` skips it. `getdotfiles` names a mod the list
+does not have (a pull brought it), matched by name.
+
+Facts it rests on, each found the hard way:
+
+- **A chord Claude Code binds never reaches a mod**, in any context: the
+  first default was `ctrl+x d`, which is the permission prompt's "deny
+  blocked command", so the hook heard nothing, at the prompt or anywhere.
+  A chord that ends in a letter and that nothing binds arrives as one `key`,
+  spelled whole (`ctrl+x s`). Claude Code's own table binds `ctrl+x` with b,
+  a, r, y, o, d, p, m, h and x somewhere; s, e, i, l, v and g were checked
+  to arrive. A new `toggleKey` must be a free one.
+- **Fullscreen vs. the main screen.** In fullscreen (the default under
+  tmux too, in 2.1.353) the pane docks on the right; the engine refuses an
+  open nobody asked for on a terminal under 144 columns, so "open at start"
+  is quietly skipped on a narrow one. With `CLAUDE_CODE_NO_FLICKER=0` it
+  sits inline above the prompt, in three columns from 90 columns up. Under
+  30 columns every section is one line.
+- **Reply width is padding, not width**: a `Box` with `width` around the
+  engine's own `AssistantMessage` node is refused ("engine node under a Box
+  with prop width"), so it is `paddingRight = columns - (110 + 2)` (the 2 is
+  the reply's `● ` gutter). A reply holding a fenced code line or a table row
+  wider than 110 keeps the whole width (`needsFullWidth`), since one render
+  hook sees the reply as one node and a wrapped table is unreadable. Checked
+  by resuming a hand-made transcript: prose lines end at 112, a 140-column
+  code line's reply runs full width.
+- **`$` may only be passed to a function declared at the top level of the
+  file** (or imported from the mod's own files); `claude plugin validate`
+  refuses anything else, which is why every helper taking `$` and the state
+  they share (`live`, `dirty`, `taskCache`, `config`) are module-level.
+  Observer hooks end in `.catch((_$, e, next) => next(e))`, as the validator
+  asks of a hook that could gate.
+- **`h` is the JSX factory** (a global): a local variable named `h` breaks
+  every element in its scope ("h is not a function"). The header's state is
+  `hd`.
+- The engine draws nothing the mod does not ask for: one `$.clock.every`
+  (1 s) does all the polling, and only while the pane shows. Agents every
+  2 s and tasks every 5 s while an agent works; git (`--no-optional-locks`,
+  fsmonitor off, 4 s timeout) after a Bash call or an edit, at most every
+  3 s, and every 20 s; the ages redraw each second during a turn and every
+  15 s otherwise.
+
+**Checks.** `claude plugin validate claude/mods/sd-sidebar` and
+`claude plugin test claude/mods/sd-sidebar` (18 tests: `tests/model.test.ts`
+for the pure parts in `hooks/model.ts`, `tests/sidebar.test.tsx` mounting the
+pane, band, status line and reply under the test kit's stubbed engine); the
+smoke test runs both where `claude` is installed. Claude Code writes its type
+declarations into `.claude-plugin/types/` (gitignored) whenever it loads the
+mod, and the mod's `tsconfig.json` extends the one it writes there, so
+`npx tsc -p claude/mods/sd-sidebar` type-checks it after one load. The
+state's shape is declared in `types/index.d.ts` (`PluginState`).
+
 ## Critical tmux format rule
 
 **Never use `#[fg=color,bg=color]` multi-attribute style tags inside `#{?cond,true,false}`
@@ -2596,9 +2711,10 @@ herdr-app-cs  # print the Herdr app cheatsheet (herdr-app/cheatsheet.txt, genera
 hdr / hdrl / hdra  # herdr / herdr session list / herdr session attach
 sofle-cs      # print the Sofle keymap (generated ASCII diagram, all layers)
 getdotfiles   # bin/getdotfiles: pull this repo; reports a file left in conflict,
-              # a herdr config.toml herdr cannot load, or a Herdr app
-              # mod / theme the pull brought that install.sh has not linked;
-              # then refreshes Claude Code's herdr skills
+              # a herdr config.toml herdr cannot load, a Herdr app
+              # mod / theme the pull brought that install.sh has not linked,
+              # or a Claude Code mod it does not load yet; then refreshes
+              # Claude Code's herdr skills
 nvim-zsh      # vi editing mode in THIS zsh, with an I/N pill (emacs-zsh undoes;
               # nvim-bash / emacs-bash are the bash versions, and work in zsh too)
 prompt-check  # verify Nerd Font glyphs render correctly

@@ -45,7 +45,7 @@ onboarding cheat-card, and there's a full keymap cheatsheet a `<leader>fH` away.
 | `bash/`           | bash's half: readline bindings, the four prompt commands              |
 | `zsh/`            | zsh's half: zle bindings, completion, autosuggestions/highlighting    |
 | `fzf/`            | fzf colours/layout/previews (shared) + each shell's Ctrl+R widget     |
-| `claude/`         | Claude Code status line in prompt-tc's style → `~/.claude`           |
+| `claude/`         | Claude Code status line, themes and sidebar mod → `~/.claude`        |
 | `git/`            | git aliases + [delta](https://github.com/dandavison/delta) pager      |
 | `ghostty/`        | [Ghostty](https://ghostty.org) terminal config (macOS and Linux)      |
 | `ai/skills/`      | portable AI-agent skills (RTL coding/style contracts, code review)    |
@@ -97,6 +97,7 @@ ghostty/config      → ~/.config/ghostty/config
 herdr/config.toml   → ~/.config/herdr/config.toml
 claude/statusline.sh → ~/.claude/statusline.sh
 claude/themes/*.json → ~/.claude/themes/  (one link per theme)
+claude/mods/*       → loaded by Claude Code from here (settings.json's env)
 sublime/            → Sublime Text's Packages/User
 ```
 
@@ -418,6 +419,58 @@ edit the table, run it, commit both (`claude/gen-themes --check` is in the
 smoke test). These are terminal themes: the Claude desktop and mobile apps
 draw their own colours.
 
+### Claude Code sidebar
+
+`claude/mods/sd-sidebar` is a Claude Code mod: a sidebar beside the
+conversation with what the status line has no room for. `ctrl+x s` (or
+`/side`) shows and hides it, and it remembers which you chose.
+
+```
+Opus 5.5 · high  ◐ 1:12
+$0.18 this turn
+ctx   ████████░░░░░░░░░░░░ 42% 84k
+5h    ███████████████░░░░░ 75% ⟳1h29m
+7d    ██░░░░░░░░░░░░░░░░░░ 12%
+cost  $1.25
+GIT main ^1 *1 ?1 +4 -2
+
+AGENTS 1 working · 1 done
+◐ Explore Find the cache code 1m
+│ Reading src/cache.ts
+└ ✓ general-purpose Check the tests
+
+TASKS 1/3
+████████░░░░░░░░░░░░░░░░
+✓ #1 Write the mod
+◐ #2 Testing it
+○ #3 Ship it after #2
+
+FILES 2
+src/cache.ts ×3
+~/notes.md
+```
+
+- **Agents** as a tree, subagents under the agent that started them, with
+  what each is doing now. Enter (or a click) on one shows its description,
+  model, tokens and a button to open its transcript.
+- **Tasks**: the list Claude keeps with its task tools, as it is worked on.
+- **Gauges**: context, the 5-hour and 7-day limits (with the time to reset
+  past 70%), the session's cost and this turn's time and cost.
+- **Git** in the prompt's marks, and the **files** edited this session:
+  Enter on one puts `@path` in the prompt.
+- At 80% context or 80% of the 5-hour limit it says so once, and with the
+  sidebar closed a band above the prompt offers **Compact now**.
+- **Replies are kept to 110 columns** on a wide terminal, which is easier
+  to read. A reply with a code block or table wider than that keeps the
+  full width, so neither wraps.
+
+In fullscreen it docks on the right; with `CLAUDE_CODE_NO_FLICKER=0` it sits
+above the prompt, in three columns. `install.sh` adds the mod to
+`~/.claude/settings.json` (`env.CLAUDE_CODE_PLUGIN_DIRS`), so it loads from
+this checkout and a pull updates it. Change the key, the reply width (0
+turns it off), the sidebar's width or opening at start in `/config`: search
+for sd-sidebar.
+
 ---
 
 ## Repo layout
@@ -440,6 +493,7 @@ bash/  zsh/  fzf/               # each shell's own half, fzf config
 claude/
   statusline.sh                 # Claude Code status line (prompt-tc capsules)
   themes/  gen-themes           # Claude Code /theme themes, one per prompt scheme
+  mods/sd-sidebar/              # Claude Code mod: sidebar, replies at 110 columns
 ghostty/config                  # terminal config
 herdr/
   config.toml                   # keys mirror tmux; cheatsheet block at the top
