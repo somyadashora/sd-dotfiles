@@ -4,8 +4,8 @@
 // then Agents):
 //
 //   [✓ All clear        2 working · 1 idle  ▦]   what needs you; ▦ the board
-//   [ This computer ][ vps ][ All ]             tiles, with more than one machine
-//   ╭ ▣ This computer        1 waiting · 2 working  + ╮   a card per machine
+//   [ my-mac ][ vps ][ All ]                    tiles, with more than one machine
+//   ╭ ▣ my-mac               1 waiting · 2 working  + ╮   a card per machine
 //   │ ╭ S sd-dotfiles                  ⑂ main ╮      │   a capsule per space
 //   │ │ ■ Fix the parser             12m      │      │   a row per terminal
 //   │ │ ╭ ⊟ 2 panes ──────────────────╮        │      │   a split tab, boxed
@@ -51,7 +51,8 @@ import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { checking, focused, openOverlay, props, run, setAgentOrder, shared, theme } from "herdr";
 import {
   ALL, ICON, LOCAL, OWN, PULSE_MS, STALE_MS, activeView, alpha, boardEnabled, boardShown, countText, counts, dur,
-  icon, inkOn, mArg, machineColor, mark, mono, openRow, questionOf, readQuestions, showBoard, showTerminals, snapshot,
+  icon, inkOn, mArg, machineColor, mark, mname, mono, openRow, questionOf, readLocalName, readQuestions, showBoard,
+  showTerminals, snapshot,
   spaceColor, tipOf, windowHidden,
 } from "./lib.js";
 import { renderBoard } from "./board.js";
@@ -79,6 +80,8 @@ export default class SdSide extends View {
   init(p, cx) {
     const role = (p ?? props())?.role;
     this.role = role === "board" || role === "pick" ? role : "side";
+    // This computer's own name for its card, tile and heading (lib.js).
+    if (!checking()) readLocalName(cx);
     if (this.role === "pick") return initPick(this, p, cx);
     this.scroll = ScrollHandle.new();
     this.width = 268;
@@ -385,7 +388,7 @@ export default class SdSide extends View {
     };
     return v_flex().id("sd-side-stats").flex_none().mx(8).mt(4).mb(8).px(10).py(8).gap(1).rounded(12)
       .bg(t.raised).border(1).border_color(t.border)
-      .child(div().pb(2).text_size(10).font_semibold().text_color(t.dim).child((key === LOCAL ? "This computer" : key).toUpperCase()))
+      .child(div().pb(2).text_size(10).font_semibold().text_color(t.dim).child(mname(key).toUpperCase()))
       .when(!fresh, (el) => el.child(div().text_size(10.5).text_color(t.dim).child("reading stats…")))
       .when(Boolean(fresh), (el) => el.children([bar("CPU", fresh.cpu), bar("GPU", fresh.gpu), bar("Memory", fresh.ram), bar("Disk", fresh.disk)].filter(Boolean)));
   }

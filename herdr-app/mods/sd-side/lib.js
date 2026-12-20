@@ -5,7 +5,7 @@
 // has been in its state.
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, focused, hc, layout, layoutOptions, machines, panes, run, setShared, settings, shared, spaces, terminals, window } from "herdr";
+import { agents, exec, focused, hc, layout, layoutOptions, machines, panes, run, setShared, settings, shared, spaces, terminals, window } from "herdr";
 
 export const ICON = (name) => `mods/workspace-chrome/${name}.svg`;
 export const OWN = (name) => `mods/sd-side/${name}.svg`;
@@ -83,7 +83,50 @@ export const base = (path) => {
 };
 export const short = (address) => String(address ?? "").split("/").pop();
 export const mkey = (name) => name ?? LOCAL;
-export const mname = (key) => (key === LOCAL ? "This computer" : key);
+export const mname = (key) => (key === LOCAL ? localName() : key);
+
+// This computer goes by its own name rather than Herdr's "This computer":
+// on a Mac the name it gives itself on the network (scutil's LocalHostName,
+// e.g. "my-mac", System Settings > General > Sharing), elsewhere the host
+// name up to its first dot. One sh, by the first copy of the mod to start in
+// an app run; the name is kept in shared() for the other copies (the board,
+// the picker) and in localStorage, so the first draw after a restart has it
+// already. "This computer" until then, and wherever it cannot be read.
+// Herdr's own screens (Settings > Machines, its sidebar) still say "This
+// computer": only Herdr names its machines there.
+const HOST = "sd-side.host";
+const HOST_SH = 'n=$(scutil --get LocalHostName 2>/dev/null) || n=; '
+  + '[ -n "$n" ] || n=$(hostname -s 2>/dev/null) || n=; '
+  + '[ -n "$n" ] || n=$(uname -n 2>/dev/null) || n=; printf "%s" "${n%%.*}"';
+const hostOf = (v) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40) : "");
+let saved;
+function savedHost() {
+  if (saved === undefined) {
+    try { saved = hostOf(JSON.parse(localStorage.getItem(HOST) ?? "null")); } catch { saved = ""; }
+  }
+  return saved;
+}
+export function localName() {
+  return hostOf(shared(HOST)) || savedHost() || "This computer";
+}
+let asked = false;
+export function readLocalName(cx) {
+  if (asked || hostOf(shared(HOST))) return;
+  asked = true;
+  cx.spawn(async (cx) => {
+    try {
+      const res = await exec("/bin/sh", ["-c", HOST_SH], { timeout: 5000 });
+      const n = res.code === 0 ? hostOf(res.stdout) : "";
+      if (!n) return;
+      setShared(HOST, n);
+      if (n !== savedHost()) {
+        saved = n;
+        try { localStorage.setItem(HOST, JSON.stringify(n)); } catch { /* the name is still shown */ }
+      }
+      cx.notify();
+    } catch { /* "This computer" stays */ }
+  });
+}
 export const mArg = (key) => (key === LOCAL ? "" : key);
 
 // ---- marks ----

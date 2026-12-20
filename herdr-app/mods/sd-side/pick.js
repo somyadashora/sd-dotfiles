@@ -30,6 +30,10 @@ import {
 
 const STATE = { waiting: "waiting needs you blocked", working: "working busy", done: "done finished", idle: "idle", offline: "offline unreachable" };
 
+// The local machine shows its own name (lib.js localName), and is still
+// found by the words Herdr calls it.
+const here = (m) => (m.key === LOCAL ? "this computer" : "");
+
 export function initPick(view, p, cx) {
   view.overlay = (p ?? props())?.overlay;
   view.filter = "";
@@ -77,14 +81,14 @@ function entries(snap) {
       for (const g of s.groups) {
         const split = g.rows.length > 1 || (g.rows.length && g.panes > 1);
         if (!g.rows.length) {
-          out.push({ kind: "tab", m, s, g, title: g.tab.name, hay: [g.tab.name, s.name, m.name, "tab"] });
+          out.push({ kind: "tab", m, s, g, title: g.tab.name, hay: [g.tab.name, s.name, m.name, here(m), "tab"] });
           continue;
         }
         for (const r of g.rows) {
           const prog = r.program?.name ?? "";
           out.push({
             kind: "pane", m, s, g, r, split, title: r.title, prog: prog && prog !== r.title ? prog : "",
-            hay: [r.title, prog, g.tab.named ? g.tab.name : "", s.name, m.name, r.cwd, r.branch, r.address,
+            hay: [r.title, prog, g.tab.named ? g.tab.name : "", s.name, m.name, here(m), r.cwd, r.branch, r.address,
               STATE[r.kind] ?? "", r.settled ? "put away" : "", r.agent ? questionOf(r.address) ?? "" : ""],
           });
         }

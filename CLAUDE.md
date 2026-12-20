@@ -1491,8 +1491,17 @@ pid (a command finished) fetches at once, so a commit shows when it is made.
 (Spaces, then Agents), after the sidebar of
 [herdr-nightglass](https://github.com/PickleHik3/herdr-nightglass) (MIT): a
 card per machine (tinted in its colour: this computer the accent, others
-ansi 4/6/2/3/5), in it a **capsule** per space — a band with an initial chip
-in the space's colour (Herdr's own `shared("space.colors")`, else ansi
+ansi 4/6/2/3/5). This computer goes by its **own name**, not Herdr's
+"This computer": `scutil --get LocalHostName` on a Mac (the name in System
+Settings → General → Sharing), else `hostname -s` / `uname -n` up to the
+first dot. One `sh` per app run, by the first copy of the mod to start
+(`readLocalName` in `lib.js`, never under `herdr-app check`), kept in
+`shared("sd-side.host")` for the board and the picker and in localStorage,
+so a restart draws it at once; "This computer" until then and wherever none
+can be read. The picker still finds it by "this computer"; Herdr's own
+screens (Settings → Machines, its sidebar) keep Herdr's name. In each
+card a **capsule** per space — a band with an initial chip in the space's
+colour (Herdr's own `shared("space.colors")`, else ansi
 5/4/6/2/3; never red, which is "needs you"), the name and branch — then a
 **row per terminal**: status mark, title, how long in that state (agents
 only). The title is the tab's own name when someone renamed the tab and it
