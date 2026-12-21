@@ -210,33 +210,39 @@ pkg_snapshot() {
 }
 
 install_packages() {
-  local before
+  local before failed=0
   before=$(mktemp "${TMPDIR:-/tmp}/sd-termux-pkgs.XXXXXX")
   # shellcheck disable=SC2086  # a list of package names
   pkg_snapshot "$before" $TERMUX_PACKAGES
   log "Updating Termux repositories and packages"
-  pkg update -y
-  pkg upgrade -y
+  # A mirror mid-sync fails these; the install below still works from the
+  # package lists already here.
+  pkg update -y || warn "pkg update failed; installing from the package lists already here."
+  pkg upgrade -y || warn "pkg upgrade failed; the packages already here stay at their versions."
 
   log "Installing Termux-native tools"
+  # Each package is reported whether or not pkg install finished, and the
+  # step fails after that if it did not.
   # shellcheck disable=SC2086
-  pkg install -y $TERMUX_PACKAGES
+  pkg install -y $TERMUX_PACKAGES || failed=1
   # shellcheck disable=SC2086
   pkg_report "$before" $TERMUX_PACKAGES
   rm -f "$before"
+  [ "$failed" = 0 ] || return 1
 }
 
 install_radio_packages() {
-  local before
+  local before failed=0
   before=$(mktemp "${TMPDIR:-/tmp}/sd-termux-pkgs.XXXXXX")
   # shellcheck disable=SC2086
   pkg_snapshot "$before" $RADIO_PACKAGES
   log "Installing mpv, yt-dlp and socat"
   # shellcheck disable=SC2086
-  pkg install -y $RADIO_PACKAGES
+  pkg install -y $RADIO_PACKAGES || failed=1
   # shellcheck disable=SC2086
   pkg_report "$before" $RADIO_PACKAGES
   rm -f "$before"
+  [ "$failed" = 0 ] || return 1
   # YouTube's player needs a JavaScript runtime for yt-dlp: deno by default,
   # node where sd-radio sees no deno.
   have deno || have node || warn "yt-dlp needs deno or node for YouTube (pkg install nodejs); stations play without them."
@@ -285,7 +291,7 @@ install_meslo_font() {
   rm -rf "$tmp"
 
   if have termux-reload-settings; then
-    termux-reload-settings
+    termux-reload-settings || warn "termux-reload-settings failed; restart Termux to load the font."
   else
     warn "termux-reload-settings not found; restart Termux to load the font."
   fi
@@ -366,11 +372,11 @@ install_tpm() {
 
   if [ -d "$tpm_dir/.git" ]; then
     log "Updating TPM"
-    git -C "$tpm_dir" pull --ff-only
+    git -C "$tpm_dir" pull --ff-only || warn "Could not update TPM; keeping the current checkout."
   else
     log "Installing TPM (Tmux Plugin Manager)"
     mkdir -p "$HOME/.tmux/plugins"
-    git clone https://github.com/tmux-plugins/tpm "$tpm_dir"
+    git clone https://github.com/tmux-plugins/tpm "$tpm_dir" || die "Could not clone TPM."
   fi
 
   ok "TPM installed. Open tmux and press Ctrl+b then Shift+I to install all plugins (catppuccin etc)."
@@ -379,10 +385,19 @@ install_tpm() {
 # Isolate each tool: run the step in a subshell so any failure (including a
 # die inside the function) skips only that tool instead of aborting the rest.
 FAILED_STEPS=""
+# Not `if ! ( step )`: a command whose status an `if`, `!`, `&&` or `||`
+# tests runs with set -e OFF, all the way down through every function it
+# calls, so only a step's LAST command could fail it — a `brew install` that
+# failed went on to print "Installed mpv". set -e holds in the subshell only
+# when nothing tests it, so it runs bare between `set +e` and `set -e`.
 run_step() {
   step=$1
   shift
-  if ! ( "$step" "$@" ); then
+  set +e
+  ( set -e; "$step" "$@" )
+  rc=$?
+  set -e
+  if [ "$rc" -ne 0 ]; then
     report failed "${step} failed; continuing with the remaining steps." >&2
     FAILED_STEPS="${FAILED_STEPS} ${step}"
   fi

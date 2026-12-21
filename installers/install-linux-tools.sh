@@ -544,7 +544,7 @@ install_slang_server() {
     tmp=$(tmpdir); archive="$tmp/$asset"
     log "Downloading ${url}"
     curl -fsSL -o "$archive" "$url" || { rm -rf "$tmp"; continue; }
-    tar -xzf "$archive" -C "$tmp"
+    tar -xzf "$archive" -C "$tmp" || { warn "Could not unpack ${asset}."; rm -rf "$tmp"; continue; }
     [[ -x "$tmp/slang-server" ]] || { warn "slang-server archive layout not recognized (${asset})."; rm -rf "$tmp"; continue; }
     if test_binary "$tmp/slang-server"; then
       binary="$tmp/slang-server"
@@ -964,7 +964,7 @@ install_meslo_font() {
   tar -xJf "$archive" -C "$tmp/Meslo"
   find "$tmp/Meslo" -type f -name '*.ttf' -exec cp {} "$FONT_DIR" \;
   if have fc-cache; then
-    fc-cache -f "$FONT_DIR"
+    fc-cache -f "$FONT_DIR" || warn "fc-cache could not refresh the font cache; the font shows after the next login."
   else
     warn "fc-cache not found; copied fonts but did not refresh font cache."
   fi
@@ -1211,11 +1211,12 @@ install_tpm() {
   sock="sd-install-$$"
   tmux -L "$sock" -f /dev/null new-session -d -s sd-install </dev/null \
     || { warn "Could not start a private tmux server; the plugins install on tmux's first start with prefix + I."; return 0; }
-  tmux -L "$sock" set-environment -g TMUX_PLUGIN_MANAGER_PATH "$plugins_dir"
+  # Every failure from here on still reaches the kill-server below.
+  tmux -L "$sock" set-environment -g TMUX_PLUGIN_MANAGER_PATH "$plugins_dir" || rc=$?
   socket=$(tmux -L "$sock" display-message -p '#{socket_path}' 2>/dev/null) || socket=""
   [[ -n "$socket" ]] || socket="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$sock"
   log "Installing tmux plugins"
-  TMUX="$socket,0,0" "$tpm_dir/bin/install_plugins" </dev/null || rc=$?
+  (( rc != 0 )) || TMUX="$socket,0,0" "$tpm_dir/bin/install_plugins" </dev/null || rc=$?
   tmux -L "$sock" kill-server 2>/dev/null || true
   [[ -S "$socket" ]] && rm -f "$socket"
   (( rc == 0 )) || die "TPM could not install every plugin (prefix + I in tmux retries)."
@@ -1300,10 +1301,19 @@ check_existing_only_tools() {
 # an explicit `die` inside the function — skips only that tool instead of
 # aborting the whole installer (one 404 must never block the tools after it).
 FAILED_STEPS=()
+# Not `if ! ( step )`: a command whose status an `if`, `!`, `&&` or `||`
+# tests runs with set -e OFF, all the way down through every function it
+# calls, so only a step's LAST command could fail it — a `brew install` that
+# failed went on to print "Installed mpv". set -e holds in the subshell only
+# when nothing tests it, so it runs bare between `set +e` and `set -e`.
 run_step() {
-  local step=$1
+  local step=$1 rc
   shift
-  if ! ( "$step" "$@" ); then
+  set +e
+  ( set -e; "$step" "$@" )
+  rc=$?
+  set -e
+  if (( rc != 0 )); then
     report failed "${step#install_} failed; continuing with the remaining tools." >&2
     FAILED_STEPS+=("${step#install_}")
   fi

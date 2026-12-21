@@ -553,11 +553,12 @@ install_tpm() {
   sock="sd-install-$$"
   tmux -L "$sock" -f /dev/null new-session -d -s sd-install </dev/null \
     || { warn "Could not start a private tmux server; plugins install on first start with prefix+I."; return 0; }
-  tmux -L "$sock" set-environment -g TMUX_PLUGIN_MANAGER_PATH "$plugins_dir"
+  # Every failure from here on still reaches the kill-server below.
+  tmux -L "$sock" set-environment -g TMUX_PLUGIN_MANAGER_PATH "$plugins_dir" || rc=$?
   socket=$(tmux -L "$sock" display-message -p '#{socket_path}' 2>/dev/null) || socket=""
   [[ -n "$socket" ]] || socket="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$sock"
   log "Installing tmux plugins"
-  TMUX="$socket,0,0" "$tpm_dir/bin/install_plugins" </dev/null || rc=$?
+  (( rc != 0 )) || TMUX="$socket,0,0" "$tpm_dir/bin/install_plugins" </dev/null || rc=$?
   tmux -L "$sock" kill-server 2>/dev/null || true
   [[ -S "$socket" ]] && rm -f "$socket"
   (( rc == 0 )) || die "TPM could not install every plugin (prefix+I in tmux retries)."
@@ -760,12 +761,21 @@ EOF_STATUS
 # inside it — skips only that step instead of aborting the whole installer.
 # A string, not an array: "${arr[@]}" of an empty array is an error in bash 3.2.
 FAILED_STEPS=""
+# Not `if ! ( step )`: a command whose status an `if`, `!`, `&&` or `||`
+# tests runs with set -e OFF, all the way down through every function it
+# calls, so only a step's LAST command could fail it — a `brew install` that
+# failed went on to print "Installed mpv". set -e holds in the subshell only
+# when nothing tests it, so it runs bare between `set +e` and `set -e`.
 run_step() {
-  local step=$1 label=$1
+  local step=$1 label=$1 rc
   shift
   [[ $# -gt 0 ]] && label="$step $1"
+  set +e
   # ${1+"$@"}, not "$@": bash 3.2 calls an empty "$@" unbound under set -u.
-  if ! ( "$step" ${1+"$@"} ); then
+  ( set -e; "$step" ${1+"$@"} )
+  rc=$?
+  set -e
+  if (( rc != 0 )); then
     report failed "${label} failed; continuing with the remaining steps." >&2
     FAILED_STEPS="${FAILED_STEPS} ${label// /:}"
   fi

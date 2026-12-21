@@ -70,7 +70,12 @@ bash installers/install-*-tools.sh --with-radio  # + sd-radio's mpv / yt-dlp (no
 All four tool installers share one contract, because a failing install you
 cannot read is the expensive kind. Every step runs isolated (`run_step` in the
 shell scripts, `Invoke-Step` in the PowerShell one) so one bad download never
-blocks the tools after it. Every run appends a transcript next to the tools —
+blocks the tools after it. Inside a step `set -e` holds: `run_step` runs it
+bare, `( set -e; step )` between `set +e` and `set -e`, never under `if ! (
+step )`, which turns set -e off for everything the step calls, so that only
+its last command could fail it — a `brew install` that failed went on to
+print "Installed mpv". A command a step may survive says so with `|| warn`
+(`pkg update`, `fc-cache`). Every run appends a transcript next to the tools —
 `$OPT_DIR/install-<platform>-tools.log`, `--no-log`/`-NoLog` to opt out —
 because a terminal that closes takes its scrollback with it and a log file is
 the only thing left to read. And each refuses to be sourced/dot-sourced, since

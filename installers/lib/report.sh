@@ -127,7 +127,7 @@ report_more() { printf '    %s%s%s\n' "$RP_C_DIM" "$*" "$RP_C_OFF"; }
 report_lines() {
   local line
   while IFS= read -r line || [ -n "$line" ]; do
-    [ -n "$line" ] && report log "$line"
+    if [ -n "$line" ]; then report log "$line"; fi
   done
 }
 
