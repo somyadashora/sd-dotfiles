@@ -2,7 +2,115 @@
 // Agent tree, task lists, git output, and the small formatters the pane
 // draws with.
 
-import type { AgentRow, AgentStatus, GitState, TaskList, TaskRow, TaskStatus } from '../types'
+import type {
+  AgentRow,
+  AgentStatus,
+  Gauges,
+  GitState,
+  TaskList,
+  TaskRow,
+  TaskStatus,
+} from '../types'
+
+// ------------------------------------------------------------------ art
+
+/** "SD" in the dashboard's ANSI-shadow letters (nvim's SD-NVIM). */
+export const ART: readonly string[] = [
+  '███████╗██████╗ ',
+  '██╔════╝██╔══██╗',
+  '███████╗██║  ██║',
+  '╚════██║██║  ██║',
+  '███████║██████╔╝',
+  '╚══════╝╚═════╝ ',
+]
+
+/**
+ * Its rows top to bottom, as theme keys: in the SD themes pink, mauve,
+ * lavender, blue, sky, teal.
+ */
+export const ART_COLORS = [
+  'autoAccept',
+  'claude',
+  'permission',
+  'suggestion',
+  'remember',
+  'planMode',
+] as const
+
+// ------------------------------------------------------------------ keys
+
+/** What a key does while the pane holds the keyboard. */
+export type PaneKey =
+  | 'next'
+  | 'previous'
+  | 'first'
+  | 'last'
+  | 'agents'
+  | 'tasks'
+  | 'files'
+  | 'help'
+  | 'close-help'
+  | 'stay'
+
+/**
+ * A key the pane takes, else undefined (the engine's: arrows, Enter, Esc,
+ * or a letter, which goes to the prompt). While the card shows, ?, Esc and
+ * q close it and any other typed character is held (`stay`), so a stray
+ * letter neither moves nor leaves for the prompt.
+ */
+export function paneKey(
+  key: string,
+  mods: { ctrl?: boolean; meta?: boolean },
+  isHelp: boolean,
+): PaneKey | undefined {
+  if (mods.ctrl === true || mods.meta === true) return undefined
+  if (isHelp) {
+    if (key === '?' || key === 'escape' || key === 'q') return 'close-help'
+    return [...key].length === 1 ? 'stay' : undefined
+  }
+  switch (key) {
+    case 'j':
+      return 'next'
+    case 'k':
+      return 'previous'
+    case 'g':
+      return 'first'
+    case 'G':
+      return 'last'
+    case 'a':
+      return 'agents'
+    case 't':
+      return 'tasks'
+    case 'f':
+      return 'files'
+    case '?':
+      return 'help'
+    default:
+      return undefined
+  }
+}
+
+/** The key card: the keys (the toggle key as configured), then what Enter
+ * does on each kind of row. */
+export const helpKeys = (toggleKey: string): readonly (readonly [string, string])[] => [
+  ['ctrl+x tab', 'into the sidebar'],
+  ['esc', 'back to the prompt'],
+  ['j k  ↓ ↑', 'next / previous row'],
+  ['g G', 'first / last row'],
+  ['a t f', 'agents · tasks · files'],
+  ['enter', 'open the row'],
+  ['pgup pgdn', 'scroll'],
+  ['ctrl+x ← →', 'wider / narrower'],
+  [toggleKey, 'hide / show the sidebar'],
+  ['?', 'this card (esc, q)'],
+]
+
+export const HELP_ROWS: readonly (readonly [string, string])[] = [
+  ['agent', 'details, View transcript'],
+  ['task', 'its description'],
+  ['file', '@path into the prompt'],
+  ['compact', 'compacts (at 80%)'],
+]
 
 // ---------------------------------------------------------------- agents
 
@@ -83,6 +191,41 @@ export function agentCounts(rows: readonly AgentRow[]): AgentCounts {
   return counts
 }
 
+/** How an `agent.report` ends a run, in the list's words. */
+export const REPORTED: Record<'completed' | 'failed' | 'stopped', AgentStatus> = {
+  completed: 'completed',
+  failed: 'failed',
+  stopped: 'killed',
+}
+
+/**
+ * The agents to draw: the engine's list, then the ones it has dropped since
+ * (it keeps a finished subagent only a while), as they last were, finished
+ * by their report, else as completed. At most `keep` rows, the oldest
+ * finished ones going first.
+ */
+export function mergeAgents(
+  old: readonly AgentRow[],
+  rows: readonly AgentRow[],
+  ended: ReadonlyMap<string, AgentStatus>,
+  keep = 100,
+): AgentRow[] {
+  const ids = new Set(rows.map(row => row.id))
+  const gone = old
+    .filter(row => !ids.has(row.id))
+    .map(row => (isActive(row.status) ? { ...row, status: ended.get(row.id) ?? 'completed' } : row))
+  const all = [...rows, ...gone]
+  if (all.length <= keep) return all
+  const drop = new Set(
+    all
+      .filter(row => !isActive(row.status))
+      .sort((a, b) => a.startTime - b.startTime)
+      .slice(0, all.length - keep)
+      .map(row => row.id),
+  )
+  return all.filter(row => !drop.has(row.id))
+}
+
 // ----------------------------------------------------------------- tasks
 
 const STATUSES: ReadonlySet<string> = new Set(['pending', 'in_progress', 'completed'])
@@ -107,6 +250,9 @@ export function parseTask(text: string): TaskRow | null {
     status: status as TaskStatus,
     ...(typeof task.activeForm === 'string' && task.activeForm !== ''
       ? { activeForm: task.activeForm }
+      : {}),
+    ...(typeof task.description === 'string' && task.description !== ''
+      ? { description: task.description }
       : {}),
     blockedBy,
   }
@@ -242,6 +388,37 @@ export function gitMarks(git: GitState): string {
   return marks.join(' ')
 }
 
+// ---------------------------------------------------------------- gauges
+
+/**
+ * What `$.session.usage()` and `session.measure` say, as the pane draws it.
+ * The context is of `compactWindow` (the auto-compact window, which the
+ * status line counts against) when known, else of the model's window.
+ */
+export function toGauges(
+  u: {
+    context: { percent?: number; tokens?: number; window: number }
+    rateLimits: readonly { kind: string; percentUsed: number; resetsAt?: string }[]
+    cost?: { usd: number }
+  },
+  compactWindow?: number,
+): Gauges {
+  const window = compactWindow !== undefined && compactWindow > 0 ? compactWindow : u.context.window
+  const t = u.context.tokens
+  const context = t !== undefined && window > 0 ? (t / window) * 100 : u.context.percent
+  return {
+    ...(context !== undefined ? { context } : {}),
+    ...(t !== undefined ? { tokens: t } : {}),
+    window,
+    limits: u.rateLimits.map(l => ({
+      kind: l.kind,
+      percent: l.percentUsed,
+      ...(l.resetsAt !== undefined ? { resetsAt: l.resetsAt } : {}),
+    })),
+    ...(u.cost !== undefined ? { cost: u.cost.usd } : {}),
+  }
+}
+
 // ------------------------------------------------------------ formatting
 
 /** 42s, 3m, 1h05m, 2d4h. */
@@ -264,11 +441,11 @@ export function stopwatch(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
 }
 
-/** 950, 12k, 1.2M. */
+/** 950, 12k, 1.2M, 1M. */
 export function tokens(n: number): string {
   if (n < 1000) return String(n)
-  if (n < 1_000_000) return `${Math.round(n / 1000)}k`
-  return `${(n / 1_000_000).toFixed(1)}M`
+  if (n < 999_500) return `${Math.round(n / 1000)}k`
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
 }
 
 export const usd = (n: number): string => `$${n < 10 ? n.toFixed(2) : n.toFixed(1)}`

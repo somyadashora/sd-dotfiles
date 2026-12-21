@@ -1,16 +1,32 @@
 // sd-sidebar: a pane beside (or, on the main screen, above) the
 // conversation with what the status line has no room for: the agent tree,
 // the task list, context and plan limits, git, the files touched. Toggled
-// by a chord (ctrl+x s) or /side. Also: replies kept to a readable width,
-// a one-row status line while the pane is open, and a band when the context
-// or the 5-hour limit passes 80%.
+// by a chord (ctrl+x s) or /side; ctrl+x tab gives it the keyboard, where
+// j/k, g/G and a/t/f move and ? shows the keys. Also: replies kept to a
+// readable width, a one-row status line while the pane is open, and a band
+// when the context or the 5-hour limit passes 80%.
 
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { AgentRow, Gauges, GitState, Header, TaskList, TaskRow, Touched, Turn } from '../types'
+import type {
+  AgentRow,
+  AgentStatus,
+  Gauges,
+  GitState,
+  Header,
+  TaskList,
+  TaskRow,
+  Touched,
+  Turn,
+} from '../types'
 import {
+  ART,
+  ART_COLORS,
+  helpKeys,
+  HELP_ROWS,
   MARK,
+  REPORTED,
   agentCounts,
   agentTree,
   ago,
@@ -24,14 +40,17 @@ import {
   level,
   limitLabel,
   listStart,
+  mergeAgents,
   modelName,
   needsFullWidth,
+  paneKey,
   parseGitStatus,
   parseNumstat,
   parseTask,
   relPath,
   stopwatch,
   taskProgress,
+  toGauges,
   tokens,
   untilReset,
   usd,
@@ -72,6 +91,7 @@ const files = atom({ plugin: 'sd-sidebar', key: 'files' } as const, [] as Touche
 const turn = atom({ plugin: 'sd-sidebar', key: 'turn' } as const, {} as Turn, {
   shape: 'turn-1',
 })
+const help = atom({ plugin: 'sd-sidebar', key: 'help' } as const, false)
 const tick = atom({ plugin: 'sd-sidebar', key: 'tick' } as const, 0)
 const hiddenAt = atom({ plugin: 'sd-sidebar', key: 'hiddenAt' } as const, 0)
 
@@ -89,33 +109,22 @@ const live = {
   ticks: 0,
   lastCost: undefined as number | undefined,
   timer: undefined as Timer | undefined,
+  /** The auto-compact window, when the session says (the status line's 100%). */
+  compactWindow: undefined as number | undefined,
+  /** The rows j/k, g/G walk, in the order drawn, and where each section starts. */
+  ring: [] as string[],
+  sections: {} as Partial<Record<'agents' | 'tasks' | 'files', string>>,
 }
 const dirty = { agents: true, tasks: true, git: true }
 const warned = { context: 0, limit: 0 }
 const taskCache = new Map<string, { mtime: number; task: TaskRow | null }>()
+/** How each reported agent's run ended: the engine drops finished ones from its list. */
+const ended = new Map<string, AgentStatus>()
 
 /** The person's choices (userConfig), set as the module registers. */
 const config = { toggleKey: 'ctrl+x s', proseWidth: 110, autoOpen: true, dockWidth: 44 }
 
 // ------------------------------------------------------------ readers
-
-function toGauges(u: {
-  context: { percent?: number; tokens?: number; window: number }
-  rateLimits: readonly { kind: string; percentUsed: number; resetsAt?: string }[]
-  cost?: { usd: number }
-}): Gauges {
-  return {
-    ...(u.context.percent !== undefined ? { context: u.context.percent } : {}),
-    ...(u.context.tokens !== undefined ? { tokens: u.context.tokens } : {}),
-    window: u.context.window,
-    limits: u.rateLimits.map(l => ({
-      kind: l.kind,
-      percent: l.percentUsed,
-      ...(l.resetsAt !== undefined ? { resetsAt: l.resetsAt } : {}),
-    })),
-    ...(u.cost !== undefined ? { cost: u.cost.usd } : {}),
-  }
-}
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
@@ -139,7 +148,21 @@ async function refreshAgents($: $): Promise<void> {
     ...(a.model !== undefined ? { model: a.model } : {}),
   }))
   live.hasActiveAgents = rows.some(row => isActive(row.status))
-  await update($, agents, old => (same(old, rows) ? old : rows))
+  await update($, agents, old => {
+    const next = mergeAgents(old, rows, ended)
+    return same(old, next) ? old : next
+  })
+}
+
+/** The auto-compact window, which the status line's percentage is of. */
+async function readCompactWindow($: $): Promise<void> {
+  try {
+    const u = await $.session.usage({ breakdown: 'summary' })
+    const raw = u.context.breakdown?.rawMaxTokens
+    live.compactWindow = raw !== undefined && raw > 0 ? raw : undefined
+  } catch {
+    live.compactWindow = undefined
+  }
 }
 
 async function taskDir($: $): Promise<string | undefined> {
@@ -270,6 +293,7 @@ async function openPane($: $, isAsked: boolean): Promise<string | undefined> {
   live.isShown = true
   dirty.agents = dirty.tasks = dirty.git = true
   await update($, isOpen, () => true)
+  await update($, help, () => false)
   if (isAsked) await $.store.set('open', true)
   void onTick($).catch(() => undefined)
   return undefined
@@ -291,6 +315,23 @@ async function toggle($: $, how: 'open' | 'close' | 'toggle'): Promise<string> {
   }
   const reason = await openPane($, true)
   return reason === undefined ? 'Sidebar open.' : `Sidebar not placed: ${reason}`
+}
+
+/**
+ * Moves the pane's focus ring to the first or last row, or to the first
+ * row of a section; false when there is no such row.
+ */
+async function jump($: $, to: 'first' | 'last' | 'agents' | 'tasks' | 'files'): Promise<boolean> {
+  const key = to === 'first' ? live.ring[0] : to === 'last' ? live.ring.at(-1) : live.sections[to]
+  if (key === undefined) return false
+  await $.ui.focus({ requestId: PANE, key })
+  return true
+}
+
+const EMPTY = {
+  agents: 'No agents this session',
+  tasks: 'No task list',
+  files: 'No files edited yet',
 }
 
 async function compact($: $): Promise<void> {
@@ -320,8 +361,9 @@ export const register: Register = (on, options) => {
       immediate: true,
     })
     const [model, usage] = await Promise.all([$.session.model(), $.session.usage()])
+    await readCompactWindow($)
     await update($, header, h => ({ ...h, model, startedAt: usage.startedAt }))
-    await update($, gauges, () => toGauges(usage))
+    await update($, gauges, () => toGauges(usage, live.compactWindow))
     live.lastCost = usage.cost?.usd
     live.timer?.cancel()
     live.timer = $.clock.every(1000, () => void onTick($).catch(() => undefined))
@@ -334,6 +376,7 @@ export const register: Register = (on, options) => {
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear') {
       taskCache.clear()
+      ended.clear()
       await update($, agents, () => [])
       await update($, tasks, () => ({ tasks: [] }))
       await update($, files, () => [])
@@ -356,9 +399,10 @@ export const register: Register = (on, options) => {
   }).catch((_$, e, next) => next(e))
 
   on('session.measure', async ($, e, next) => {
-    await update($, gauges, () => toGauges(e))
+    const measured = toGauges(e, live.compactWindow)
+    await update($, gauges, () => measured)
     live.lastCost = e.cost?.usd
-    const context = e.context.percent ?? 0
+    const context = measured.context ?? 0
     const limit = e.rateLimits.find(l => l.kind === 'five_hour')?.percentUsed ?? 0
     if (context >= 80 && warned.context < 80) {
       $.ui.toast(`Context ${Math.round(context)}% full: Compact now in the sidebar, or /compact`)
@@ -392,9 +436,15 @@ export const register: Register = (on, options) => {
       return next(e)
     }
     live.isTurnRunning = false
-    const [usage, model] = await Promise.all([$.session.usage(), $.session.model()])
+    const [usage, model, hd] = await Promise.all([
+      $.session.usage(),
+      $.session.model(),
+      read($, header),
+    ])
+    // Another model may compact at another size.
+    if (hd.model !== model) await readCompactWindow($)
     live.lastCost = usage.cost?.usd
-    await update($, gauges, () => toGauges(usage))
+    await update($, gauges, () => toGauges(usage, live.compactWindow))
     await update($, header, h => (h.model === model ? h : { ...h, model }))
     await update($, turn, t => ({
       lastMs: e.durationMs,
@@ -419,6 +469,7 @@ export const register: Register = (on, options) => {
   }).catch((_$, e, next) => next(e))
 
   on('agent.report', (_$, e, next) => {
+    ended.set(e.agentId, REPORTED[e.status])
     dirty.agents = true
     return next(e)
   }).catch((_$, e, next) => next(e))
@@ -435,6 +486,7 @@ export const register: Register = (on, options) => {
         subject,
         status: 'pending',
         ...(e.activeForm !== undefined ? { activeForm: e.activeForm } : {}),
+        ...(e.description !== '' ? { description: e.description } : {}),
         blockedBy: [],
       }
       await update($, tasks, list => {
@@ -466,6 +518,7 @@ export const register: Register = (on, options) => {
                       ...(status !== undefined ? { status } : {}),
                       ...(e.subject !== undefined ? { subject: e.subject } : {}),
                       ...(e.activeForm !== undefined ? { activeForm: e.activeForm } : {}),
+                      ...(e.description !== undefined ? { description: e.description } : {}),
                     },
               ),
       }))
@@ -513,6 +566,37 @@ export const register: Register = (on, options) => {
     return {}
   })
 
+  // While the pane holds the keyboard: j/k walk the rows as the arrows do,
+  // g/G and a/t/f jump, ? shows the key card. Any other key is the engine's
+  // (a letter leaves for the prompt).
+  on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    const mods = { ctrl: e.ctrl === true, meta: e.meta === true }
+    const what = paneKey(e.key, mods, await read($, help))
+    switch (what) {
+      case undefined:
+        return next(e)
+      case 'next':
+        return next({ ...e, action: 'pane:scrollDown' })
+      case 'previous':
+        return next({ ...e, action: 'pane:scrollUp' })
+      case 'help':
+        await update($, help, () => true)
+        return {}
+      case 'close-help':
+        await update($, help, () => false)
+        return {}
+      case 'stay':
+        return {}
+      case 'first':
+      case 'last':
+        if (await jump($, what)) return {}
+        return next({ ...e, action: what === 'first' ? 'pane:top' : 'pane:bottom' })
+      default:
+        if (!(await jump($, what))) $.ui.toast(EMPTY[what])
+        return {}
+    }
+  })
+
   on('command.run', { command: 'side' }, async ($, e) => {
     const word = e.args.trim().toLowerCase()
     const how = word === 'open' || word === 'close' ? word : 'toggle'
@@ -528,7 +612,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
-    const [hd, rows, open, list, g, gs, touched, tr] = await Promise.all([
+    const [hd, rows, open, list, g, gs, touched, tr, isHelp] = await Promise.all([
       read($, header),
       read($, agents),
       read($, expanded),
@@ -537,12 +621,30 @@ export const register: Register = (on, options) => {
       read($, git),
       read($, files),
       read($, turn),
+      read($, help),
     ])
     await read($, tick)
     const [now, cwd, home] = await Promise.all([$.clock.now(), $.session.cwd(), $.env.get('HOME')])
     const width = Math.max(12, e.props.bodyColumns)
     const isNarrow = width < 30
     const isInline = e.props.placement === 'inline'
+    const openIds = new Set(open)
+    const toggleOpen = (id: string) =>
+      update($, expanded, ids => (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]))
+    // The keys of the rows drawn, in order, for j/k, g/G and a/t/f.
+    const ring = { top: [] as string[], agents: [] as string[], tasks: [] as string[] }
+    const fileKeys: string[] = []
+
+    // "SD", coloured top to bottom like the dashboard's art.
+    const art = !isNarrow && !isInline && (
+      <Box flexDirection="column">
+        {ART.map((line, i) => (
+          <Text color={ART_COLORS[i]} wrap="truncate">
+            {line}
+          </Text>
+        ))}
+      </Box>
+    )
 
     const heading = (title: string, extra?: string) => (
       <Text>
@@ -596,7 +698,7 @@ export const register: Register = (on, options) => {
     // Context, plan limits and cost, as bars.
     const gaugeRows = (w: number) => {
       if (g === null) return null
-      const barWidth = Math.max(4, Math.min(20, w - 16))
+      const barWidth = Math.max(4, Math.min(20, w - 20))
       const context = g.context
       if (isNarrow) {
         const five = g.limits.find(l => l.kind === 'five_hour')
@@ -609,13 +711,19 @@ export const register: Register = (on, options) => {
           </Text>
         )
       }
+      if ((context ?? 0) >= 80) ring.top.push('compact')
       return (
         <Box flexDirection="column">
           <Text wrap="truncate">
             <Text dimColor>{'ctx   '}</Text>
             <Text color={level(context ?? 0)}>{bar(context ?? 0, barWidth)}</Text>
             <Text> {context !== undefined ? `${Math.round(context)}%` : '-'}</Text>
-            {g.tokens !== undefined && <Text dimColor> {tokens(g.tokens)}</Text>}
+            {g.tokens !== undefined && (
+              <Text dimColor>
+                {' '}
+                {tokens(g.tokens)}/{tokens(g.window)}
+              </Text>
+            )}
           </Text>
           {g.limits.map(l => {
             const left = untilReset(l.resetsAt, now)
@@ -671,7 +779,10 @@ export const register: Register = (on, options) => {
         )
       }
       const { lines, hidden } = agentTree(rows)
-      const openIds = new Set(open)
+      for (const { row } of lines) {
+        ring.agents.push(`agent-${row.id}`)
+        if (openIds.has(row.id)) ring.agents.push(`view-${row.id}`)
+      }
       return (
         <Box flexDirection="column">
           {heading('AGENTS', summary)}
@@ -699,15 +810,7 @@ export const register: Register = (on, options) => {
                 : ''
             return (
               <Box flexDirection="column">
-                <Button
-                  key={`agent-${row.id}`}
-                  plain
-                  onPress={() =>
-                    update($, expanded, ids =>
-                      ids.includes(row.id) ? ids.filter(id => id !== row.id) : [...ids, row.id],
-                    )
-                  }
-                >
+                <Button key={`agent-${row.id}`} plain onPress={() => toggleOpen(row.id)}>
                   <Text wrap="truncate">
                     <Text dimColor>{indent}</Text>
                     <Text color={color}>{MARK[row.status]} </Text>
@@ -788,6 +891,8 @@ export const register: Register = (on, options) => {
           </Text>
           {skip > 0 && <Text dimColor>✓ {skip} done</Text>}
           {current.slice(skip).map(task => {
+            ring.tasks.push(`task-${task.id}`)
+            const isOpenTask = openIds.has(`task:${task.id}`)
             const after = task.status === 'pending' ? waitsOn(task, current) : []
             const mark =
               task.status === 'completed' ? '✓' : task.status === 'in_progress' ? '◐' : '○'
@@ -802,14 +907,29 @@ export const register: Register = (on, options) => {
                 ? task.activeForm
                 : task.subject
             return (
-              <Text wrap="truncate">
-                <Text color={color}>{mark} </Text>
-                <Text dimColor>#{task.id} </Text>
-                <Text dimColor={task.status === 'completed'} bold={task.status === 'in_progress'}>
-                  {words}
-                </Text>
-                {after.length > 0 && <Text dimColor> after #{after.join(' #')}</Text>}
-              </Text>
+              <Box flexDirection="column">
+                <Button key={`task-${task.id}`} plain onPress={() => toggleOpen(`task:${task.id}`)}>
+                  <Text wrap="truncate">
+                    <Text color={color}>{mark} </Text>
+                    <Text dimColor>#{task.id} </Text>
+                    <Text
+                      dimColor={task.status === 'completed'}
+                      bold={task.status === 'in_progress'}
+                    >
+                      {words}
+                    </Text>
+                    {after.length > 0 && <Text dimColor> after #{after.join(' #')}</Text>}
+                  </Text>
+                </Button>
+                {isOpenTask && (
+                  <Box flexDirection="column" paddingLeft={2}>
+                    {words !== task.subject && <Text wrap="wrap">{task.subject}</Text>}
+                    <Text dimColor={task.description === undefined} wrap="wrap">
+                      {task.description ?? 'No description.'}
+                    </Text>
+                  </Box>
+                )}
+              </Box>
             )
           })}
         </Box>
@@ -845,6 +965,7 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column">
           {heading('FILES', String(touched.length))}
           {shown.map(file => {
+            fileKeys.push(`file-${file.path}`)
             const rel = relPath(file.path, cwd, home)
             const count = file.edits > 1 ? ` ×${file.edits}` : ''
             return (
@@ -864,15 +985,71 @@ export const register: Register = (on, options) => {
       )
     }
 
-    const hint = !isNarrow && (
-      <Text dimColor wrap="truncate">
-        {toggleKey} hides · enter on a row
-      </Text>
+    // The key card's button, then what to press next: how to get in, or,
+    // once in, how to move.
+    const helpButton = (words: string) => (
+      <Button key="help" plain onPress={() => update($, help, shown => !shown)}>
+        <Text color="suggestion">?</Text>
+        <Text dimColor> {words}</Text>
+      </Button>
     )
+    const hint = !isNarrow && (
+      <Box flexDirection="row">
+        {helpButton('keys')}
+        <Text dimColor wrap="truncate">
+          {e.props.isFocused
+            ? ' · j k move · enter open · esc back'
+            : ` · ctrl+x tab focus · ${toggleKey} hide`}
+        </Text>
+      </Box>
+    )
+
+    // The rows drawn, for the key hook: call once the tree is built.
+    const publish = () => {
+      live.ring = [...ring.top, ...ring.agents, ...ring.tasks, ...fileKeys]
+      live.sections = {
+        ...(ring.agents[0] !== undefined ? { agents: ring.agents[0] } : {}),
+        ...(ring.tasks[0] !== undefined ? { tasks: ring.tasks[0] } : {}),
+        ...(fileKeys[0] !== undefined ? { files: fileKeys[0] } : {}),
+      }
+    }
+
+    // The key card, in place of the sections until ?, q or esc.
+    if (isHelp) {
+      publish()
+      const keys = helpKeys(toggleKey)
+      const pad = Math.min(14, Math.max(...keys.map(([k]) => [...k].length)) + 2)
+      const line = ([k, words]: readonly [string, string], color: 'suggestion' | 'permission') => (
+        <Text wrap="truncate">
+          <Text color={color}>{k.padEnd(pad)}</Text>
+          <Text>{words}</Text>
+        </Text>
+      )
+      return (
+        <Box flexDirection="column" gap={1}>
+          {art}
+          <Box flexDirection="column">
+            {heading('KEYS', 'in the sidebar')}
+            {keys.map(k => line(k, 'suggestion'))}
+          </Box>
+          <Box flexDirection="column">
+            {heading('ENTER', 'on a row')}
+            {HELP_ROWS.map(k => line(k, 'permission'))}
+          </Box>
+          <Box flexDirection="row">
+            {helpButton('close')}
+            <Text dimColor wrap="truncate">
+              {' '}
+              (q, esc)
+            </Text>
+          </Box>
+        </Box>
+      )
+    }
 
     if (isInline && width >= 90) {
       const col = Math.floor((width - 4) / 3)
-      return (
+      const tree = (
         <Box flexDirection="row" gap={2}>
           <Box flexDirection="column" width={col}>
             {headerRows(col)}
@@ -888,10 +1065,13 @@ export const register: Register = (on, options) => {
           </Box>
         </Box>
       )
+      publish()
+      return tree
     }
 
-    return (
+    const tree = (
       <Box flexDirection="column" gap={isNarrow ? 0 : 1}>
+        {art}
         <Box flexDirection="column">
           {headerRows(width)}
           {gaugeRows(width)}
@@ -903,6 +1083,8 @@ export const register: Register = (on, options) => {
         {hint}
       </Box>
     )
+    publish()
+    return tree
   })
 
   // A row above the prompt once the context or the 5-hour limit passes 80%,

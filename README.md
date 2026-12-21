@@ -426,9 +426,15 @@ conversation with what the status line has no room for. `ctrl+x s` (or
 `/side`) shows and hides it, and it remembers which you chose.
 
 ```
+███████╗██████╗
+██╔════╝██╔══██╗
+███████╗██║  ██║
+╚════██║██║  ██║
+███████║██████╔╝
+╚══════╝╚═════╝
 Opus 5.5 · high  ◐ 1:12
 $0.18 this turn
-ctx   ████████░░░░░░░░░░░░ 42% 84k
+ctx   ████████░░░░░░░░░░░░ 42% 84k/200k
 5h    ███████████████░░░░░ 75% ⟳1h29m
 7d    ██░░░░░░░░░░░░░░░░░░ 12%
 cost  $1.25
@@ -448,13 +454,17 @@ TASKS 1/3
 FILES 2
 src/cache.ts ×3
 ~/notes.md
+? keys · ctrl+x tab focus · ctrl+x s hide
 ```
 
 - **Agents** as a tree, subagents under the agent that started them, with
   what each is doing now. Enter (or a click) on one shows its description,
-  model, tokens and a button to open its transcript.
+  model, tokens and a button to open its transcript. Finished ones stay
+  listed for the whole session.
 - **Tasks**: the list Claude keeps with its task tools, as it is worked on.
-- **Gauges**: context, the 5-hour and 7-day limits (with the time to reset
+  Enter on one shows its description.
+- **Gauges**: context (of the window Claude Code compacts at, as the status
+  line counts it), the 5-hour and 7-day limits (with the time to reset
   past 70%), the session's cost and this turn's time and cost.
 - **Git** in the prompt's marks, and the **files** edited this session:
   Enter on one puts `@path` in the prompt.
@@ -463,6 +473,13 @@ src/cache.ts ×3
 - **Replies are kept to 110 columns** on a wide terminal, which is easier
   to read. A reply with a code block or table wider than that keeps the
   full width, so neither wraps.
+
+**Keys.** `ctrl+x tab` moves into the sidebar and Esc back to the prompt.
+In it, `j` / `k` (or ↓ / ↑) walk the rows, `g` / `G` go to the first and
+last, `a`, `t` and `f` jump to the agents, tasks and files, Enter opens a
+row, PgUp / PgDn scroll and `ctrl+x ←` / `→` make it wider or narrower. `?`
+shows them all on a card (Esc or `q` closes it), and the line at the bottom
+says what to press next.
 
 In fullscreen it docks on the right; with `CLAUDE_CODE_NO_FLICKER=0` it sits
 above the prompt, in three columns. `install.sh` adds the mod to

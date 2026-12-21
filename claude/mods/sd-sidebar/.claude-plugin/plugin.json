@@ -1,6 +1,6 @@
 {
   "name": "sd-sidebar",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A sidebar beside the conversation: agent tree, task list, context and plan limits, git, files touched. Replies kept to a readable width.",
   "types": "./types/index.d.ts",
   "userConfig": {

@@ -2,20 +2,26 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AgentRow, TaskRow } from '../types'
 import {
+  ART,
+  ART_COLORS,
   agentCounts,
   agentTree,
   ago,
   currentTasks,
   cutLeft,
   gitMarks,
+  helpKeys,
   listStart,
+  mergeAgents,
   modelName,
   needsFullWidth,
+  paneKey,
   parseGitStatus,
   parseNumstat,
   parseTask,
   relPath,
   stopwatch,
+  toGauges,
   tokens,
   waitsOn,
 } from '../hooks/model'
@@ -75,6 +81,69 @@ test('the agent tree keeps the latest finished ones', async () => {
   })
 })
 
+test('agents the engine drops stay, finished as their report said', async () => {
+  const seen = [agent('a', 'running', 1), agent('b', 'running', 2), agent('c', 'completed', 3)]
+  // b and c dropped from the list, a still there; b's report said failed.
+  const merged = mergeAgents(seen, [agent('a', 'running', 1)], new Map([['b', 'failed']]))
+  expect(merged.map(r => `${r.id}:${r.status}`)).toEqual(['a:running', 'b:failed', 'c:completed'])
+  // A dropped one with no report counts as completed.
+  expect(mergeAgents([agent('x', 'running', 1)], [], new Map())[0]?.status).toBe('completed')
+  // Past the cap the oldest finished ones go first, never a working one.
+  const many = [1, 2, 3, 4].map(n => agent(`d${n}`, 'completed', n))
+  const kept = mergeAgents(many, [agent('w', 'running', 0)], new Map(), 3)
+  expect(kept.map(r => r.id)).toEqual(['w', 'd3', 'd4'])
+})
+
+test('the sidebar takes its own keys and leaves the rest to the engine', async () => {
+  expect(paneKey('j', {}, false)).toBe('next')
+  expect(paneKey('k', {}, false)).toBe('previous')
+  expect(paneKey('g', {}, false)).toBe('first')
+  expect(paneKey('G', {}, false)).toBe('last')
+  expect([paneKey('a', {}, false), paneKey('t', {}, false), paneKey('f', {}, false)]).toEqual([
+    'agents',
+    'tasks',
+    'files',
+  ])
+  expect(paneKey('?', {}, false)).toBe('help')
+  // Esc, Enter, a modified key, a letter it does not use: the engine's.
+  expect(paneKey('escape', {}, false)).toBeUndefined()
+  expect(paneKey('return', {}, false)).toBeUndefined()
+  expect(paneKey('j', { ctrl: true }, false)).toBeUndefined()
+  expect(paneKey('z', {}, false)).toBeUndefined()
+  // With the card up: ?, q and Esc close it, and nothing moves.
+  expect([paneKey('?', {}, true), paneKey('q', {}, true), paneKey('escape', {}, true)]).toEqual([
+    'close-help',
+    'close-help',
+    'close-help',
+  ])
+  expect(paneKey('j', {}, true)).toBe('stay')
+  expect(paneKey('down', {}, true)).toBeUndefined()
+})
+
+test('the key card names the toggle key as configured', () => {
+  expect(helpKeys('ctrl+x e')).toContainEqual(['ctrl+x e', 'hide / show the sidebar'])
+  expect(helpKeys('ctrl+x e').map(([k]) => k)).not.toContain('ctrl+x s')
+})
+
+test('the context is of the auto-compact window when the session says', async () => {
+  const usage = {
+    context: { percent: 13, tokens: 132_000, window: 1_000_000 },
+    rateLimits: [],
+  }
+  const compact = toGauges(usage, 400_000)
+  expect(compact.context).toBe(33)
+  expect(compact.window).toBe(400_000)
+  expect(Math.round(toGauges(usage).context ?? 0)).toBe(13)
+  expect(toGauges(usage).window).toBe(1_000_000)
+  // Before the first reply there are no tokens: no figure at all.
+  expect(toGauges({ context: { window: 1_000_000 }, rateLimits: [] }).context).toBeUndefined()
+})
+
+test('the SD art is six rows of one width, a colour each', async () => {
+  expect(ART.length).toBe(ART_COLORS.length)
+  expect(new Set(ART.map(line => [...line].length)).size).toBe(1)
+})
+
 test('a task file parses, anything else does not', async () => {
   expect(
     parseTask(
@@ -82,6 +151,7 @@ test('a task file parses, anything else does not', async () => {
         id: '3',
         subject: 'Write it',
         activeForm: 'Writing it',
+        description: 'The whole of it',
         status: 'in_progress',
         blockedBy: ['1'],
       }),
@@ -91,6 +161,7 @@ test('a task file parses, anything else does not', async () => {
     subject: 'Write it',
     status: 'in_progress',
     activeForm: 'Writing it',
+    description: 'The whole of it',
     blockedBy: ['1'],
   })
   expect(parseTask('{"id":"4","status":"deleted"}')).toBeNull()
@@ -189,6 +260,8 @@ test('formatters', async () => {
   expect(tokens(950)).toBe('950')
   expect(tokens(12_400)).toBe('12k')
   expect(tokens(1_250_000)).toBe('1.3M')
+  expect(tokens(1_000_000)).toBe('1M')
+  expect(tokens(999_700)).toBe('1M')
   expect(cutLeft('claude/mods/sd-sidebar/hooks/register.tsx', 16)).toBe('…ks/register.tsx')
   expect(relPath('/repo/src/a.ts', '/repo')).toBe('src/a.ts')
   expect(relPath('/home/me/notes.md', '/repo', '/home/me')).toBe('~/notes.md')

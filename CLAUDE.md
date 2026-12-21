@@ -2070,6 +2070,9 @@ from its bundled `plugin-authoring` skill and checked against a real
 session in tmux). It draws a pane, `SD`, beside the conversation with what
 the status line has no room for:
 
+- **Art**: `SD` in six rows of block letters (`ART`), one theme colour a
+  row (`ART_COLORS`: autoAccept, claude, permission, suggestion, remember,
+  planMode), so it follows `/theme`. Left out under 30 columns and inline.
 - **Header**: model (`Opus 5.5`), effort, the session's state (`◐` and this
   turn's stopwatch while busy, `■` and what it waits for, `○ idle`), then
   this turn's cost, else the last turn's time and cost, else the session's
@@ -2077,17 +2080,29 @@ the status line has no room for:
 - **Gauges**: context, the 5-hour and 7-day limits as bars coloured by
   level (60% warning, 80% error), the reset countdown past 70%, the session's
   cost, and a **Compact now** button at 80% context (`$.session.compact()`).
+  Context is of the **auto-compact window**, as the status line's
+  `used_percentage` is: `$.session.usage()`'s `context.percent` is of the
+  model's whole window, which read 13% beside the status line's 33%. So the
+  mod asks `usage({ breakdown: 'summary' })` (a local estimate, no request)
+  at start and when the model changes, and divides by its
+  `breakdown.rawMaxTokens` (`toGauges`); the line reads `42% 84k/200k`.
+  Checked: with `CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000` both said 4%.
 - **Agents**: `$.agent.list()` as a tree (`parentId`), the working ones first
   and oldest first, five finished ones newest first and "+N earlier". A
   working agent's current step (its `label`) is a dim `│` line under it.
   Enter or a click opens a row: description, model, tokens, age and a **View
-  transcript** button (`$.ui.view({ agentId })`).
+  transcript** button (`$.ui.view({ agentId })`). `agent.list()` keeps a
+  finished subagent only until the engine drops its task, which left "No
+  agents yet." after every turn, so the mod keeps each row it has seen
+  (`mergeAgents`, 100 at most, the oldest finished go first); one dropped
+  while still marked active takes the status `agent.report` gave it
+  (`completed`, `failed`, `stopped` → killed), else completed.
 - **Tasks**: the list Claude keeps with TaskCreate / TaskUpdate, read from
   `${CLAUDE_CONFIG_DIR:-~/.claude}/tasks/<sessionId>/*.json` (the same files
   sd-side reads, with the same rule for where the current list starts,
   ported as `listStart`) and kept current between reads from the TaskCreate /
   TaskUpdate calls themselves (`tool.call`). Past 8 the finished head folds
-  to one line.
+  to one line. Enter opens a task: its description.
 - **Git** in the prompts' marks (`^1 *2 ?1` …) and `+added -deleted`
   against HEAD, and **files** edited this session (Edit / Write /
   NotebookEdit calls), newest first; Enter on one types `@path ` into the
@@ -2100,6 +2115,22 @@ keeps only its first row (the second is what the sidebar shows); with it
 closed, a band above the prompt says when context or the 5-hour limit passes
 80% (Compact now / Hide, hidden until the next 5% step); and **replies keep
 to 110 columns** on a terminal wider than that.
+
+**Keys in the pane.** `ctrl+x tab` (the engine's `abovePrompt:focus`) or a
+click gives the pane the keyboard, and Esc gives it back. The engine moves
+the focus ring itself with ↓ / ↑ and Tab, presses with Enter, scrolls with
+PgUp / PgDn / Home / End and resizes with `ctrl+x ←` / `→`. A `ui.key` hook
+on `{ component: 'Pane', requestId }` adds `j` / `k`, passed on as the
+engine's own `pane:scrollDown` / `pane:scrollUp` (`next({ ...e, action })`,
+so they move exactly as ↓ / ↑); `g` / `G`, the first and last row
+(`$.ui.focus` on a key the last render left in `live.ring`, else
+`pane:top` / `pane:bottom`); `a` / `t` / `f`, the first row of the agents,
+tasks or files (`live.sections`; a toast when there is none); and `?`, a
+card with every key (`helpKeys(toggleKey)`, then `HELP_ROWS`: what Enter
+does on each kind of row) in place of the sections. While it is up `?`,
+`q` and Esc close it and any other letter is kept. The mapping is the pure
+`paneKey()`. The footer is a `? keys` button and what to press next, which
+follows `e.props.isFocused`.
 
 Options (`userConfig`, shown in `/config` as "Toggle key · sd-sidebar",
 "Reply width", "Sidebar width", "Open at start", and stored under
@@ -2150,6 +2181,14 @@ Facts it rests on, each found the hard way:
 - **`h` is the JSX factory** (a global): a local variable named `h` breaks
   every element in its scope ("h is not a function"). The header's state is
   `hd`.
+- **A letter the pane does not take goes to the prompt**: with the pane
+  focused, a printable key no hook keeps leaves the pane and is typed into
+  the prompt, so a stray Enter after it sends a prompt. A `ui.key` hook
+  that returns `{}` without calling `next` keeps the key, and the pane keeps
+  the keyboard; that is what the card's swallowed letters are.
+- **The test kit cannot raise `ui.key`** and has no `$.state`, so the keys
+  are tested as `paneKey()` and the card through its footer button; the
+  keys themselves were checked in tmux.
 - The engine draws nothing the mod does not ask for: one `$.clock.every`
   (1 s) does all the polling, and only while the pane shows. Agents every
   2 s and tasks every 5 s while an agent works; git (`--no-optional-locks`,
@@ -2158,7 +2197,7 @@ Facts it rests on, each found the hard way:
   15 s otherwise.
 
 **Checks.** `claude plugin validate claude/mods/sd-sidebar` and
-`claude plugin test claude/mods/sd-sidebar` (18 tests: `tests/model.test.ts`
+`claude plugin test claude/mods/sd-sidebar` (28 tests: `tests/model.test.ts`
 for the pure parts in `hooks/model.ts`, `tests/sidebar.test.tsx` mounting the
 pane, band, status line and reply under the test kit's stubbed engine); the
 smoke test runs both where `claude` is installed. Claude Code writes its type

@@ -32,6 +32,7 @@ export type TaskRow = {
   subject: string
   status: TaskStatus
   activeForm?: string
+  description?: string
   blockedBy: string[]
   /** When its file last changed: a pending task's is when it was made. */
   mtime?: number
@@ -52,9 +53,13 @@ export type TaskList = {
 export type Limit = { kind: string; percent: number; resetsAt?: string }
 
 export type Gauges = {
-  /** Context window used, 0-100, when known. */
+  /**
+   * Context used, 0-100, when known: of the auto-compact window, as the
+   * status line counts it, else of the model's whole window.
+   */
   context?: number
   tokens?: number
+  /** The window `context` is of. */
   window: number
   limits: Limit[]
   cost?: number
@@ -97,7 +102,10 @@ declare module 'claude-code' {
       isOpen: boolean
       header: Shaped<Header>
       agents: Shaped<AgentRow[]>
+      /** Open rows: an agent's id, or `task:<id>`. */
       expanded: Shaped<string[]>
+      /** Whether the key card covers the pane. */
+      help: boolean
       tasks: Shaped<TaskList>
       gauges: Shaped<Gauges | null>
       git: Shaped<GitState | null>

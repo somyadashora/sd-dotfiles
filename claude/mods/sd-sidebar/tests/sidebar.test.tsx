@@ -19,6 +19,38 @@ const PANE = {
 
 const TASK_DIR = '/home/me/.claude/tasks/s1'
 
+const AGENTS: object[] = [
+  {
+    id: 'a1',
+    description: 'Find the cache code',
+    type: 'Explore',
+    status: 'running',
+    kind: 'local_agent',
+    taskStatus: 'running',
+    label: 'Reading src/cache.ts',
+    startTime: 1_000_000 - 72_000,
+    cwd: '/repo',
+    tokenCount: 34_000,
+    tokenSamples: [],
+    hasRow: true,
+  },
+  {
+    id: 'a2',
+    parentId: 'a1',
+    description: 'Check the tests',
+    type: 'general-purpose',
+    status: 'completed',
+    kind: 'local_agent',
+    taskStatus: 'completed',
+    label: 'Check the tests',
+    startTime: 1_000_000 - 30_000,
+    cwd: '/repo',
+    tokenCount: 5_000,
+    tokenSamples: [],
+    hasRow: true,
+  },
+]
+
 /** What the engine would answer beneath the mod; `calls` records the asks. */
 function engine(
   on: On,
@@ -27,6 +59,10 @@ function engine(
     taskFiles?: Record<string, object>
     store?: Record<string, unknown>
     toolCall?: (e: { tool: string; subject?: unknown }) => { result: unknown }
+    /** The auto-compact window a breakdown reports. */
+    compactWindow?: number
+    /** The engine's agent list, read at each call; the two below by default. */
+    agents?: { list: object[] }
   } = {},
 ) {
   const calls = { open: 0, close: 0, fill: [] as string[], compact: 0, view: [] as string[] }
@@ -62,10 +98,18 @@ function engine(
     calls.compact += 1
     return { skip: 'test' }
   })
-  on('session.usage', () => ({
+  on('session.usage', (_, e) => ({
     value: {
       startedAt: 1_000_000 - 3_600_000,
-      context: { percent: 42, tokens: 84_000, window: 200_000 },
+      context: {
+        percent: 42,
+        tokens: 84_000,
+        window: 200_000,
+        ...((e as { breakdown?: string }).breakdown !== undefined &&
+        options.compactWindow !== undefined
+          ? { breakdown: { rawMaxTokens: options.compactWindow } as never }
+          : {}),
+      },
       rateLimits: [
         {
           kind: 'five_hour',
@@ -77,39 +121,8 @@ function engine(
       cost: { usd: 1.25 },
     },
   }))
-  on('agent.list', () => ({
-    value: [
-      {
-        id: 'a1',
-        description: 'Find the cache code',
-        type: 'Explore',
-        status: 'running',
-        kind: 'local_agent',
-        taskStatus: 'running',
-        label: 'Reading src/cache.ts',
-        startTime: 1_000_000 - 72_000,
-        cwd: '/repo',
-        tokenCount: 34_000,
-        tokenSamples: [],
-        hasRow: true,
-      },
-      {
-        id: 'a2',
-        parentId: 'a1',
-        description: 'Check the tests',
-        type: 'general-purpose',
-        status: 'completed',
-        kind: 'local_agent',
-        taskStatus: 'completed',
-        label: 'Check the tests',
-        startTime: 1_000_000 - 30_000,
-        cwd: '/repo',
-        tokenCount: 5_000,
-        tokenSamples: [],
-        hasRow: true,
-      },
-    ],
-  }))
+  const agents = options.agents ?? { list: AGENTS }
+  on('agent.list', () => ({ value: agents.list as never }))
   const files = options.taskFiles ?? {}
   on('fs.list', (_, e) => ({
     value:
@@ -383,3 +396,100 @@ test(
     await ui.unmount()
   },
 )
+
+test('the context is of the auto-compact window, as the status line has it', async ($, on) => {
+  const { clock } = engine(on, { compactWindow: 120_000 })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1000)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    // 84k of 120k, not of the model's 200k.
+    expect(await ui.find({ type: 'Text', text: /70%/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /84k\/120k/ })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('the SD art heads the pane, and the footer says how to get in', async ($, on) => {
+  const { clock } = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1000)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: /^███████╗██████╗/ })).toBeDefined()
+    expect(
+      await ui.find({ type: 'Text', text: /ctrl\+x tab focus · ctrl\+x s hide/ }),
+    ).toBeDefined()
+    await ui.unmount()
+    const focused = await $.ui.mount({
+      ...PANE,
+      surface,
+      props: { ...PANE.props, isFocused: true },
+    })
+    expect(
+      await focused.find({ type: 'Text', text: /j k move · enter open · esc back/ }),
+    ).toBeDefined()
+    await focused.unmount()
+  }
+})
+
+test('agents the engine drops stay in the tree, finished', async ($, on) => {
+  const agents = { list: AGENTS }
+  const { clock } = engine(on, { agents })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1000)
+  // The engine lets go of both; a1 was still running when last seen.
+  agents.list = []
+  await clock.advance(2000)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: /No agents yet/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /2 done/ })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'agent-a1' })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('a task row opens to its description', async ($, on) => {
+  const { clock } = engine(on, {
+    taskFiles: {
+      '1.json': {
+        id: '1',
+        subject: 'Write the mod',
+        description: 'Hooks, pane and tests',
+        status: 'pending',
+        blockedBy: [],
+      },
+    },
+  })
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1000)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: /Hooks, pane and tests/ })).toBeUndefined()
+    await ui.press({ key: 'task-1' })
+    expect(await ui.find({ type: 'Text', text: /Hooks, pane and tests/ })).toBeDefined()
+    await ui.press({ key: 'task-1' })
+    await ui.unmount()
+  }
+})
+
+test('? keys shows the key card in place of the sections, and closes it', async ($, on) => {
+  const { clock } = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1000)
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'help' })
+    expect(await ui.find({ type: 'Text', text: /next \/ previous row/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /agents · tasks · files/ })).toBeDefined()
+    // The toggle key as configured, beside what it does.
+    expect(await ui.find({ type: 'Text', text: /^ctrl\+x s +$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /hide \/ show the sidebar/ })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'agent-a1' })).toBeUndefined()
+    await ui.press({ key: 'help' })
+    expect(await ui.find({ type: 'Text', text: /next \/ previous row/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Button', key: 'agent-a1' })).toBeDefined()
+    await ui.unmount()
+  }
+})
