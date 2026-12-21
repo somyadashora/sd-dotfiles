@@ -1,10 +1,14 @@
 # sd-radio's public stations. This file is in the dotfiles repo, so every
-# machine has it, and so is ANYONE: the repo is public on GitHub. Radio
-# streams only. Your own (YouTube Music playlists, anything for one machine)
-# go in ~/.config/sd-radio/stations, which is per machine and never in git.
+# machine has it, and so is ANYONE: the repo is public on GitHub. Nothing
+# personal: radio streams and public playlists, with no share token (YouTube's
+# &si=… links the share to whoever shared it). Your own (private playlists,
+# anything for one machine) go in ~/.config/sd-radio/stations, which is per
+# machine and never in git. A YouTube one needs yt-dlp (--with-radio).
 #
-# One a line: NAME, then spaces or a tab, then URL; # starts a comment. The
-# first one is what `sd-radio play` and an idle play / pause start.
-swiss-jazz   https://stream.srg-ssr.ch/srgssr/rsj/mp3/128
-soma-sonic   https://ice1.somafm.com/sonicuniverse-128-mp3
-soma-groove  https://ice1.somafm.com/groovesalad-128-mp3
+# One a line: NAME, then spaces or a tab, then URL; # starts a comment. A
+# name has no spaces. The first one is what `sd-radio play` and an idle
+# play / pause start.
+swiss-jazz       https://stream.srg-ssr.ch/srgssr/rsj/mp3/128
+soma-sonic       https://ice1.somafm.com/sonicuniverse-128-mp3
+soma-groove      https://ice1.somafm.com/groovesalad-128-mp3
+smooth-jazz-gwj  https://www.youtube.com/playlist?list=PLRcVhl4cKJmrhBalvEzlJ9tvhmrh9Gahq

@@ -375,7 +375,7 @@ It runs [mpv](https://mpv.io) detached, so closing the terminal doesn't stop
 the music, and the sound comes out of the machine that runs it (over ssh,
 the remote one). Stations come from two files, `NAME URL` a line:
 `radio/stations` in this repo, the **public** list every machine gets (the
-repo is public, so radio streams only), and `~/.config/sd-radio/stations`,
+repo is public, so nothing personal: radio streams and public playlists), and `~/.config/sd-radio/stations`,
 each machine's **private** one, never in git, for your own playlists. The
 private ones come after the public ones; one with a public station's name
 replaces it, and a line `-NAME` hides it on that machine. YouTube and YouTube Music links play through

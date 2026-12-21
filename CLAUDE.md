@@ -2412,8 +2412,10 @@ without mpv it prints the platform's install line and exits 1.
 
 **Stations** come from two files, one `NAME URL` a line, `#` comments.
 **Public**: `radio/stations` in the repo — every machine has it, and so
-does anyone, since the repo is public on GitHub, so radio streams only
-(Radio Swiss Jazz, SomaFM's Sonic Universe and Groove Salad). sd-radio
+does anyone, since the repo is public on GitHub, so nothing personal:
+radio streams (Radio Swiss Jazz, SomaFM's Sonic Universe and Groove Salad)
+and a public YouTube playlist, without YouTube's `&si=` share token, which
+ties a link to whoever shared it. sd-radio
 finds it from its own place, `../radio/stations` (following a link to the
 script; `cd … && pwd -P` resolves the tmux and herdr config links it is
 called through), so a pull reaches it and nothing is linked;
