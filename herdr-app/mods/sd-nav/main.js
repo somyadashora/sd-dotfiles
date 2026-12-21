@@ -25,11 +25,23 @@
 // It draws nothing.
 
 import { View, div } from "gpui-kit";
-import { checking, focused, hc, nextCommand, panes, run, setShared, shared, terminals } from "herdr";
+import { checking, commands, focused, hc, nextCommand, panes, run, setShared, shared, terminals } from "herdr";
 
-const DIRECTIONS = { left: "alt+h", down: "alt+j", up: "alt+k", right: "alt+l" };
+// keys.json spelling, as terminal.send_key takes it; hc keys wants alt+h.
+const DIRECTIONS = { left: "alt-h", down: "alt-j", up: "alt-k", right: "alt-l" };
 const NVIM = new Set(["nvim"]);
 const HISTORY = 100;
+
+// Whether this app has terminal.send_key, asked once. It hands the key to the
+// terminal inside the app; hc keys starts a process per press, which on a Mac
+// was about 40 ms of lag on every Alt+hjkl in an nvim pane. run() never
+// throws (a failed command shows the app's own error), so the choice is made
+// by asking, not by catching.
+let sendKey = null;
+function canSendKey() {
+  sendKey ??= commands().some((c) => c.name === "terminal.send_key");
+  return sendKey;
+}
 
 export default class SdNav extends View {
   init(_props, cx) {
@@ -125,7 +137,13 @@ export default class SdNav extends View {
     const target = shown ? shown.address : pane?.terminal;
     const program = shown ? shown.program?.key : pane?.program?.key;
     if (target && NVIM.has(program)) {
-      const r = await hc(["keys", target, chord]);
+      // The target is on screen (the pane's own terminal, or what sd-bar shows
+      // in its place), so it has the view send_key needs.
+      if (canSendKey()) {
+        run("terminal.send_key", { keys: chord, terminal: target });
+        return;
+      }
+      const r = await hc(["keys", target, chord.replace("-", "+")]);
       if (r.code === 0) return;
       // The key could not be delivered: move anyway, so Alt+hjkl never goes dead.
     }

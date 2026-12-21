@@ -903,6 +903,20 @@ toggleterm's terminal-mode maps carry `<A-hjkl>` too (through the same
 `navigate.go`), so Alt isn't dead inside a terminal buffer; copy mode gets the plain (unconditional) bindings, since a
 pane in copy mode is tmux's scrollback rather than nvim's.
 
+**`is_vim` runs only when it must.** It is a `sh` + `ps` + `grep` (20–50 ms
+a press on macOS, felt on every move between nvim splits), so each Alt+hjkl
+first asks tmux's own `#{pane_current_command}` — the program in front, no
+process run: `nvim` / `nvimdiff` gets the key, a shell (`bash zsh sh dash
+ksh csh tcsh fish`) moves the pane, and only anything else (git or Claude
+Code running nvim as the editor, sudo, lazygit) runs `is_vim`, which finds
+an nvim anywhere on the tty. The one case that decides differently: a shell
+**script** running nvim without `exec` reads as a shell, so Alt+hjkl moves
+the tmux pane there, as Rex and the Herdr app (which look only at the front
+program) do. The bindings nest `{ }` blocks and `#{m/r:}`, both tmux 3.0;
+the plain `if-shell "$is_vim"` binds stay above them as what an older tmux
+keeps. Checked by counting `is_vim` runs through an attached client: none
+for a shell or nvim pane, one for a `git` one.
+
 **Status bar**:
 - Primary (always on): session name left, Bangalore time + weather right
 - Secondary (toggle `prefix+S`): CPU load, RAM, disk, SJC time + weather —
@@ -1018,7 +1032,7 @@ key with `herdr pane send-keys <pane> alt+h`; otherwise
 `core/navigate.lua`, which runs `herdr pane focus --direction … --current`
 when `$TMUX` is unset and `$HERDR_PANE_ID` is. Measured end to end in a real
 herdr 0.9.5: ~20 ms from keypress to nvim (the script ~10 ms, each herdr call
-~4 ms) — the same order as tmux's `ps`-based `is_vim`. Facts it rests on, each
+~4 ms) — the same order as tmux's `ps`-based `is_vim` (which tmux now runs only when the program in front is neither nvim nor a shell). Facts it rests on, each
 found the hard way:
 
 - A shell command binding gets `HERDR_BIN_PATH` (the running herdr) and
@@ -1291,8 +1305,13 @@ same after a pull, where the app's `keys.json` links into the checkout.
 **Alt+hjkl** is the fourth implementation of the seamless navigator (tmux's
 `is_vim`, herdr's `herdr-nav`, Rex's Lua binding). **sd-nav** is a mod with
 commands `left/down/up/right`: when the focused pane's program is `nvim`
-(`panes()` → `program.key`) it sends the key to the terminal
-(`hc keys <terminal> alt+h`), else `pane.go`. A mod's command reaches it
+(`panes()` → `program.key`) it sends the key to the terminal with the
+app's own `terminal.send_key {keys: "alt-h", terminal}`, else `pane.go`.
+That is in-app and costs nothing; `hc keys <terminal> alt+h`, which it
+used before, starts a process per press (about 40 ms on a Mac, a lag felt
+on every move between nvim splits), and is now only the fallback for an
+app whose `commands()` has no `send_key`. `run()` never throws (a failed
+command shows the app's error), so that is asked, not caught. A mod's command reaches it
 only where a layout shows a copy of it, so keys.json binds Alt+hjkl to sd-nav
 in **`layout:sd` only**: elsewhere the app's own `alt-hjkl` → `pane.go`
 stays (Linux; on macOS the defaults have no Alt+hjkl, and Option must send
