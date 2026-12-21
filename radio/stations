@@ -8,7 +8,8 @@
 # One a line: NAME, then spaces or a tab, then URL; # starts a comment. A
 # name has no spaces. The first one is what `sd-radio play` and an idle
 # play / pause start.
-swiss-jazz       https://stream.srg-ssr.ch/srgssr/rsj/mp3/128
-soma-sonic       https://ice1.somafm.com/sonicuniverse-128-mp3
-soma-groove      https://ice1.somafm.com/groovesalad-128-mp3
-smooth-jazz-gwj  https://www.youtube.com/playlist?list=PLRcVhl4cKJmrhBalvEzlJ9tvhmrh9Gahq
+swiss-jazz         https://stream.srg-ssr.ch/srgssr/rsj/mp3/128
+soma-sonic         https://ice1.somafm.com/sonicuniverse-128-mp3
+soma-groove        https://ice1.somafm.com/groovesalad-128-mp3
+smooth-jazz-gwj    https://www.youtube.com/playlist?list=PLRcVhl4cKJmrhBalvEzlJ9tvhmrh9Gahq
+lonnie-smith-jazz  https://www.youtube.com/playlist?list=PLRcVhl4cKJmq-RmF40O9CPX_njUzw7YJP
