@@ -484,6 +484,13 @@ const FNS = {
     openOverlay({ mod: "sd-side", kind: "popup", at: "top", offset: 40, width: 0.75, height: 0.8, props: { role: "pick" } });
   },
 
+  // The radio player (sd-side, props {role: "radio"}): what plays, the
+  // stations, a key per action. A popup of its own, as Go to… is.
+  player(self) {
+    self.dismiss();
+    openOverlay({ mod: "sd-side", kind: "popup", at: "top", offset: 40, width: 500, height: 480, props: { role: "radio" } });
+  },
+
   // The agents board (sd-side, SD layout): over the terminals, or back.
   board(self) {
     self.dismiss();

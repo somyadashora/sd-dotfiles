@@ -229,6 +229,7 @@ GROUPS = [
         row("T", "Scratch shell", fn("popup", "shell")),
         row("alt-d", "getdotfiles (pull the dotfiles)", fn("popup", "getdotfiles")),
         row("alt-m", "Radio: play / pause (bin/sd-radio)", fn("radio")),
+        row("alt-p", "Radio player: stations, next, volume", fn("player")),
         row("alt-c", "This cheatsheet", fn("cheatsheet")),
         row("?", "All keys", fn("cheatsheet")),
         row(":", "Command palette", run("app.palette")),

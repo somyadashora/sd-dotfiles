@@ -6,19 +6,29 @@
 #                             replaces whatever is playing
 #   sd-radio toggle           pause / resume; starts the first station if
 #                             nothing is playing
-#   sd-radio next | prev      next / previous entry of a playlist
+#   sd-radio next | prev      next / previous entry of a playlist; on a
+#                             single stream, the next / previous station
 #   sd-radio stop             stop the player
+#   sd-radio volume [+N|-N|N] the volume (0-100), changed by N or set to N
 #   sd-radio now [--tmux]     one short line, "Artist – Title", for a status
 #                             bar; prints nothing and exits 1 when idle.
 #                             --tmux: '#' doubled, a space after it
+#   sd-radio status           the player's state as KEY=VALUE lines (dir,
+#                             state, title, station, volume, track, tracks)
+#                             for the Herdr app's player and sidebar
 #   sd-radio list             the stations; on a terminal with fzf, a picker
 #                             that plays the pick
+#   sd-radio ui               the player: what plays, the stations, and keys
+#                             (Space, n/p, s, +/-, 1-9, j/k Enter, q); what
+#                             prefix + Alt+p opens in tmux, herdr and Rex
 #
 # It plays nothing itself: `play` starts mpv detached (--no-video --idle=no)
 # with a JSON IPC socket, and the other commands talk to that socket. A small
-# Lua script handed to mpv keeps the "now" line in a file as the station's
-# title changes, so `now` — which tmux's status bar and herdr's tab bar run
-# every few seconds — only reads a file and never wakes the player.
+# Lua script handed to mpv keeps the "now" line and a state file in the
+# runtime dir as the station's title, the pause state or the volume change,
+# so `now` — which tmux's status bar and herdr's tab bar run every few
+# seconds — only reads a file and never wakes the player, and the Herdr app
+# watches that dir rather than polling.
 #
 # Stations: ${XDG_CONFIG_HOME:-~/.config}/sd-radio/stations, per machine and
 # never in the dotfiles repo (written with three defaults on first use). One
@@ -65,7 +75,7 @@ alive() {
 # Everything a player leaves behind. mpv keeps its socket file after it quits.
 cleanup() {
   rm -f "$sock" "$pidfile" "$dir/now" "$dir/now.tmux" "$dir/now.tmp" \
-    "$dir/now.tmux.tmp" "$dir/pid.tmp" "$dir/station"
+    "$dir/now.tmux.tmp" "$dir/pid.tmp" "$dir/station" "$dir/state" "$dir/state.tmp"
 }
 
 # `now` comes first and touches nothing it does not have to: it runs from the
@@ -97,13 +107,17 @@ usage() {
 Usage: sd-radio COMMAND
   play [NAME|URL]  play a station (the first with no argument) or a URL
   toggle           pause / resume; starts the first station when idle
-  next | prev      next / previous playlist entry
+  next | prev      next / previous playlist entry, else the next station
   stop             stop the player
+  volume [+N|-N|N] the volume (0-100): print it, change it by N, set it
   now [--tmux]     "Artist – Title" for a status bar; nothing when idle
+  status           the player's state, KEY=VALUE lines
   list             the stations (a picker on a terminal with fzf)
+  ui               the player (Space, n/p, s, +/-, 1-9, j/k Enter, q)
 
 Stations: $stations
-Keys: prefix + M-m (tmux), prefix+alt+m (herdr, the Herdr app, Rex)
+Keys: prefix + Alt+m play / pause, prefix + Alt+p the player (tmux, herdr,
+the Herdr app, Rex)
 Environment: SD_RADIO_COOKIES_BROWSER (chrome, safari, firefox) lets yt-dlp
 use that browser's YouTube login; SD_RADIO_WIDTH (40) is the "now" width.
 EOF
@@ -180,16 +194,29 @@ EOF
   return 1
 }
 
-# Make the runtime dir: ours, a real directory, mode 700. It may be in /tmp.
+# The runtime dir is ours: a real directory owned by this user. It may be in
+# /tmp. Its owner's uid from ls -n (test -O is not POSIX), on GNU and BSD.
+dir_ok() {
+  owner=$(ls -ldn "$dir" 2>/dev/null | awk '{ print $3 }')
+  [ ! -L "$dir" ] && [ -d "$dir" ] && [ "$owner" = "$(id -u)" ]
+}
+
+# Make the runtime dir: ours, a real directory, mode 700.
 ensure_dir() {
   (umask 077 && mkdir -p "$dir") 2>/dev/null
-  # Its owner's uid (test -O is not POSIX); ls -n gives it on GNU and BSD.
-  owner=$(ls -ldn "$dir" 2>/dev/null | awk '{ print $3 }')
-  if [ -L "$dir" ] || [ ! -d "$dir" ] || [ "$owner" != "$(id -u)" ]; then
+  if ! dir_ok; then
     err "$dir is not a directory of $user's; not using it"
     exit 1
   fi
   chmod 700 "$dir"
+}
+
+# One value from the state file the player keeps (status.lua), else nothing.
+state_get() {
+  [ -r "$dir/state" ] || return 0
+  while IFS= read -r l; do
+    case $l in "$1="*) printf '%s\n' "${l#*=}"; return 0 ;; esac
+  done < "$dir/state"
 }
 
 # One JSON IPC command; prints mpv's reply. socat or perl return as soon as
@@ -307,24 +334,56 @@ local function title()
   return mt
 end
 
-local last
+local function int(n)
+  if type(n) ~= "number" then return "" end
+  return string.format("%d", math.floor(n + 0.5))
+end
+
+-- The state file (`sd-radio status`, the Herdr app's player and sidebar):
+-- KEY=VALUE lines, rewritten only when one of them changes.
+local last, laststate, lastvol
 local function update()
   local t = title()
-  if t == "" then return end
-  local line = fit((mp.get_property_native("pause") and PAUSE or PLAY) .. t)
-  if line == last then return end
-  last = line
-  put("now", line)
-  put("now.tmux", (line:gsub("#", "##")))
+  local paused = mp.get_property_native("pause") == true
+  if t ~= "" then
+    local line = fit((paused and PAUSE or PLAY) .. t)
+    if line ~= last then
+      last = line
+      put("now", line)
+      put("now.tmux", (line:gsub("#", "##")))
+    end
+  end
+  local pos = mp.get_property_number("playlist-pos")
+  local state = table.concat({
+    "state=" .. (paused and "paused" or "playing"),
+    "title=" .. t,
+    "station=" .. clean(station),
+    "volume=" .. int(mp.get_property_number("volume")),
+    "track=" .. ((pos and pos >= 0) and int(pos + 1) or ""),
+    "tracks=" .. int(mp.get_property_number("playlist-count")),
+  }, "\n")
+  if state == laststate then return end
+  laststate = state
+  put("state", state)
+  -- The next player starts at this volume (sd-radio passes --volume).
+  local vol = int(mp.get_property_number("volume"))
+  if vol ~= "" and vol ~= lastvol then
+    lastvol = vol
+    put("volume", vol)
+  end
 end
 
 put("pid", tostring(mp.get_property("pid") or ""))
 mp.observe_property("metadata", "native", update)
 mp.observe_property("media-title", "string", update)
 mp.observe_property("pause", "bool", update)
+mp.observe_property("volume", "number", update)
+mp.observe_property("playlist-pos", "number", update)
+mp.observe_property("playlist-count", "number", update)
 mp.register_event("shutdown", function()
   os.remove(dir .. "/now")
   os.remove(dir .. "/now.tmux")
+  os.remove(dir .. "/state")
 end)
 EOF
 }
@@ -350,7 +409,11 @@ start_player() {
   ensure_dir
   stop_player
   write_lua
-  set -- "$mpv_bin" --no-video --idle=no --force-window=no --input-terminal=no \
+  # The volume the last player had (status.lua keeps it in a file of its own).
+  vol=
+  [ -r "$dir/volume" ] && IFS= read -r vol < "$dir/volume"
+  case $vol in '' | *[!0-9]*) vol=100 ;; esac
+  set -- "$mpv_bin" --volume="$vol" --no-video --idle=no --force-window=no --input-terminal=no \
     --msg-level=all=warn --input-ipc-server="$sock" --ytdl-format=bestaudio/best \
     --script="$dir/status.lua" --script-opts-append=sdradio-dir="$dir" \
     --script-opts-append=sdradio-width="${SD_RADIO_WIDTH:-40}" \
@@ -424,6 +487,262 @@ list() {
   fi
 }
 
+# The player's state for the Herdr app, which watches $dir for changes, so
+# this changes nothing there unless a dead player left files behind: dir=
+# first, then the state file's lines (state, title, station, volume, track,
+# tracks), or state=stopped.
+status() {
+  [ -e "$dir" ] || (umask 077 && mkdir -p "$dir") 2>/dev/null
+  printf 'dir=%s\n' "$dir"
+  if ! dir_ok; then
+    printf 'state=stopped\n'
+    return 0
+  fi
+  if alive; then
+    if [ -r "$dir/state" ]; then
+      while IFS= read -r l; do printf '%s\n' "$l"; done < "$dir/state"
+    else
+      st=
+      [ -r "$dir/station" ] && IFS= read -r st < "$dir/station"
+      printf 'state=playing\nstation=%s\n' "$st"
+    fi
+  else
+    if [ -e "$pidfile" ] || [ -e "$dir/state" ] || [ -S "$sock" ]; then cleanup; fi
+    printf 'state=stopped\n'
+  fi
+}
+
+# volume [+N|-N|N]: print it, change it by N, or set it; kept within 0-100
+# (mpv itself would go to 130).
+volume() {
+  alive || { cleanup; err "nothing is playing"; exit 1; }
+  v=${1:-} sign=
+  case $v in
+    '') v=$(state_get volume); [ -n "$v" ] && say "$v"; exit 0 ;;
+    [+-]*) sign=${v%"${v#?}"} v=${v#?} ;;
+  esac
+  case $v in '' | *[!0-9]*) err "volume takes N, +N or -N (0-100)"; exit 2 ;; esac
+  v=${v#"${v%%[!0]*}"}
+  v=${v:-0}
+  cur=$(state_get volume)
+  if [ -n "$sign" ]; then
+    case $cur in '' | *[!0-9]*)
+      [ "$sign" = - ] && v=-$v
+      send '{"command":["add","volume",'"$v"']}' && exit 0
+      err "the player did not answer"; exit 1 ;;
+    esac
+    if [ "$sign" = - ]; then v=$((cur - v)); else v=$((cur + v)); fi
+  fi
+  [ "$v" -lt 0 ] && v=0
+  [ "$v" -gt 100 ] && v=100
+  send '{"command":["set_property","volume",'"$v"']}' && exit 0
+  err "the player did not answer"
+  exit 1
+}
+
+# next / prev: the playlist's entry; on a single stream (or a playlist of
+# one), the next / previous station of the stations file, wrapping round.
+skip() {
+  alive || { cleanup; err "nothing is playing"; exit 1; }
+  send '{"command":["playlist-'"$1"'"]}' && exit 0
+  case $reply in *'"error"'*) ;; *) err "the player did not answer"; exit 1 ;; esac
+  tracks=$(state_get tracks)
+  case $tracks in '' | *[!0-9]*) tracks=1 ;; esac
+  if [ "$tracks" -gt 1 ]; then
+    err "no $1 entry: the playlist is at its end"
+    exit 1
+  fi
+  cur=
+  [ -r "$dir/station" ] && IFS= read -r cur < "$dir/station"
+  to=$(station_lines | awk -v cur="$cur" -v way="$1" '
+    { n[NR] = $1; if ($1 == cur) at = NR }
+    END {
+      if (!at || NR < 2) exit 1
+      print n[way == "next" ? at % NR + 1 : (at + NR - 2) % NR + 1]
+    }') || { err "not a playlist, and not one of the stations (sd-radio list)"; exit 1; }
+  play "$to"
+}
+
+# ---- the player (sd-radio ui) ------------------------------------------------
+# A small full-screen view for a popup (prefix + Alt+p in tmux, herdr, Rex):
+# what plays, the stations, and one key per action. POSIX sh: the terminal is
+# put in non-canonical mode with a 1 s read timeout (stty min 0 time 10), so
+# one dd per second redraws what changed in the meantime; every action runs
+# this script again, so an error in one never ends the player.
+
+ESC=$(printf '\033')
+ui_c() { printf '%s[%sm' "$ESC" "$1"; }
+
+ui_load_stations() {
+  ns=0
+  while read -r name url; do
+    ns=$((ns + 1))
+    eval "s_name_$ns=\$name s_url_$ns=\$url"
+  done <<EOF
+$(station_lines)
+EOF
+}
+
+ui_read_state() {
+  st_state=stopped st_title='' st_station='' st_volume='' st_track='' st_tracks='' st_now=''
+  alive || return 0
+  st_state=playing
+  if [ -r "$dir/state" ]; then
+    while IFS= read -r l; do
+      case $l in
+        state=*) st_state=${l#*=} ;;
+        title=*) st_title=${l#*=} ;;
+        station=*) st_station=${l#*=} ;;
+        volume=*) st_volume=${l#*=} ;;
+        track=*) st_track=${l#*=} ;;
+        tracks=*) st_tracks=${l#*=} ;;
+      esac
+    done < "$dir/state"
+  fi
+  [ -z "$st_station" ] && [ -r "$dir/station" ] && IFS= read -r st_station < "$dir/station"
+  [ -r "$dir/now" ] && IFS= read -r st_now < "$dir/now"
+  [ -n "$st_now" ] || st_now=${st_title:-${st_station:-…}}
+}
+
+ui_draw() {
+  rows=24
+  # shellcheck disable=SC2046 # "ROWS COLS", split on purpose
+  set -- $(stty size 2>/dev/null)
+  [ "${1:-0}" -gt 0 ] 2>/dev/null && rows=$1
+  dim=$(ui_c 2) off=$(ui_c 0) bold=$(ui_c 1) acc=$(ui_c 35) ok=$(ui_c 32) warn=$(ui_c 33)
+  {
+    printf '%s[H' "$ESC"
+    printf ' %s%s\363\260\235\232 Radio%s%s[K\n' "$acc" "$bold" "$off" "$ESC"
+    printf '%s[K\n' "$ESC"
+    case $st_state in
+      stopped) printf ' %sNothing playing%s%s[K\n' "$dim" "$off" "$ESC" ;;
+      paused) printf ' %s%s%s%s[K\n' "$warn" "$st_now" "$off" "$ESC" ;;
+      *) printf ' %s%s%s%s[K\n' "$ok" "$st_now" "$off" "$ESC" ;;
+    esac
+    info=
+    [ "$st_state" = stopped ] || {
+      info=${st_station:-stream}
+      [ "$st_state" = paused ] && info="$info · paused"
+      [ -n "$st_volume" ] && info="$info · volume $st_volume%"
+      case $st_tracks in '' | 0 | 1) ;; *) info="$info · track ${st_track:-?}/$st_tracks" ;; esac
+    }
+    printf ' %s%s%s%s[K\n' "$dim" "$info" "$off" "$ESC"
+    printf '%s[K\n %sStations%s%s[K\n' "$ESC" "$bold" "$off" "$ESC"
+    room=$((rows - 11))
+    [ "$room" -lt 3 ] && room=3
+    top=1
+    [ "$sel" -gt "$room" ] && top=$((sel - room + 1))
+    i=$top
+    while [ "$i" -le "$ns" ] && [ "$i" -lt $((top + room)) ]; do
+      eval "name=\$s_name_$i url=\$s_url_$i"
+      case $url in
+        *://*) where=${url#*://} where=${where%%/*} ;;
+        *) where=${url##*/} ;;
+      esac
+      num=' '
+      [ "$i" -le 9 ] && num=$i
+      cur=' ' cc=
+      if [ "$st_state" != stopped ] && [ "$name" = "$st_station" ]; then
+        cur='●' cc=$ok
+        [ "$st_state" = paused ] && cc=$warn
+      fi
+      if [ "$i" -eq "$sel" ]; then
+        printf ' %s›%s %s %s%s%s %s%-16.16s%s %s%s%s%s[K\n' "$acc" "$off" "$num" "$cc" "$cur" "$off" "$bold" "$name" "$off" "$dim" "$where" "$off" "$ESC"
+      else
+        printf '   %s %s%s%s %-16.16s %s%s%s%s[K\n' "$num" "$cc" "$cur" "$off" "$name" "$dim" "$where" "$off" "$ESC"
+      fi
+      i=$((i + 1))
+    done
+    [ "$ns" -gt 0 ] || printf '   %sno stations in %s%s%s[K\n' "$dim" "$stations" "$off" "$ESC"
+    printf '%s[K\n' "$ESC"
+    printf ' %sSpace%s play/pause  %sn%s/%sp%s next/prev  %ss%s stop%s[K\n' \
+      "$bold" "$off" "$bold" "$off" "$bold" "$off" "$bold" "$off" "$ESC"
+    printf ' %s+%s/%s-%s volume  %s1-9%s or %sj%s/%sk%s %sEnter%s station  %sq%s close%s[K\n' \
+      "$bold" "$off" "$bold" "$off" "$bold" "$off" "$bold" "$off" "$bold" "$off" "$bold" "$off" "$bold" "$off" "$ESC"
+    [ -n "$msg" ] && printf ' %s%s%s%s[K\n' "$warn" "$msg" "$off" "$ESC"
+    printf '%s[J' "$ESC"
+  }
+}
+
+# Run this script again with ARGS; its last line, if any, is the message.
+ui_do() {
+  out=$("$self" "$@" 2>&1)
+  rc=$?
+  msg=
+  [ -n "$out" ] && msg=$(printf '%s\n' "$out" | tail -n 1 | sed 's/^sd-radio: //')
+  return $rc
+}
+
+ui_play_sel() {
+  eval "pick=\$s_name_$sel"
+  [ -n "$pick" ] || return 0
+  msg="Starting $pick…"
+  ui_draw
+  ui_do play "$pick"
+}
+
+ui() {
+  if [ ! -t 0 ] || [ ! -t 1 ]; then
+    err "the player needs a terminal (sd-radio ui)"
+    exit 1
+  fi
+  self=$0
+  ensure_stations 2>/dev/null
+  ui_load_stations
+  ui_read_state
+  sel=1 i=1
+  while [ "$i" -le "$ns" ]; do
+    eval "name=\$s_name_$i"
+    [ "$name" = "$st_station" ] && sel=$i
+    i=$((i + 1))
+  done
+  msg=
+  saved=$(stty -g)
+  trap 'stty "$saved"; printf "%s[?25h%s[?1049l" "$ESC" "$ESC"; exit 0' EXIT
+  trap 'exit 0' INT TERM HUP
+  printf '%s[?1049h%s[?25l' "$ESC" "$ESC"
+  stty -echo -icanon min 0 time 10
+  while :; do
+    ui_read_state
+    ui_draw
+    # One byte as its decimal code, or nothing after a second (stty time 10).
+    # shellcheck disable=SC2046 # od's numbers, split on purpose
+    set -- $(dd bs=1 count=1 2>/dev/null | od -An -tu1)
+    k=${1:-}
+    [ -n "$k" ] || continue
+    if [ "$k" = 27 ]; then
+      # An arrow key's ESC [ A comes in one write; a lone Esc has nothing after.
+      stty time 1
+      # shellcheck disable=SC2046
+      set -- $(dd bs=2 count=1 2>/dev/null | od -An -tu1)
+      stty time 10
+      case "${1:-} ${2:-}" in
+        '91 65' | '79 65') k=up ;;
+        '91 66' | '79 66') k=down ;;
+        ' ') exit 0 ;;
+        *) continue ;;
+      esac
+    fi
+    msg=
+    case $k in
+      113 | 81 | 3) exit 0 ;;                              # q Q Ctrl+C
+      32)                                                 # Space
+        if [ "$st_state" = stopped ]; then ui_play_sel; else ui_do toggle; fi ;;
+      110 | 78) ui_do next ;;                             # n
+      112 | 80 | 98) ui_do prev ;;                        # p (b)
+      115 | 83) ui_do stop ;;                             # s
+      43 | 61) ui_do volume +5 ;;                         # + =
+      45 | 95) ui_do volume -5 ;;                         # - _
+      106 | 14 | down) [ "$sel" -lt "$ns" ] && sel=$((sel + 1)) ;;   # j Ctrl+N
+      107 | 16 | up) [ "$sel" -gt 1 ] && sel=$((sel - 1)) ;;          # k Ctrl+P
+      10 | 13) ui_play_sel ;;                             # Enter
+      49 | 50 | 51 | 52 | 53 | 54 | 55 | 56 | 57)        # 1-9
+        n=$((k - 48))
+        [ "$n" -le "$ns" ] && { sel=$n; ui_play_sel; } ;;
+    esac
+  done
+}
+
 case ${1:-} in
   play) shift; play "${1:-}" ;;
   toggle)
@@ -432,17 +751,12 @@ case ${1:-} in
     fi
     cleanup
     play "" ;;
-  next | prev)
-    cmd=playlist-$1
-    alive || { cleanup; err "nothing is playing"; exit 1; }
-    send '{"command":["'"$cmd"'"]}' && exit 0
-    case $reply in
-      *'"error"'*) err "no $1 entry: not a playlist, or at its end" ;;
-      *) err "the player did not answer" ;;
-    esac
-    exit 1 ;;
+  next | prev) skip "$1" ;;
   stop) stop_player ;;
+  volume) shift; volume "${1:-}" ;;
+  status) status ;;
   list) list ;;
+  ui | player) ui ;;
   -h | --help | help) usage ;;
   '') usage >&2; exit 2 ;;
   *) err "unknown command '$1' (sd-radio -h)"; exit 2 ;;

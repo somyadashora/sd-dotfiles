@@ -31,8 +31,11 @@
 #      the mods' JavaScript parsing (when node is installed)
 #  11. sd-radio against a stand-in mpv on its IPC socket: silent when idle,
 #      the mpv hint, the stations file, play / now / toggle / next / stop,
-#      cookies only when asked for, a YouTube link without yt-dlp, a killed
-#      player cleaned up
+#      status and volume (kept for the next player), next on a single stream
+#      moving to the next station, cookies only when asked for, a YouTube
+#      link without yt-dlp, a killed player cleaned up; the player (sd-radio
+#      ui) in a tmux pane, and the Herdr app's radio-data.js reading what
+#      status and list print (when tmux and node are installed)
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -574,8 +577,10 @@ fi
 echo "== sd-radio"
 # bin/sd-radio (POSIX sh, so under dash too) against a stand-in mpv in perl
 # that records its arguments, answers JSON IPC on the socket it is given
-# (logging each command), keeps the "now" lines as sd-radio's Lua script
-# would, and quits on "quit" leaving its socket behind, as mpv does.
+# (logging each command), keeps the "now" lines, the state file and the
+# volume file as sd-radio's Lua script would, has no next entry on a single
+# stream (mpv answers an error), and quits on "quit" leaving its socket
+# behind, as mpv does.
 rd="$work/radio"
 mkdir -p "$rd/bin" "$rd/state" "$rd/home"
 cat > "$rd/bin/mpv" <<'STUB'
@@ -588,9 +593,18 @@ for (@ARGV) {
   $sock = $1 if /^--input-ipc-server=(.*)/;
   $dir = $1 if /^--script-opts-append=sdradio-dir=(.*)/;
 }
-my $paused = 0;
+my ($paused, $vol, $name, $tracks) = (0, 100, '', 1);
+for (@ARGV) {
+  $name = $1 if /^--script-opts-append=sdradio-name=(.*)/;
+  $vol = $1 if /^--volume=(\d+)$/;
+}
 sub put { my ($n, $t) = @_; open(my $h, '>', "$dir/$n.tmp") or return; print $h "$t\n"; close $h; rename "$dir/$n.tmp", "$dir/$n"; }
-sub now { my $l = ($paused ? 'II ' : '> ') . 'Stand-in - Song #1'; put('now', $l); (my $t = $l) =~ s/#/##/g; put('now.tmux', $t); }
+sub now {
+  my $l = ($paused ? 'II ' : '> ') . 'Stand-in - Song #1'; put('now', $l); (my $t = $l) =~ s/#/##/g; put('now.tmux', $t);
+  put('state', join("\n", 'state=' . ($paused ? 'paused' : 'playing'), 'title=Stand-in - Song #1', "station=$name",
+    "volume=$vol", 'track=1', "tracks=$tracks"));
+  put('volume', $vol);
+}
 now();
 unlink $sock;
 my $srv = IO::Socket::UNIX->new(Local => $sock, Listen => 5) or die "listen: $!";
@@ -598,9 +612,14 @@ while (my $c = $srv->accept) {
   while (my $line = <$c>) {
     chomp $line;
     open(my $log, '>>', "$st/ipc") or die; print $log "$line\n"; close $log;
-    print $c qq({"data":null,"request_id":0,"error":"success"}\n);
+    # The state changes before the answer, as a reader would see it.
+    my $ok = 1;
     if ($line =~ /"cycle","pause"/) { $paused = !$paused; now(); }
-    if ($line =~ /"quit"/) { unlink "$dir/now", "$dir/now.tmux"; exit 0; }
+    if ($line =~ /"set_property","volume",(-?\d+)/) { $vol = $1; now(); }
+    if ($line =~ /"add","volume",(-?\d+)/) { $vol += $1; now(); }
+    $ok = 0 if $line =~ /"playlist-(next|prev)"/ && $tracks < 2;
+    if ($line =~ /"quit"/) { unlink "$dir/now", "$dir/now.tmux", "$dir/state"; print $c qq({"request_id":0,"error":"success"}\n); exit 0; }
+    print $c ($ok ? qq({"data":null,"request_id":0,"error":"success"}\n) : qq({"request_id":0,"error":"error running command"}\n));
   }
   close $c;
 }
@@ -649,7 +668,53 @@ rd_run list | grep -q '^\* soma-groove ' || rd_bad "list does not mark the stati
 rd_run toggle >/dev/null 2>&1 || rd_bad "toggle failed"
 grep -qx '{"command":\["cycle","pause"\]}' "$rd/state/ipc" || rd_bad "toggle sent no cycle pause"
 [ "$(rd_run now)" = "II Stand-in - Song #1" ] || rd_bad "now after toggle: '$(rd_run now)'"
-rd_run next >/dev/null 2>&1 && grep -qx '{"command":\["playlist-next"\]}' "$rd/state/ipc" || rd_bad "next"
+# status: the state file's lines, after the dir; volume within 0-100.
+out=$(rd_run status)
+case $out in "dir=$rd_dir"*state=paused*station=soma-groove*volume=100*) ;; *) rd_bad "status: $out" ;; esac
+rd_run volume +5 && [ "$(rd_run volume)" = 100 ] || rd_bad "volume +5 went past 100: $(rd_run volume)"
+rd_run volume -30 && [ "$(rd_run volume)" = 70 ] || rd_bad "volume -30: $(rd_run volume)"
+grep -qx '{"command":\["set_property","volume",70\]}' "$rd/state/ipc" || rd_bad "volume sent no set_property"
+rd_run volume loud >/dev/null 2>&1; [ $? = 2 ] || rd_bad "a bad volume did not exit 2"
+# next on a single stream: mpv has no next entry, so the next station
+# (round to the first), at the volume the last player had.
+rd_run next >/dev/null 2>&1 || rd_bad "next failed: $(rd_run next 2>&1)"
+grep -qx '{"command":\["playlist-next"\]}' "$rd/state/ipc" || rd_bad "next sent no playlist-next"
+case $(rd_run status) in *state=playing*station=swiss-jazz*volume=70*) ;; *) rd_bad "next did not play the next station at volume 70: $(rd_run status | tr '\n' ' ')" ;; esac
+grep -qx -- '--volume=70' "$rd/state/args" || rd_bad "the volume did not carry to the next player"
+out=$(rd_run ui </dev/null 2>&1) && rd_bad "the player ran without a terminal"
+case $out in *"needs a terminal"*) ;; *) rd_bad "the player without a terminal: $out" ;; esac
+# The Herdr app's reading of status and list (radio-data.js, pure).
+if command -v node >/dev/null 2>&1; then
+  rd_run status > "$rd/status.out"; rd_run list > "$rd/list.out"
+  node --input-type=module - "$repo/herdr-app/mods/sd-side/radio-data.js" "$rd/status.out" "$rd/list.out" "$rd_dir" \
+    > "$rd/node.log" 2>&1 <<'EOF' || rd_bad "radio-data.js: $(tr '\n' ' ' < "$rd/node.log")"
+import { readFileSync } from "node:fs";
+const m = await import(process.argv[2]);
+const bad = [];
+const eq = (what, a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) bad.push(`${what}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`); };
+const st = m.parseStatus(readFileSync(process.argv[3], "utf8"));
+eq("status", [st.dir, st.state, st.title, st.station, st.volume, st.tracks], [process.argv[5], "playing", "Stand-in - Song #1", "swiss-jazz", 70, 1]);
+eq("stopped", m.parseStatus("dir=/x\nstate=stopped\n").state, "stopped");
+eq("stations", m.parseStations(readFileSync(process.argv[4], "utf8")).map((s) => s.name), ["swiss-jazz", "soma-sonic", "soma-groove"]);
+eq("where", [m.where("https://ice1.somafm.com/groovesalad-128-mp3"), m.where("/music/set.mp3")], ["ice1.somafm.com", "set.mp3"]);
+eq("title", [m.titleOf(st), m.titleOf({ state: "paused", title: "", station: "s" }), m.titleOf({ state: "stopped" })], ["Stand-in - Song #1", "s", ""]);
+if (bad.length) { console.log(bad.join("\n")); process.exit(1); }
+EOF
+fi
+# The player in a terminal: what plays, the stations; - turns it down, q ends it.
+if command -v tmux >/dev/null 2>&1; then
+  rt() { tmux -L "sd-smoke-radio-$$" -f /dev/null "$@"; }
+  rt new-session -d -x 64 -y 20 "env HOME='$rd/home' USER=smoke XDG_RUNTIME_DIR='$rd/r' XDG_CONFIG_HOME='$rd/cfg' RADIO_STATE='$rd/state' SD_RADIO_MPV='$rd/bin/mpv' SD_RADIO_IPC=perl TERM=xterm-256color '$repo/bin/sd-radio' ui" 2>/dev/null
+  sleep 1.2
+  scr=$(rt capture-pane -p 2>/dev/null)
+  case $scr in *Radio*"Stand-in - Song #1"*"swiss-jazz · volume 70%"*Stations*"● swiss-jazz"*soma-groove*"q close"*) ;;
+    *) rd_bad "the player drew: $(printf '%s' "$scr" | tr -s '\n' '|')" ;; esac
+  rt send-keys -- - 2>/dev/null; sleep 1.5
+  [ "$(rd_run volume)" = 65 ] || rd_bad "- in the player: volume $(rd_run volume)"
+  rt send-keys q 2>/dev/null; sleep 0.5
+  rt has-session 2>/dev/null && rd_bad "q did not end the player"
+  rt kill-server 2>/dev/null
+fi
 # YouTube with no yt-dlp: says so, and leaves the player that is playing.
 out=$(SD_RADIO_YTDLP="$rd/none/yt-dlp" rd_run play 'https://www.youtube.com/watch?v=x' 2>&1) \
   && rd_bad "YouTube played without yt-dlp"
@@ -665,6 +730,7 @@ grep -qx '{"command":\["quit"\]}' "$rd/state/ipc" || rd_bad "the old player was 
 rd_run stop
 [ ! -e "$rd_dir/sock" ] && [ ! -e "$rd_dir/pid" ] && [ ! -e "$rd_dir/now" ] || rd_bad "stop left $(ls "$rd_dir" | tr '\n' ' ')"
 rd_run now >/dev/null 2>&1 && rd_bad "now succeeded after stop"
+[ "$(rd_run status | sed -n 2p)" = state=stopped ] || rd_bad "status after stop: $(rd_run status | tr '\n' ' ')"
 # toggle with nothing playing starts the first station; a player that is
 # killed is cleaned up by the next `now`.
 [ "$(rd_run toggle 2>&1)" = "Playing swiss-jazz" ] || rd_bad "toggle from idle did not start the first station"
@@ -675,7 +741,7 @@ out=$(rd_run now 2>&1) && rd_bad "now succeeded for a killed player"
 rd_run bogus >/dev/null 2>&1; [ $? = 2 ] || rd_bad "an unknown command did not exit 2"
 p=$(rd_pid); [ -n "$p" ] && kill "$p" 2>/dev/null
 if [ "$rd_ok" = 1 ]; then
-  pass "sd-radio ($rd_sh): silent when idle, mpv hint, stations file, play/now/toggle/next/stop over IPC, cookies only when set, no yt-dlp, a killed player cleaned up"
+  pass "sd-radio ($rd_sh): silent when idle, mpv hint, stations file, play/now/toggle/next/stop over IPC, status, volume kept, next station, the player, radio-data.js, cookies only when set, no yt-dlp, a killed player cleaned up"
 else
   fail "sd-radio:$rd_why"
 fi

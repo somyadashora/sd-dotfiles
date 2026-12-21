@@ -1,5 +1,6 @@
 // sd-side — the SD layout's sidebar, (props {role: "board"}) its agents
-// board, and (props {role: "pick"}) the Go to… picker. Soft cards after
+// board, (props {role: "pick"}) the Go to… picker and (props {role:
+// "radio"}) the radio player (radio.js). Soft cards after
 // herdr-nightglass (PickleHik3, MIT), in place of Herdr's two lists (Spaces,
 // then Agents):
 //
@@ -23,6 +24,9 @@
 //   │ ○ #3 Tests                after #2   │
 //   ╰──────────────────────────────────────╯
 //   [ CPU ▬▬▬▬──── 37%  Memory ▬▬▬▬▬▬── 72% ]  machine-stats, when it runs
+//   [ ♪ Artist – Title                 ⏮ ⏯ ⏭ ]  what bin/sd-radio plays, while
+//                                               it plays (radio.js); a click
+//                                               opens the player
 //
 // A row: click shows that terminal (and the terminals, from the board or a
 // git view), right-click Herdr's tab menu (in a split, the pane menu), hover
@@ -58,6 +62,7 @@ import {
 import { renderBoard } from "./board.js";
 import { readTasks, taskPanel } from "./tasks.js";
 import { initPick, renderPick } from "./pick.js";
+import { initRadio, radioLine, renderRadio, watchRadio } from "./radio.js";
 
 const RAIL = 120;
 const FOLDS = "folds";   // localStorage: "s:<space>" -> folded
@@ -79,10 +84,11 @@ function stored(key, fallback) {
 export default class SdSide extends View {
   init(p, cx) {
     const role = (p ?? props())?.role;
-    this.role = role === "board" || role === "pick" ? role : "side";
+    this.role = role === "board" || role === "pick" || role === "radio" ? role : "side";
     // This computer's own name for its card, tile and heading (lib.js).
     if (!checking()) readLocalName(cx);
     if (this.role === "pick") return initPick(this, p, cx);
+    if (this.role === "radio") return initRadio(this, p, cx);
     this.scroll = ScrollHandle.new();
     this.width = 268;
     this.folds = stored(FOLDS, {});
@@ -101,6 +107,8 @@ export default class SdSide extends View {
     if (this.role === "board") cx.timer.every(5000, (cx) => this.ask(cx, snapshot()));
     // The task lists: every copy ticks, the first due one reads (tasks.js).
     cx.timer.every(2000, (cx) => readTasks(cx, snapshot(), boardShown()));
+    // What the radio plays: read when its state file changes (radio.js).
+    if (this.role === "side") watchRadio(this, cx);
   }
 
   ask(cx, snap) {
@@ -432,6 +440,7 @@ export default class SdSide extends View {
   render(cx) {
     const t = theme();
     if (this.role === "pick") return renderPick(this, t, cx);
+    if (this.role === "radio") return renderRadio(this, t, cx);
     const snap = snapshot();
     this.pulse(snap, cx);
     if (this.role === "board") {
@@ -489,6 +498,7 @@ export default class SdSide extends View {
           localStorage.setItem(TFOLD, JSON.stringify(this.tasksFolded));
           cx.notify();
         })))
-      .child(this.stats(t, snap) ?? div());
+      .child(this.stats(t, snap) ?? div())
+      .child(radioLine(this, t) ?? div());
   }
 }

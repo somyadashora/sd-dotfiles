@@ -80,7 +80,11 @@
 --
 -- RADIO (bin/sd-radio: mpv in the background, on the Mac):
 --   Ctrl+b + Alt+m          - Play / pause (nothing playing: the first station)
---   sd-radio play NAME|URL, next, prev, stop, list - the rest, in a shell
+--   Ctrl+b + Alt+p          - The player: what plays and the stations. Space
+--                             play/pause, n/p next/prev (the next station on a
+--                             stream), s stop, +/- volume, 1-9 or j/k Enter a
+--                             station, q/Esc close
+--   sd-radio play NAME|URL, next, prev, stop, volume, list - in a shell
 --
 -- HELP / CONFIG:
 --   Ctrl+b + ?              - This cheatsheet (same as Ctrl+b + Alt+c); the
@@ -406,12 +410,26 @@ exec "${d%/*}/../bin/sd-radio" toggle]], "sh", config_file() })
   end,
 })
 
+-- The radio player (sd-radio ui), tmux's, herdr's and the Herdr app's
+-- prefix+alt+p: what plays, the stations, a key per action. A popup on the
+-- Mac, where the music plays.
+rex.action({
+  name = "sd_radio_player",
+  title = "SD: Radio player",
+  category = "SD dotfiles",
+  run = function(ctx, args)
+    sh_popup([[d=$(readlink "$1") || d=$1
+exec "${d%/*}/../bin/sd-radio" ui]], config_file(), 0.5, 0.55)
+  end,
+})
+
 pbind("shift+t", "pane.new_floating")
 pbind("alt+g", "sd_lazygit")
 pbind("alt+d", "sd_getdotfiles")
 pbind("g>d>f", "sd_getdotfiles")
 pbind("alt+c", "sd_cheatsheet")
 pbind("alt+m", "sd_radio")
+pbind("alt+p", "sd_radio_player")
 -- tmux's prefix+? lists the keys. Not Rex's client.key_hints.show: the docs
 -- list it, the app on the Mac (2026-12) calls it an unknown action.
 pbind("shift+[Slash]", "sd_cheatsheet") -- ?

@@ -77,6 +77,7 @@ export const TABLES = {
     {"key": "T", "label": "Scratch shell", "action": {"fn": "popup", "arg": "shell"}, "short": true, "group": "Popups & app"},
     {"key": "alt-d", "label": "getdotfiles (pull the dotfiles)", "action": {"fn": "popup", "arg": "getdotfiles"}, "short": true, "group": "Popups & app"},
     {"key": "alt-m", "label": "Radio: play / pause (bin/sd-radio)", "action": {"fn": "radio"}, "short": true, "group": "Popups & app"},
+    {"key": "alt-p", "label": "Radio player: stations, next, volume", "action": {"fn": "player"}, "short": true, "group": "Popups & app"},
     {"key": "alt-c", "label": "This cheatsheet", "action": {"fn": "cheatsheet"}, "short": true, "group": "Popups & app"},
     {"key": "?", "label": "All keys", "action": {"fn": "cheatsheet"}, "short": true, "group": "Popups & app"},
     {"key": ":", "label": "Command palette", "action": {"run": "app.palette"}, "short": true, "group": "Popups & app"},

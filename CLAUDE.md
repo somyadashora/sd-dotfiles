@@ -322,8 +322,11 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # off, update moves the pin, old or no claude); bin/sd-radio
                                 # against a stand-in mpv (perl, on the IPC socket): silent
                                 # when idle, the mpv hint, the stations file, play / now /
-                                # toggle / next / stop, cookies only when set, a YouTube
-                                # link without yt-dlp, a killed player cleaned up.
+                                # toggle / next / stop, status and volume (kept for the
+                                # next player), next on a single stream moving to the next
+                                # station, cookies only when set, a YouTube link without
+                                # yt-dlp, a killed player cleaned up; the player (`ui`) in
+                                # a tmux pane, and the app's radio-data.js under node.
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -1642,7 +1645,8 @@ then every task (#id, mark, words, "after #n"; a click shows its
 description). On a tab with no agent it says so and is otherwise empty; for
 an agent that is not Claude Code it says lists are read for Claude Code. The
 line above it drags (its share of the height, 15–80%, kept in localStorage;
-a double click puts back 42%), and its header folds it to one line. Under 120px
+a double click puts back 42%), and its header folds it to one line. Under
+it, while music plays, sd-radio's line (see `## sd-radio`). Under 120px
 wide (the sidebar button's rail) it is the board button over a column of
 space chips. Data, colours and marks are `lib.js`, shared with the board.
 
@@ -2395,8 +2399,9 @@ Facts it rests on, each checked against a scratch `CLAUDE_CONFIG_DIR`:
 ## sd-radio (`bin/sd-radio`)
 
 Music in the background while you work: `sd-radio play [NAME|URL]`,
-`toggle`, `next` / `prev`, `stop`, `now [--tmux]`, `list` (an fzf picker
-on a terminal), `-h`. POSIX sh (dash, macOS `/bin/sh`), on PATH through
+`toggle`, `next` / `prev`, `stop`, `volume [+N|-N|N]`, `now [--tmux]`,
+`status`, `list` (an fzf picker on a terminal), `ui` (the player), `-h`.
+POSIX sh (dash, macOS `/bin/sh`), on PATH through
 `shell/env.sh`'s `bin/`. It starts **mpv** detached and talks to it over
 mpv's JSON IPC socket, so the music keeps playing when the terminal, the
 tmux popup or herdr's command shell that started it is gone. mpv and yt-dlp
@@ -2410,7 +2415,13 @@ Sonic Universe and Groove Salad. `play NAME` takes the exact name, else
 the one station whose name contains it (two matches is an error, not a
 guess); `play` alone, and `toggle` with nothing playing, start the first
 station; a URL or a file path plays as given. Personal YouTube Music
-playlists go in the same file.
+playlists go in the same file. `next` / `prev` step through a playlist;
+on a single stream (mpv answers that there is no next entry) they play
+the next / previous station in the file, round at the ends, and at a
+playlist's end they say so. `volume` takes 0-100, `+N` / `-N` from where
+it is, and alone prints it; the player writes it to `volume` in the
+runtime dir, and the next player starts at it (`--volume`), so a station
+change keeps it.
 
 **YouTube** goes through mpv's ytdl hook, so it needs yt-dlp (checked
 before anything is stopped: a link it cannot play leaves the music that is
@@ -2439,7 +2450,22 @@ title or pause state changes, and removes them when mpv quits. The line is
 a Nerd Font music / pause glyph and the title: the stream's `icy-title`
 (its first ` - ` an en dash), else mpv's media title, else the station
 name, cut to `SD_RADIO_WIDTH` (40) columns with `…`, CJK and emoji counted
-as two.
+as two. The same script writes `state` (`state=playing|paused`, `title`,
+`station`, `volume`, `track`, `tracks`), only when its text changes, which
+`status` prints after a `dir=` line (the runtime dir) — or `state=stopped`.
+`status` changes nothing in the dir (no chmod): the Herdr app watches it,
+and a write would wake it again.
+
+**The player** (`sd-radio ui`) is a terminal popup: what plays, the
+station, paused, volume, track; then the stations (`›` the selection, 1-9,
+`●` the one playing). Space play / pause (plays the selection when
+stopped), n / p next / previous, s stop, + / - volume by 5, 1-9 or j / k
+(↓ / ↑, Ctrl+n / Ctrl+p) and Enter a station, q / Esc closes; the music
+goes on. Plain sh: `stty -icanon min 0 time 10` and one `dd` byte at a
+time, so it redraws every second with no key; an ESC reads two more bytes
+at `time 1` (arrows), and an EXIT trap gives the terminal back. Every
+action runs the script again, so an error is a line in the player, never
+its end. Without a terminal it says so and exits 1.
 
 - **Runtime dir** `${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/sd-radio-$USER`,
   made mode 700 and refused if it is a link or not ours (it may be in
@@ -2473,7 +2499,26 @@ for an attached client, at `status-interval`); herdr `prefix+alt+m` and a
 `tab_bar_right` command entry every 5 s, through the config link as
 getdotfiles does; the Herdr app `prefix+alt+m` (sd-prefix's `radio`, a
 toast with what it said); Rex `prefix+alt+m` (`sd_radio`, "SD: Radio play
-/ pause"). Each cheatsheet has a RADIO block.
+/ pause"). **`prefix Alt+p` is the player** in all four: tmux
+`display-popup -E` (64x22; it takes M-p from tmux's default "previous
+window with an alert"), herdr a `popup` command at 60% (percentages, which
+every herdr takes), Rex `sd_radio_player` ("SD: Radio player", a layer),
+the Herdr app its own (below). Each cheatsheet has a RADIO block.
+
+**In the Herdr app** the player is sd-side a fourth time, `props {role:
+"radio"}`, a popup from sd-prefix's `player` (500x480): a card with what
+plays and the station, ⏮ ⏯ ⏭ ■ and a volume bar with − / + buttons, then
+the stations, a click plays one; the terminal player's keys. At the bottom
+of the sidebar, under the Tasks panel, a line `♪ Artist – Title` while
+music is on (nothing when stopped): ⏯ on it, ⏮ ⏭ on hover, a click opens
+the player. Both run the `bin/sd-radio` of the checkout sd-side is linked
+from (`readlink` of the mod in the app home), on this computer. **Nothing
+polls**: they read `status` once, then `watchFolder` the runtime dir it
+names and read again only when `state` or `pid` changes (150 ms after, as
+the file is renamed into place); the result is `shared("sd-radio.state")`.
+`radio-data.js` is the pure part (`parseStatus`, `parseStations`, `where`,
+`titleOf`), which the smoke test runs under node against what the script
+prints. The icons are Lucide strokes in `mods/sd-side/`.
 
 **Not done, on purpose**: Spotify and Apple Music (their streams are
 copy-protected; possible later through spotify_player's Spotify Connect,
@@ -3039,6 +3084,7 @@ prismantis on|off  # Claude Code's prismantis mod, for new sessions (an open
               # one: /reload-plugins); status, update; claude/prismantis -h
 ghostty-theme NAME  # Ghostty's theme on this machine: crust / midnight /
               # deep-ocean / dragon / mocha (no arg lists them); then Cmd+Shift+,
-sd-radio play|toggle|next|prev|stop|now|list  # music in the background
-              # (mpv); prefix+M-m / prefix+alt+m toggles it everywhere
+sd-radio play|toggle|next|prev|stop|volume|now|status|list|ui  # music in
+              # the background (mpv); prefix + Alt+m toggles it, prefix +
+              # Alt+p the player, in tmux, herdr, the Herdr app and Rex
 ```

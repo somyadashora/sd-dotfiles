@@ -83,8 +83,12 @@
 # RADIO (bin/sd-radio: mpv in the background; the tools installers'
 # --with-radio installs it):
 #   Ctrl+b + Alt+m          - Play / pause (nothing playing: the first station)
+#   Ctrl+b + Alt+p          - The player: what plays and the stations. Space
+#                             play/pause, n/p next/prev (the next station on a
+#                             stream), s stop, +/- volume, 1-9 or j/k Enter a
+#                             station, q/Esc close
 #   The tab bar shows what plays, before the time; nothing when idle.
-#   sd-radio play NAME|URL, next, prev, stop, list - the rest, in a shell
+#   sd-radio play NAME|URL, next, prev, stop, volume, list - in a shell
 #
 # PLUGINS:
 #   herdr-navigator — one fuzzy list over every workspace, agent, session,
@@ -418,6 +422,16 @@ key = "prefix+alt+m"
 type = "shell"
 command = '''d=$(readlink "$HOME/.config/herdr/config.toml") && exec "${d%/*}/../bin/sd-radio" toggle'''
 description = "radio play / pause"
+
+# The radio player: what plays, the stations, a key per action (sd-radio ui).
+# tmux, the Herdr app and Rex have it on the same key.
+[[keys.command]]
+key = "prefix+alt+p"
+type = "popup"
+command = '''d=$(readlink "$HOME/.config/herdr/config.toml") && exec "${d%/*}/../bin/sd-radio" ui'''
+description = "radio player"
+width = "60%"
+height = "60%"
 
 # The same block herdr-cs prints in the shell. The ^ anchor matters: without it
 # the pattern would match this very line and restart the range.
