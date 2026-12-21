@@ -33,6 +33,7 @@ BREWFILE="${BREWFILE:-$SCRIPT_DIR/Brewfile}"
 FORCE=0
 SKIP_CASKS=0
 SKIP_HERDR=0
+SKIP_PRISMANTIS=0
 SKIP_RUSTUP=0
 NO_LOG=0
 LOG_FILE="${LOG_FILE:-$OPT_DIR/install-macos-tools.log}"
@@ -53,6 +54,8 @@ Options:
   --skip-herdr   Do not install herdr, its plugins or the Herdr app's powertools.
   --skip-rustup  Do not bootstrap Rust/cargo via rustup; the two herdr plugins
                  that build from source are then skipped.
+  --skip-prismantis
+                 Do not install the prismantis mod for Claude Code.
   --no-log       Do not write a transcript of this run to LOG_FILE.
   -h, --help     Show this help.
 
@@ -72,6 +75,7 @@ while [[ $# -gt 0 ]]; do
     --force) FORCE=1 ;;
     --skip-casks) SKIP_CASKS=1 ;;
     --skip-herdr) SKIP_HERDR=1 ;;
+    --skip-prismantis) SKIP_PRISMANTIS=1 ;;
     --skip-rustup) SKIP_RUSTUP=1 ;;
     --no-log) NO_LOG=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -657,6 +661,18 @@ install_herdr_powertools() {
   OPT_DIR="$OPT_DIR" bash "$SCRIPT_DIR/../herdr-app/powertools"
 }
 
+# prismantis, the Claude Code mod that draws replies (diagrams, coloured
+# tables and code, chat bubbles): claude/prismantis adds its marketplace at
+# the pinned release and installs it, only where Claude Code is installed and
+# prismantis is not. One found installed is left as it is, on or off.
+install_prismantis() {
+  if ! have claude; then
+    ok "No Claude Code here; skipping prismantis (claude/prismantis adds it later)."
+    return 0
+  fi
+  sh "$SCRIPT_DIR/../claude/prismantis"
+}
+
 # zsh/.zshrc runs `compinit -i`, which silently SKIPS completion directories
 # that group or others can write — and Homebrew's share/zsh is group-writable
 # when Homebrew was set up for more than one user, so every brew tool's
@@ -755,6 +771,11 @@ main() {
   else
     run_step install_herdr_plugins
     run_step install_herdr_powertools
+  fi
+  if [[ "$SKIP_PRISMANTIS" == 1 ]]; then
+    warn "Skipping prismantis (--skip-prismantis)."
+  else
+    run_step install_prismantis
   fi
   run_step fix_zsh_completion_dirs
 

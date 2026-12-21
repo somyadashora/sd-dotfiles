@@ -66,6 +66,12 @@ abbrev-alias herdr-app-cs="cat \$DOTFILES_DIR/herdr-app/cheatsheet.txt"
 # Regenerate with keyboard/scripts/gen-keymap-art after a keymap change.
 abbrev-alias sofle-cs="cat \$DOTFILES_DIR/keyboard/keymap.txt"
 
+# prismantis on | off | status | update: Claude Code's prismantis mod (replies
+# drawn with diagrams, coloured tables, chat bubbles), turned on or off for
+# new sessions; /reload-plugins brings an open one along. A function, so the
+# word after it is an argument. claude/prismantis --help says the rest.
+prismantis() { "$DOTFILES_DIR/claude/prismantis" "$@"; }
+
 # watchtty [TTY]: live process list of a terminal (default: this one). A
 # function, not an alias — an alias cannot take the TTY argument. --forest is
 # procps-only (Linux); BSD ps (macOS) gets the same list without the tree.

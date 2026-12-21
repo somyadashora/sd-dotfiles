@@ -484,6 +484,71 @@ else
   fail "herdr-skills:"; cat "$hs/1.log" "$hs/2.log" "$hs/3.log" | sed 's/^/      | /'
 fi
 
+echo "== prismantis"
+# claude/prismantis (POSIX sh, so under dash too) against a stand-in claude
+# that keeps its state in files and logs each call: it installs at the pin,
+# a rerun leaves it alone (and with -q says nothing), off / on call disable
+# / enable, an install never turns back on one that is off, update moves a
+# stale pin in settings.json, and with no claude or an old one it does
+# nothing.
+pm="$work/prismantis"
+mkdir -p "$pm/bin" "$pm/cc"
+cat > "$pm/bin/claude" <<'STUB'
+#!/bin/sh
+st=$PM_STATE
+echo "$*" >> "$st/calls"
+case $* in
+  --version) echo "${PM_VERSION:-2.1.353} (Claude Code)" ;;
+  "plugin list --json")
+    if [ -f "$st/installed" ]; then
+      printf '[\n  {\n    "id": "prismantis@prismantis",\n    "version": "0.55.0",\n    "scope": "user",\n    "enabled": %s\n  }\n]\n' "$(cat "$st/installed")"
+    else echo '[]'; fi ;;
+  "plugin marketplace list") echo "Configured marketplaces:"; [ -f "$st/market" ] && printf '\n  > prismantis\n' ;;
+  "plugin marketplace add "*) touch "$st/market" ;;
+  "plugin marketplace remove "*) rm -f "$st/market" "$st/installed" ;;
+  "plugin install "*) echo true > "$st/installed" ;;
+  "plugin enable "*) echo true > "$st/installed" ;;
+  "plugin disable "*) echo false > "$st/installed" ;;
+  "plugin uninstall "*) rm -f "$st/installed" ;;
+  "plugin update "*) ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$pm/bin/claude"
+pm_pin=$(sed -n 's/^PIN=//p' "$repo/claude/prismantis")
+pm_sh="sh"
+command -v dash >/dev/null 2>&1 && pm_sh=dash
+pm_run() { PM_STATE="$pm" CLAUDE_CONFIG_DIR="$pm/cc" PATH="$pm/bin:/usr/bin:/bin" "$pm_sh" "$repo/claude/prismantis" "$@"; }
+pm_ok=1
+pm_run >"$pm/1.log" 2>&1
+grep -qx "plugin marketplace add NahumLitvin/prismantis#$pm_pin --scope user" "$pm/calls" \
+  && grep -qx 'plugin install prismantis@prismantis --scope user' "$pm/calls" \
+  && grep -q 'installed and on' "$pm/1.log" || pm_ok=0
+: > "$pm/calls"; pm_run -q >"$pm/2.log" 2>&1
+[ ! -s "$pm/2.log" ] && ! grep -q 'install\|enable' "$pm/calls" || pm_ok=0
+pm_run off >"$pm/3.log" 2>&1
+[ "$(cat "$pm/installed")" = false ] || pm_ok=0
+: > "$pm/calls"; pm_run >"$pm/4.log" 2>&1
+grep -q ': off (claude/prismantis on' "$pm/4.log" && ! grep -q 'install\|enable' "$pm/calls" || pm_ok=0
+pm_run on >"$pm/5.log" 2>&1
+[ "$(cat "$pm/installed")" = true ] || pm_ok=0
+printf '{\n  "extraKnownMarketplaces": {"prismantis": {"source": {"source": "github", "repo": "NahumLitvin/prismantis", "ref": "v0.1.0"}}}\n}\n' > "$pm/cc/settings.json"
+pm_run status >"$pm/6.log" 2>&1
+grep -q "pinned at v0.1.0; this checkout pins $pm_pin" "$pm/6.log" || pm_ok=0
+: > "$pm/calls"; pm_run update >"$pm/7.log" 2>&1
+grep -q "\"ref\": \"$pm_pin\"" "$pm/cc/settings.json" && grep -qx 'plugin update prismantis@prismantis --scope user' "$pm/calls" \
+  && ! grep -q 'pinned at' "$pm/7.log" || pm_ok=0
+rm -f "$pm/installed" "$pm/market"; : > "$pm/calls"; PM_VERSION=2.1.200 pm_run >"$pm/8.log" 2>&1
+grep -q 'needs Claude Code 2.1.287' "$pm/8.log" && ! grep -q 'install\|marketplace add' "$pm/calls" || pm_ok=0
+pm_shell=$(command -v "$pm_sh")
+PATH="$pm/none" CLAUDE_CONFIG_DIR="$pm/cc" "$pm_shell" "$repo/claude/prismantis" >"$pm/9.log" 2>&1 \
+  && grep -q 'not installed here' "$pm/9.log" || pm_ok=0
+if [ "$pm_ok" = 1 ]; then
+  pass "prismantis ($pm_sh): installs at $pm_pin, rerun leaves it, off/on, an off one stays off, update moves the pin, old or no claude does nothing"
+else
+  fail "prismantis:"; for f in "$pm"/[0-9].log; do echo "    -- $f"; sed 's/^/      | /' "$f"; done; sed 's/^/      calls | /' "$pm/calls"
+fi
+
 echo "== rex"
 # rex/themes/sd-catppuccin-mocha is a copy of ghostty/config's colour lines,
 # so that Rex and Ghostty draw the same terminal: the two must not drift apart.

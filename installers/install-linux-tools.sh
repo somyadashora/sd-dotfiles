@@ -29,6 +29,7 @@ FORCE=0
 SKIP_FONTS=0
 SKIP_RUSTUP=0
 SKIP_HERDR=0
+SKIP_PRISMANTIS=0
 SKIP_TMUX=0
 NO_LOG=0
 # tmux: the host's own is kept when it is at least TMUX_MIN; below that (or
@@ -54,6 +55,8 @@ Options:
                 build the tree-sitter CLI from source.
   --skip-herdr  Do not install herdr, its plugins or the Herdr app's powertools.
   --skip-tmux   Do not build tmux, even when the host's tmux is too old.
+  --skip-prismantis
+                Do not install the prismantis mod for Claude Code.
   --no-log      Do not write a transcript of this run to LOG_FILE.
   -h, --help    Show this help.
 
@@ -86,6 +89,7 @@ while [[ $# -gt 0 ]]; do
     --skip-fonts) SKIP_FONTS=1 ;;
     --skip-rustup) SKIP_RUSTUP=1 ;;
     --skip-herdr) SKIP_HERDR=1 ;;
+    --skip-prismantis) SKIP_PRISMANTIS=1 ;;
     --skip-tmux) SKIP_TMUX=1 ;;
     --no-log) NO_LOG=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -914,6 +918,18 @@ install_herdr_powertools() {
   OPT_DIR="$OPT_DIR" bash "$SCRIPT_DIR/../herdr-app/powertools"
 }
 
+# prismantis, the Claude Code mod that draws replies (diagrams, coloured
+# tables and code, chat bubbles): claude/prismantis adds its marketplace at
+# the pinned release and installs it, only where Claude Code is installed and
+# prismantis is not. One found installed is left as it is, on or off.
+install_prismantis() {
+  if ! have claude; then
+    ok "No Claude Code here; skipping prismantis (claude/prismantis adds it later)."
+    return 0
+  fi
+  sh "$SCRIPT_DIR/../claude/prismantis"
+}
+
 install_meslo_font() {
   [[ "$SKIP_FONTS" == 1 ]] && return 0
 
@@ -1248,6 +1264,11 @@ main() {
     run_step install_herdr "$arch"
     run_step install_herdr_plugins
     run_step install_herdr_powertools
+  fi
+  if [[ "$SKIP_PRISMANTIS" == 1 ]]; then
+    warn "Skipping prismantis (--skip-prismantis)."
+  else
+    run_step install_prismantis
   fi
   run_step install_meslo_font
   run_step check_existing_only_tools

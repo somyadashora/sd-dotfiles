@@ -15,6 +15,9 @@ import {
   mergeAgents,
   modelName,
   needsFullWidth,
+  modNeedsFullWidth,
+  drawnByMod,
+  tableWidth,
   paneKey,
   parseGitStatus,
   parseNumstat,
@@ -268,10 +271,32 @@ test('formatters', async () => {
   expect(relPath('/etc/hosts', '/repo', '/home/me')).toBe('/etc/hosts')
 })
 
-test('a reply keeps the full width only for a long code line or table row', async () => {
+test('a reply keeps the full width only for a long code line or a wide table', async () => {
   const long = 'x'.repeat(130)
   expect(needsFullWidth(`Some prose ${long}`, 110)).toBe(false)
   expect(needsFullWidth(`Text\n\`\`\`ts\nconst a = '${long}'\n\`\`\`\nmore`, 110)).toBe(true)
   expect(needsFullWidth(`| a | ${long} |`, 110)).toBe(true)
   expect(needsFullWidth('```\nshort\n```', 110)).toBe(false)
+  // Under 110 as typed, 117 as drawn: each column at its widest cell.
+  const wide = [
+    '| Cache | Hit rate | Miss latency (ns) | Area (um^2) | Power (mW) | Notes on the policy used |',
+    '|---|---:|---:|---:|---:|---|',
+    '| Random 4-way | 91.0% | 35 | 1520 | 10.7 | true LRU with a 6-bit age matrix per set |',
+  ]
+  expect(Math.max(...wide.map(line => line.length))).toBeLessThan(110)
+  expect(tableWidth(wide)).toBe(117)
+  expect(needsFullWidth(`Text\n\n${wide.join('\n')}\n\nmore`, 110)).toBe(true)
+  expect(needsFullWidth('| `a` | **b** |\n|---|---|\n| c | d |', 110)).toBe(false)
+  expect(tableWidth(['| `a` | **b** |', '|:--|--:|'])).toBe(9)
+})
+
+test('a reply a mod drew keeps the full width for a diagram, else as measured in its frame', async () => {
+  const table = '| Cache | Hit rate |\n|---|---|\n| LRU 4-way | 94.2% |'
+  expect(modNeedsFullWidth(`Prose\n\n${table}`, 110)).toBe(false)
+  expect(modNeedsFullWidth('Prose\n\n```mermaid\nflowchart LR\n  a --> b\n```', 110)).toBe(true)
+  expect(modNeedsFullWidth(`\`\`\`\n${'x'.repeat(109)}\n\`\`\``, 110)).toBe(true)
+  expect(needsFullWidth(`\`\`\`\n${'x'.repeat(109)}\n\`\`\``, 110)).toBe(false)
+  expect(drawnByMod([{ plugin: 'prismantis' }])).toBe(true)
+  expect(drawnByMod([{ plugin: 'other' }, { plugin: 'engine' }])).toBe(false)
+  expect(drawnByMod([])).toBe(false)
 })

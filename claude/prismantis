@@ -1,0 +1,181 @@
+#!/bin/sh
+# prismantis — install Claude Code's prismantis mod, and turn it on or off.
+#
+# prismantis (NahumLitvin/prismantis, MIT) redraws Claude Code's transcript:
+# mermaid diagrams drawn as pictures, tables and code in colour, your prompts
+# and Claude's replies as chat bubbles, 18 themes (/prismantis setup). It is
+# a marketplace plugin: Claude Code keeps its copy in
+# ${CLAUDE_CONFIG_DIR:-~/.claude}/plugins, and nothing of it is in this repo.
+# The marketplace is pinned to a release tag (PIN), whose own marketplace
+# file pins the archive by sha256.
+#
+#   claude/prismantis [install]  install it at PIN where it is not installed;
+#                                one it finds installed (on or off) is left
+#                                as it is
+#   claude/prismantis on | off   turn it on / off for new sessions; in a
+#                                session already open, /reload-plugins
+#   claude/prismantis status     installed or not, version, on or off
+#   claude/prismantis update     move the marketplace to PIN and update it
+#   claude/prismantis remove     uninstall it and its marketplace
+#   -q                           say only what changed (install)
+#
+# In a session, /plugin can turn it off and on too; the shell has the
+# `prismantis` function for this script (shell/aliases.sh).
+# The tool installers run `install`; getdotfiles never does. Needs Claude
+# Code 2.1.287 or later. POSIX sh: bash 3.2 and dash.
+set -u
+
+PIN=v0.55.1
+REPO=NahumLitvin/prismantis
+ID=prismantis@prismantis
+MARKET=prismantis
+NEEDS=2.1.287
+
+quiet=0
+cmd=install
+for arg in "$@"; do
+  case $arg in
+    -q|--quiet) quiet=1 ;;
+    install|on|off|status|update|remove) cmd=$arg ;;
+    -h|--help) sed -n -e '/^set -u/q' -e '2,$p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "prismantis: unknown argument '$arg' (see --help)" >&2; exit 2 ;;
+  esac
+done
+
+say() { [ "$quiet" = 1 ] || printf '%s\n' "$*"; }
+
+if ! command -v claude >/dev/null 2>&1; then
+  say "prismantis: Claude Code is not installed here; nothing to do."
+  [ "$cmd" = install ] || [ "$cmd" = status ] || exit 1
+  exit 0
+fi
+
+# 0 when version $1 >= $2 (dotted numbers).
+at_least() {
+  printf '%s\n%s\n' "$2" "$1" | awk -F. '
+    NR == 1 { for (i = 1; i <= 3; i++) want[i] = $i + 0 }
+    NR == 2 { for (i = 1; i <= 3; i++) { have = $i + 0
+                if (have > want[i]) exit 0
+                if (have < want[i]) exit 1 }
+              exit 0 }'
+}
+
+# state: sets installed (0/1), enabled (true/false/"") and version from
+# `claude plugin list --json`, which prints one key per line.
+state() {
+  out=$(claude plugin list --json 2>/dev/null) || out=
+  # shellcheck disable=SC2046  # three words, none with a space
+  set -- $(printf '%s\n' "$out" | awk -v id="\"$ID\"" '
+    $1 == "\"id\":" { mine = ($2 == id || $2 == id ",") ; if (mine) found = 1 }
+    mine && $1 == "\"version\":" { v = $2; gsub(/[",]/, "", v) }
+    mine && $1 == "\"enabled\":" { e = $2; gsub(/[",]/, "", e) }
+    END { print (found ? 1 : 0), (e == "" ? "-" : e), (v == "" ? "-" : v) }')
+  installed=$1 enabled=$2 version=$3
+}
+
+describe() {
+  if [ "$installed" != 1 ]; then
+    say "prismantis: not installed (claude/prismantis installs it)"
+    return 0
+  fi
+  if [ "$enabled" = false ]; then how=off other=on; else how=on other=off; fi
+  say "prismantis $version: $how (claude/prismantis $other, or /plugin in a session)"
+  ref=$(entry_ref)
+  if [ -n "$ref" ] && [ "$ref" != "$PIN" ]; then
+    say "  pinned at $ref; this checkout pins $PIN: claude/prismantis update moves it there"
+  fi
+}
+
+SETTINGS=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json
+
+# The ref user settings pin the marketplace at, if any (jq, else python3).
+entry_ref() {
+  [ -f "$SETTINGS" ] || return 0
+  if command -v jq >/dev/null 2>&1; then
+    jq -r --arg m "$MARKET" '.extraKnownMarketplaces[$m].source.ref // empty' "$SETTINGS" 2>/dev/null
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -I -c 'import json, sys
+try: print(json.load(open(sys.argv[1]))["extraKnownMarketplaces"][sys.argv[2]]["source"].get("ref", ""))
+except Exception: pass' "$SETTINGS" "$MARKET"
+  fi
+}
+
+# Points user settings' marketplace entry at PIN. Claude Code refuses to add
+# a marketplace whose source differs from that entry, and removing the
+# marketplace would uninstall the plugin, so moving the pin is an edit here.
+# Written back with cat, so a linked settings.json stays a link.
+pin_entry() {
+  [ -f "$SETTINGS" ] || return 0
+  [ "$(entry_ref)" = "$PIN" ] && return 0
+  tmp=$SETTINGS.sd-prismantis.$$
+  if command -v jq >/dev/null 2>&1; then
+    jq --arg m "$MARKET" --arg ref "$PIN" \
+      'if .extraKnownMarketplaces[$m].source then .extraKnownMarketplaces[$m].source.ref = $ref else . end' \
+      "$SETTINGS" >"$tmp"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+src = d.get("extraKnownMarketplaces", {}).get(sys.argv[2], {}).get("source")
+if isinstance(src, dict): src["ref"] = sys.argv[3]
+json.dump(d, open(sys.argv[4], "w"), indent=2); open(sys.argv[4], "a").write("\n")' \
+      "$SETTINGS" "$MARKET" "$PIN" "$tmp"
+  else
+    echo "prismantis: needs jq or python3 to move the pin in $SETTINGS" >&2
+    return 1
+  fi || { rm -f "$tmp"; return 1; }
+  cat "$tmp" >"$SETTINGS" && rm -f "$tmp"
+}
+
+have_market() {
+  claude plugin marketplace list 2>/dev/null | grep -q "^ *> $MARKET\$"
+}
+
+install() {
+  claude_version=$(claude --version 2>/dev/null | awk '{ print $1; exit }')
+  if [ -n "$claude_version" ] && ! at_least "$claude_version" "$NEEDS"; then
+    say "prismantis: needs Claude Code $NEEDS or later (this is $claude_version); run 'claude update' first."
+    return 0
+  fi
+  if ! have_market; then
+    pin_entry || return 1
+    claude plugin marketplace add "$REPO#$PIN" --scope user >/dev/null || {
+      echo "prismantis: could not add the $REPO marketplace" >&2; return 1; }
+  fi
+  claude plugin install "$ID" --scope user >/dev/null || {
+    echo "prismantis: could not install $ID" >&2; return 1; }
+  state
+  printf '%s\n' "prismantis $version installed and on. Try /prismantis demo; /prismantis setup picks a theme."
+}
+
+state
+case $cmd in
+  install)
+    if [ "$installed" = 1 ]; then describe; else install; fi ;;
+  status)
+    quiet=0; describe ;;
+  on)
+    [ "$installed" = 1 ] || { install; exit $?; }
+    if [ "$enabled" = false ]; then
+      claude plugin enable "$ID" --scope user >/dev/null || exit 1
+    fi
+    echo "prismantis: on for new sessions (an open session: /reload-plugins)." ;;
+  off)
+    if [ "$installed" != 1 ]; then echo "prismantis: not installed; nothing to turn off."; exit 0; fi
+    if [ "$enabled" != false ]; then
+      claude plugin disable "$ID" --scope user >/dev/null || exit 1
+    fi
+    echo "prismantis: off for new sessions (an open session: /reload-plugins). Claude Code draws replies itself again." ;;
+  update)
+    pin_entry || exit 1
+    claude plugin marketplace add "$REPO#$PIN" --scope user >/dev/null || exit 1
+    if [ "$installed" = 1 ]; then
+      claude plugin update "$ID" --scope user >/dev/null || exit 1
+    else
+      install || exit 1
+    fi
+    state; describe ;;
+  remove)
+    if [ "$installed" = 1 ]; then claude plugin uninstall "$ID" --scope user >/dev/null || exit 1; fi
+    if have_market; then claude plugin marketplace remove "$MARKET" >/dev/null || exit 1; fi
+    echo "prismantis: removed." ;;
+esac

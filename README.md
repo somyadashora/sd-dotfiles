@@ -376,6 +376,7 @@ herdr-cs                 # print the herdr cheatsheet (keys + plugin usage)
 rex-cs                   # print the Rex cheatsheet (the same keys, in Rex)
 git-cs                   # print the git aliases
 getdotfiles              # pull this repo; says so if the pull left a file broken
+prismantis on | off      # Claude Code's prismantis mod, for new sessions
 prompt-check             # verify Nerd Font glyphs render correctly
 ```
 
@@ -471,8 +472,9 @@ src/cache.ts ×3
 - At 80% context or 80% of the 5-hour limit it says so once, and with the
   sidebar closed a band above the prompt offers **Compact now**.
 - **Replies are kept to 110 columns** on a wide terminal, which is easier
-  to read. A reply with a code block or table wider than that keeps the
-  full width, so neither wraps.
+  to read. A reply with a code block or table wider than that (a table
+  measured as drawn, borders and all) keeps the full width, so neither
+  wraps; with prismantis (below), so does one with a diagram.
 
 **Keys.** `ctrl+x tab` moves into the sidebar and Esc back to the prompt.
 In it, `j` / `k` (or ↓ / ↑) walk the rows, `g` / `G` go to the first and
@@ -487,6 +489,39 @@ above the prompt, in three columns. `install.sh` adds the mod to
 this checkout and a pull updates it. Change the key, the reply width (0
 turns it off), the sidebar's width or opening at start in `/config`: search
 for sd-sidebar.
+
+### prismantis (Claude Code replies, drawn)
+
+[prismantis](https://github.com/NahumLitvin/prismantis) (MIT) is a Claude
+Code mod that redraws the transcript: mermaid diagrams drawn as pictures,
+tables and code in colour, your prompts and Claude's replies as chat
+bubbles, and 18 themes. The tool installers install it where Claude Code is
+(`--skip-prismantis` leaves it out); on a machine that has only pulled,
+`claude/prismantis` installs it. It comes from its own marketplace, pinned
+to a release, and Claude Code keeps the copy: nothing of it is in this repo.
+
+**On and off:**
+
+```bash
+prismantis off       # Claude Code draws replies itself again
+prismantis on
+prismantis status    # installed? which version? on or off?
+```
+
+That is for new sessions; in one already open, run `/reload-plugins`. In a
+session, `/plugin` can turn it off and on too.
+For one session only: `claude --settings
+'{"enabledPlugins":{"prismantis@prismantis":false}}'`. An installer run
+never turns it back on.
+
+In a session: `/prismantis demo` shows what it draws, `/prismantis setup`
+picks a theme and styles (catppuccin-mocha by default, as the repo's
+accent), `/prismantis theme kanagawa-wave` switches the theme. Its options
+are in `/config` (search for prismantis). One of them, **Diagram hints**,
+adds about 630 tokens to every prompt so the model knows diagrams draw
+here; turn it off there if that matters more than the diagrams.
+`prismantis update` moves it to the release this checkout pins, and
+`claude/prismantis remove` takes it out.
 
 ---
 
@@ -511,6 +546,7 @@ claude/
   statusline.sh                 # Claude Code status line (prompt-tc capsules)
   themes/  gen-themes           # Claude Code /theme themes, one per prompt scheme
   mods/sd-sidebar/              # Claude Code mod: sidebar, replies at 110 columns
+  prismantis                    # install the prismantis mod; turn it on / off
 ghostty/config                  # terminal config
 herdr/
   config.toml                   # keys mirror tmux; cheatsheet block at the top

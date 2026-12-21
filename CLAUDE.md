@@ -254,7 +254,9 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # installed and given back where not; what is not linked
                                 # yet named, with install.sh), its keys matching
                                 # herdr-app/gen-keys, its JSON and (with node) JS parsing,
-                                # and sd-side's task-list script and rules.
+                                # and sd-side's task-list script and rules; claude/prismantis
+                                # against a stand-in claude (install at the pin, off stays
+                                # off, update moves the pin, old or no claude).
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -2167,11 +2169,30 @@ Facts it rests on, each found the hard way:
 - **Reply width is padding, not width**: a `Box` with `width` around the
   engine's own `AssistantMessage` node is refused ("engine node under a Box
   with prop width"), so it is `paddingRight = columns - (110 + 2)` (the 2 is
-  the reply's `● ` gutter). A reply holding a fenced code line or a table row
+  the reply's `● ` gutter). A reply holding a fenced code line or a table
   wider than 110 keeps the whole width (`needsFullWidth`), since one render
-  hook sees the reply as one node and a wrapped table is unreadable. Checked
+  hook sees the reply as one node and a wrapped table is unreadable. A
+  table is measured **as drawn** (`tableWidth`: each column at its widest
+  cell, a space either side and a rule between — the engine and prismantis
+  box it alike), since its markdown can fit when the box does not. Checked
   by resuming a hand-made transcript: prose lines end at 112, a 140-column
   code line's reply runs full width.
+- **A mod that draws the reply itself** (prismantis, see `## prismantis`)
+  lays it out for `e.viewport`, and **`next()` may not change the
+  viewport** ("next() passed an argument with a changed viewport (the
+  envelope is the engine's …)": the hook is skipped), so it cannot be told
+  the padded width, and padding squeezed its 117-column table into 110
+  with every row broken. Instead the hook reads `next.trace` after
+  `await next(e)`: it ends short of the `engine` entry when a link beneath
+  answered itself (`drawnByMod`), and then `modNeedsFullWidth` decides — a
+  mermaid fence always keeps the width (its picture is laid out to the
+  viewport), the rest is measured 2 columns tighter for the mod's frame.
+  Prose-only replies stay padded, bubble and all. **Which mod is outer
+  matters**, and was checked rather than read: with prismantis installed
+  from its marketplace and sd-sidebar from `CLAUDE_CODE_PLUGIN_DIRS`,
+  sd-sidebar is outer. Both in that variable, the first listed is outer;
+  prismantis first never calls `next` for a reply it draws, so the 110
+  limit is lost. Don't list prismantis there.
 - **`$` may only be passed to a function declared at the top level of the
   file** (or imported from the mod's own files); `claude plugin validate`
   refuses anything else, which is why every helper taking `$` and the state
@@ -2197,7 +2218,7 @@ Facts it rests on, each found the hard way:
   15 s otherwise.
 
 **Checks.** `claude plugin validate claude/mods/sd-sidebar` and
-`claude plugin test claude/mods/sd-sidebar` (28 tests: `tests/model.test.ts`
+`claude plugin test claude/mods/sd-sidebar` (29 tests: `tests/model.test.ts`
 for the pure parts in `hooks/model.ts`, `tests/sidebar.test.tsx` mounting the
 pane, band, status line and reply under the test kit's stubbed engine); the
 smoke test runs both where `claude` is installed. Claude Code writes its type
@@ -2205,6 +2226,59 @@ declarations into `.claude-plugin/types/` (gitignored) whenever it loads the
 mod, and the mod's `tsconfig.json` extends the one it writes there, so
 `npx tsc -p claude/mods/sd-sidebar` type-checks it after one load. The
 state's shape is declared in `types/index.d.ts` (`PluginState`).
+
+## prismantis (`claude/prismantis`)
+
+[prismantis](https://github.com/NahumLitvin/prismantis) (MIT) is a Claude
+Code mod that redraws the transcript — mermaid diagrams as pictures, tables
+and code in colour, prompts and replies as chat bubbles, 18 themes — and
+it is **not ours**: it is a marketplace plugin, fetched and pinned like
+Power Tools, never vendored. Unlike them it needs no patch, so Claude
+Code's own plugin manager keeps it (`plugins/cache/prismantis/…` in the
+config dir). `claude/prismantis` (POSIX sh) is the whole of the support:
+
+- `install` (the default): where prismantis is not installed, `claude
+  plugin marketplace add 'NahumLitvin/prismantis#<PIN>' --scope user`, then
+  `claude plugin install prismantis@prismantis --scope user`. Installed,
+  on or off, it is left as it is, so **an installer run never turns back
+  on one the person turned off**. Needs Claude Code 2.1.287+ (checked from
+  `claude --version`); no `claude`, it says so and exits 0.
+- `on` / `off`: `claude plugin enable` / `disable` (user scope), which
+  sets `enabledPlugins["prismantis@prismantis"]` in settings.json. New
+  sessions follow; an open one needs **`/reload-plugins`** (checked: there
+  is no `/reload`). `/plugin` in a session does the same; for one session
+  only, `claude --settings '{"enabledPlugins":{"prismantis@prismantis":false}}'`
+  (checked). prismantis's own `enabled` option (`/config`) is a third way.
+- `status`; `update` moves the pin; `remove` uninstalls it and its
+  marketplace. The shell has a `prismantis` function for the script
+  (`shell/aliases.sh`).
+- The tool installers run it (`install_prismantis`, `--skip-prismantis`),
+  only where `claude` is on PATH. `./install.sh` and `getdotfiles` never
+  do: it fetches.
+
+Facts it rests on, each checked against a scratch `CLAUDE_CONFIG_DIR`:
+
+- **The pin is the marketplace's `ref`**: the release tag's own
+  `marketplace.json` points at a release archive pinned by sha256. Claude
+  Code reports the archive's version, which runs one behind the tag
+  (`v0.55.1` installs `0.55.0`, `v0.54.0` `0.53.1`).
+- **Declaring it is not installing it**: a settings.json with only
+  `extraKnownMarketplaces` + `enabledPlugins` (what `marketplace add` and
+  `install` write) installs nothing, not even through `claude plugin
+  list`; hence the CLI calls.
+- **Removing the marketplace uninstalls the plugin**, and `marketplace
+  add` refuses a source that differs from the settings entry ("its source
+  doesn't match its extraKnownMarketplaces entry"). So `update` edits the
+  entry's `ref` to PIN (jq, else python3, written back with `cat` so a
+  linked settings.json stays a link), adds the marketplace again (it now
+  matches), then `claude plugin update`. On or off survives it.
+- `claude plugin list --json` prints one key per line, so the state is
+  read with awk, no jq needed.
+- Its `diagramHints` option (on by default) adds about 630 tokens to every
+  prompt; left at prismantis's default, and the README says where to turn
+  it off.
+- How it sits with sd-sidebar's 110-column replies: see **A mod that draws
+  the reply itself** under `## Claude Code sidebar mod`.
 
 ## Critical tmux format rule
 
@@ -2762,6 +2836,8 @@ italic-check  # print an upright/italic pair — does this terminal really
 watch-ps PROC # live one-process dashboard in the CURRENT terminal (no tmux):
               # ps tree + CPU/RAM/disk-I/O vitals in plain words under watch -d
               # -n 1. Target by pid/name, or no arg = newest process you own
+prismantis on|off  # Claude Code's prismantis mod, for new sessions (an open
+              # one: /reload-plugins); status, update; claude/prismantis -h
 ghostty-theme NAME  # Ghostty's theme on this machine: crust / midnight /
               # deep-ocean / dragon / mocha (no arg lists them); then Cmd+Shift+,
 ```

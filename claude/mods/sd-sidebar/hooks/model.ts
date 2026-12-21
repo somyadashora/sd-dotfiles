@@ -513,18 +513,79 @@ export const limitLabel = (kind: string): string => LIMIT_LABEL[kind] ?? kind.re
 
 // ----------------------------------------------------------------- prose
 
+const tableCells = (line: string): string[] =>
+  line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/(?<!\\)\|$/, '')
+    .split(/(?<!\\)\|/)
+    .map(cell => cell.replace(/\*\*|`/g, '').trim())
+
+/**
+ * Columns a markdown table takes drawn in a box, as the engine and
+ * prismantis draw one: each column as wide as its widest cell, with a space
+ * either side and a rule between. The separator row (`|---|:--:|`) is not
+ * drawn as typed, so it is not measured.
+ */
+export function tableWidth(rows: readonly string[]): number {
+  const widths: number[] = []
+  for (const row of rows) {
+    const cells = tableCells(row)
+    if (cells.every(cell => /^:?-+:?$/.test(cell))) continue
+    cells.forEach((cell, i) => {
+      widths[i] = Math.max(widths[i] ?? 0, [...cell].length)
+    })
+  }
+  return widths.length === 0 ? 0 : widths.reduce((sum, w) => sum + w + 3, 1)
+}
+
 /**
  * Whether a reply has to keep the transcript's full width: a fenced code
- * line or a table row longer than `width` would wrap inside a narrower box.
+ * line or a table wider than `width` would wrap inside a narrower box. A
+ * table is measured as drawn, rules and padding included, so one whose
+ * markdown fits can still be too wide.
  */
 export function needsFullWidth(text: string, width: number): boolean {
   let isFenced = false
+  let table: string[] = []
+  const isWideTable = (): boolean => {
+    const isWide = tableWidth(table) > width
+    table = []
+    return isWide
+  }
   for (const line of text.split('\n')) {
+    if (!isFenced && /^\s*\|/.test(line)) {
+      table.push(line)
+      continue
+    }
+    if (isWideTable()) return true
     if (/^\s*(```|~~~)/.test(line)) {
       isFenced = !isFenced
       continue
     }
-    if ((isFenced || /^\s*\|/.test(line)) && [...line].length > width) return true
+    if (isFenced && [...line].length > width) return true
   }
-  return false
+  return isWideTable()
 }
+
+/** Columns a mod's reply frame takes beyond the engine's `● ` gutter. */
+export const MOD_FRAME = 2
+
+/**
+ * Whether a reply that a mod drew itself has to keep the full width. Such a
+ * mod (prismantis) lays its tables and diagrams out for the whole viewport,
+ * which the engine lets no mod above it narrow, and its own frame takes a
+ * little more: so a mermaid diagram always keeps the width, and the rest is
+ * measured as `needsFullWidth` measures it, in the room inside that frame.
+ */
+export function modNeedsFullWidth(text: string, width: number): boolean {
+  return /^\s*(```|~~~)\s*mermaid\b/im.test(text) || needsFullWidth(text, width - MOD_FRAME)
+}
+
+/**
+ * Whether the reply under a render hook was drawn by another mod rather than
+ * the engine: `next.trace` ends short of the engine at a link that answered
+ * itself.
+ */
+export const drawnByMod = (trace: readonly { plugin: string }[]): boolean =>
+  trace.length > 0 && trace[trace.length - 1]?.plugin !== 'engine'

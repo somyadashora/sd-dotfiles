@@ -43,6 +43,8 @@ import {
   mergeAgents,
   modelName,
   needsFullWidth,
+  modNeedsFullWidth,
+  drawnByMod,
   paneKey,
   parseGitStatus,
   parseNumstat,
@@ -1129,13 +1131,22 @@ export const register: Register = (on, options) => {
 
   // Replies at a readable width on a wide terminal, by padding on the right
   // (a Box around the engine's own node takes no width); one with a long
-  // code line or table row keeps the full width.
+  // code line or a wide table keeps the full width. A mod beneath that draws
+  // the reply itself (prismantis) lays it out for the viewport it was handed,
+  // which no hook may narrow: its tables and diagrams would be squeezed into
+  // the padding, so such a reply is measured again inside its frame.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    const drawn = await next(e)
-    if (proseWidth === 0 || e.surface !== 'terminal') return drawn
     const columns = e.viewport?.columns ?? 0
     const width = proseWidth + GUTTER
-    if (columns <= width || needsFullWidth(e.props.text, proseWidth)) return drawn
+    const keepsWidth =
+      proseWidth === 0 ||
+      e.surface !== 'terminal' ||
+      e.viewport === undefined ||
+      columns <= width ||
+      needsFullWidth(e.props.text, proseWidth)
+    if (keepsWidth) return next(e)
+    const drawn = await next(e)
+    if (drawnByMod(next.trace) && modNeedsFullWidth(e.props.text, proseWidth)) return drawn
     const { Box } = $.ui.resolve(e)
     return <Box paddingRight={columns - width}>{drawn}</Box>
   })
