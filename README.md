@@ -433,28 +433,37 @@ conversation with what the status line has no room for. `ctrl+x s` (or
 ╚════██║██║  ██║
 ███████║██████╔╝
 ╚══════╝╚═════╝
-Opus 5.5 · high  ◐ 1:12
-$0.18 this turn
-ctx   ████████░░░░░░░░░░░░ 42% 84k/200k
-5h    ███████████████░░░░░ 75% ⟳1h29m
-7d    ██░░░░░░░░░░░░░░░░░░ 12%
-cost  $1.25
-GIT main ^1 *1 ?1 +4 -2
 
-AGENTS 1 working · 1 done
-◐ Explore Find the cache code 1m
-│ Reading src/cache.ts
-└ ✓ general-purpose Check the tests
+╭─ Opus 5.5  high ─────────────────────────╮
+│ ◐ 1:12  $0.18 this turn                  │
+│ ctx   ████████░░░░░░░░░░░░ 42% 84k/200k  │
+│ 5h    ███████████████░░░░░ 75% ⟳1h29m    │
+│ 7d    ██░░░░░░░░░░░░░░░░░░ 12%           │
+│ cost  $1.25                              │
+╰──────────────────────────────────────────╯
 
-TASKS 1/3
-████████░░░░░░░░░░░░░░░░
-✓ #1 Write the mod
-◐ #2 Testing it
-○ #3 Ship it after #2
+╭─ GIT  main ──────────────────────────────╮
+│ ^1 *1 ?1 +4 -2                           │
+╰──────────────────────────────────────────╯
 
-FILES 2
-src/cache.ts ×3
-~/notes.md
+╭─ AGENTS  1 working · 1 done ─────────────╮
+│ ◐ Explore Find the cache code 1m         │
+│ │ Reading src/cache.ts                   │
+│ └ ✓ general-purpose Check the tests      │
+╰──────────────────────────────────────────╯
+
+╭─ TASKS  1/3 ─────────────────────────────╮
+│ ████████░░░░░░░░░░░░░░░░                 │
+│ ✓ #1 Write the mod                       │
+│ ◐ #2 Testing it                          │
+│ ○ #3 Ship it after #2                    │
+╰──────────────────────────────────────────╯
+
+╭─ FILES  2 ───────────────────────────────╮
+│ src/cache.ts ×3                          │
+│ ~/notes.md                               │
+╰──────────────────────────────────────────╯
+
 ? keys · ctrl+x tab focus · ctrl+x s hide
 ```
 
@@ -483,12 +492,20 @@ row, PgUp / PgDn scroll and `ctrl+x ←` / `→` make it wider or narrower. `?`
 shows them all on a card (Esc or `q` closes it), and the line at the bottom
 says what to press next.
 
+**Look.** Each section sits in a rounded frame of its own neon colour (the
+cyberdream palette: cyan session, orange git, magenta agents, green tasks,
+yellow files), its title a filled pill on the top border, after
+prismantis's chat bubbles. In `/config` (search sd-sidebar), **Look** takes
+`neon`, `theme` (the same frames in your `/theme`'s colours, which suits a
+light theme) or `plain` (no frames, as before). A pane under 30 columns is
+always plain.
+
 In fullscreen it docks on the right; with `CLAUDE_CODE_NO_FLICKER=0` it sits
 above the prompt, in three columns. `install.sh` adds the mod to
 `~/.claude/settings.json` (`env.CLAUDE_CODE_PLUGIN_DIRS`), so it loads from
 this checkout and a pull updates it. Change the key, the reply width (0
-turns it off), the sidebar's width or opening at start in `/config`: search
-for sd-sidebar.
+turns it off), the sidebar's width, its look or opening at start in
+`/config`: search for sd-sidebar.
 
 ### prismantis (Claude Code replies, drawn)
 

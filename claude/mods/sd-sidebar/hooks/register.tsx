@@ -2,12 +2,13 @@
 // conversation with what the status line has no room for: the agent tree,
 // the task list, context and plan limits, git, the files touched. Toggled
 // by a chord (ctrl+x s) or /side; ctrl+x tab gives it the keyboard, where
-// j/k, g/G and a/t/f move and ? shows the keys. Also: replies kept to a
+// j/k, g/G and a/t/f move and ? shows the keys. Each section is a round
+// frame in its own neon (or /theme) colour. Also: replies kept to a
 // readable width, a one-row status line while the pane is open, and a band
 // when the context or the 5-hour limit passes 80%.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, Timer } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren, Timer } from 'claude-code'
 
 import type {
   AgentRow,
@@ -34,6 +35,8 @@ import {
   byId,
   currentTasks,
   cut,
+  frameColors,
+  frameTitle,
   cutLeft,
   gitMarks,
   isActive,
@@ -51,13 +54,16 @@ import {
   parseTask,
   relPath,
   stopwatch,
+  taskLine,
   taskProgress,
   toGauges,
+  toLook,
   tokens,
   untilReset,
   usd,
   waitsOn,
 } from './model'
+import type { Look, Section } from './model'
 
 type $ = EngineInterface
 
@@ -124,7 +130,13 @@ const taskCache = new Map<string, { mtime: number; task: TaskRow | null }>()
 const ended = new Map<string, AgentStatus>()
 
 /** The person's choices (userConfig), set as the module registers. */
-const config = { toggleKey: 'ctrl+x s', proseWidth: 110, autoOpen: true, dockWidth: 44 }
+const config = {
+  toggleKey: 'ctrl+x s',
+  proseWidth: 110,
+  autoOpen: true,
+  dockWidth: 44,
+  look: 'neon' as Look,
+}
 
 // ------------------------------------------------------------ readers
 
@@ -349,6 +361,7 @@ export const register: Register = (on, options) => {
   config.proseWidth = Math.max(0, Math.floor(pick(options.proseWidth, 110)))
   config.autoOpen = pick(options.autoOpen, true)
   config.dockWidth = Math.max(24, Math.floor(pick(options.width, 44)))
+  config.look = toLook(typeof options.look === 'string' ? options.look.trim().toLowerCase() : '')
 
   const { toggleKey, proseWidth } = config
 
@@ -657,6 +670,47 @@ export const register: Register = (on, options) => {
       </Text>
     )
 
+    // Each section in a round frame of its own colour, its title a filled
+    // pill on the top border (prismantis's bubbles, nvim's neon popups); a
+    // narrow pane has no room for frames.
+    const look: Look = isNarrow ? 'plain' : config.look
+    const isFramed = look !== 'plain'
+    /** The columns a section's rows have inside its frame. */
+    const inner = (w: number) => (isFramed ? Math.max(8, w - 4) : w)
+    const frame = (
+      section: Section,
+      w: number,
+      title: string,
+      extra: string | undefined,
+      body: RenderChildren,
+    ) => {
+      const colors = frameColors(look, section)
+      if (colors === null) {
+        return (
+          <Box flexDirection="column">
+            {heading(title, extra)}
+            {body}
+          </Box>
+        )
+      }
+      const t = frameTitle(title, extra, w)
+      return (
+        <Box flexDirection="column">
+          <Box flexDirection="column" borderStyle="round" borderColor={colors.color} paddingX={1}>
+            {body}
+          </Box>
+          <Box position="absolute" top={0} left={2}>
+            <Text wrap="truncate">
+              <Text bold color={colors.ink} backgroundColor={colors.color}>
+                {` ${t.title} `}
+              </Text>
+              {t.extra !== '' && <Text color={colors.color}>{` ${t.extra} `}</Text>}
+            </Text>
+          </Box>
+        </Box>
+      )
+    }
+
     // Model, effort, what the session is doing, this turn's clock and cost.
     const headerRows = (w: number) => {
       const name = modelName(hd.model)
@@ -678,6 +732,17 @@ export const register: Register = (on, options) => {
             : hd.startedAt !== undefined
               ? `session ${ago(now - hd.startedAt)}`
               : ''
+      // Framed, the model and effort are the frame's title: one line left.
+      if (isFramed) {
+        return (
+          <Text wrap="truncate">
+            <Text color={state.color}>
+              {state.mark} {cut(state.words, 18)}
+            </Text>
+            {turnCost !== '' && <Text dimColor>{`  ${turnCost}`}</Text>}
+          </Text>
+        )
+      }
       return (
         <Box flexDirection="column">
           <Text wrap="truncate">
@@ -694,6 +759,30 @@ export const register: Register = (on, options) => {
             </Text>
           )}
         </Box>
+      )
+    }
+
+    // Model, gauges and (unframed) git together: one frame, the model its title.
+    const sessionRows = (w: number) => {
+      if (!isFramed) {
+        return (
+          <Box flexDirection="column">
+            {headerRows(w)}
+            {gaugeRows(w)}
+            {gitRows(w)}
+          </Box>
+        )
+      }
+      const name = hd.model === '' ? 'SESSION' : modelName(hd.model)
+      return frame(
+        'session',
+        w,
+        name,
+        hd.effort,
+        <Box flexDirection="column">
+          {headerRows(inner(w))}
+          {gaugeRows(inner(w))}
+        </Box>,
       )
     }
 
@@ -757,7 +846,8 @@ export const register: Register = (on, options) => {
     }
 
     // The agent tree: parents above children, the busy ones first.
-    const agentRows = (w: number) => {
+    const agentRows = (outer: number) => {
+      const w = inner(outer)
       const counts = agentCounts(rows)
       const summary = [
         counts.active ? `${counts.active} working` : '',
@@ -785,10 +875,15 @@ export const register: Register = (on, options) => {
         ring.agents.push(`agent-${row.id}`)
         if (openIds.has(row.id)) ring.agents.push(`view-${row.id}`)
       }
-      return (
+      // Framed, an empty list is the frame alone, "none yet" on its border.
+      const isEmpty = lines.length === 0
+      return frame(
+        'agents',
+        outer,
+        'AGENTS',
+        isEmpty && isFramed ? 'none yet' : summary,
         <Box flexDirection="column">
-          {heading('AGENTS', summary)}
-          {lines.length === 0 && <Text dimColor>No agents yet.</Text>}
+          {isEmpty && !isFramed && <Text dimColor>No agents yet.</Text>}
           {lines.map(({ row, depth, isLast }) => {
             const indent = depth === 0 ? '' : `${'  '.repeat(depth - 1)}${isLast ? '└ ' : '├ '}`
             const color =
@@ -860,14 +955,16 @@ export const register: Register = (on, options) => {
             )
           })}
           {hidden > 0 && <Text dimColor>+{hidden} earlier</Text>}
-        </Box>
+        </Box>,
       )
     }
 
     // The task list being worked on.
-    const taskRows = (w: number) => {
+    const taskRows = (outer: number) => {
+      const w = inner(outer)
       const current = currentTasks(list)
-      if (current.length === 0) return isNarrow ? null : heading('TASKS', 'none')
+      if (current.length === 0)
+        return isNarrow ? null : frame('tasks', outer, 'TASKS', 'none', null)
       const { done, total, current: doing } = taskProgress(current)
       if (isNarrow) {
         return (
@@ -885,9 +982,12 @@ export const register: Register = (on, options) => {
       // Past 8, fold the finished head of the list into one line.
       const firstOpen = current.findIndex(t => t.status !== 'completed')
       const skip = current.length > 8 && firstOpen > 1 ? Math.min(firstOpen, current.length - 8) : 0
-      return (
+      return frame(
+        'tasks',
+        outer,
+        'TASKS',
+        `${done}/${total}`,
         <Box flexDirection="column">
-          {heading('TASKS', `${done}/${total}`)}
           <Text color="success" wrap="truncate">
             {bar(total === 0 ? 0 : (done / total) * 100, Math.max(4, Math.min(24, w)))}
           </Text>
@@ -908,6 +1008,7 @@ export const register: Register = (on, options) => {
               task.status === 'in_progress' && task.activeForm !== undefined
                 ? task.activeForm
                 : task.subject
+            const fit = taskLine(task.id, words, after, w)
             return (
               <Box flexDirection="column">
                 <Button key={`task-${task.id}`} plain onPress={() => toggleOpen(`task:${task.id}`)}>
@@ -918,9 +1019,9 @@ export const register: Register = (on, options) => {
                       dimColor={task.status === 'completed'}
                       bold={task.status === 'in_progress'}
                     >
-                      {words}
+                      {fit.words}
                     </Text>
-                    {after.length > 0 && <Text dimColor> after #{after.join(' #')}</Text>}
+                    {fit.after !== '' && <Text dimColor>{fit.after}</Text>}
                   </Text>
                 </Button>
                 {isOpenTask && (
@@ -934,14 +1035,36 @@ export const register: Register = (on, options) => {
               </Box>
             )
           })}
-        </Box>
+        </Box>,
       )
     }
 
     // Branch, the prompts' marks, lines changed against HEAD.
-    const gitRows = () => {
+    const gitRows = (outer: number) => {
       if (gs === null) return null
       const marks = gitMarks(gs)
+      // Framed, the branch is on the border and the rest under it.
+      if (isFramed) {
+        const isClean = marks === '' && gs.added + gs.deleted === 0
+        return frame(
+          'git',
+          outer,
+          'GIT',
+          gs.branch,
+          <Text wrap="truncate">
+            {isClean && <Text dimColor>clean</Text>}
+            {marks !== '' && <Text color="warning">{marks}</Text>}
+            {gs.added + gs.deleted > 0 && (
+              <Text>
+                <Text color="diffAdded">
+                  {marks !== '' ? ' ' : ''}+{gs.added}
+                </Text>
+                <Text color="diffRemoved"> -{gs.deleted}</Text>
+              </Text>
+            )}
+          </Text>,
+        )
+      }
       return (
         <Text wrap="truncate">
           <Text bold color="claude">
@@ -960,12 +1083,16 @@ export const register: Register = (on, options) => {
     }
 
     // Files touched this session, newest first; a click adds @path.
-    const fileRows = (w: number) => {
+    const fileRows = (outer: number) => {
       if (isNarrow || touched.length === 0) return null
+      const w = inner(outer)
       const shown = touched.slice(0, isInline ? 5 : 10)
-      return (
+      return frame(
+        'files',
+        outer,
+        'FILES',
+        String(touched.length),
         <Box flexDirection="column">
-          {heading('FILES', String(touched.length))}
           {shown.map(file => {
             fileKeys.push(`file-${file.path}`)
             const rel = relPath(file.path, cwd, home)
@@ -983,7 +1110,7 @@ export const register: Register = (on, options) => {
               </Button>
             )
           })}
-        </Box>
+        </Box>,
       )
     }
 
@@ -1030,14 +1157,20 @@ export const register: Register = (on, options) => {
       return (
         <Box flexDirection="column" gap={1}>
           {art}
-          <Box flexDirection="column">
-            {heading('KEYS', 'in the sidebar')}
-            {keys.map(k => line(k, 'suggestion'))}
-          </Box>
-          <Box flexDirection="column">
-            {heading('ENTER', 'on a row')}
-            {HELP_ROWS.map(k => line(k, 'permission'))}
-          </Box>
+          {frame(
+            'keys',
+            width,
+            'KEYS',
+            'in the sidebar',
+            <Box flexDirection="column">{keys.map(k => line(k, 'suggestion'))}</Box>,
+          )}
+          {frame(
+            'enter',
+            width,
+            'ENTER',
+            'on a row',
+            <Box flexDirection="column">{HELP_ROWS.map(k => line(k, 'permission'))}</Box>,
+          )}
           <Box flexDirection="row">
             {helpButton('close')}
             <Text dimColor wrap="truncate">
@@ -1054,9 +1187,8 @@ export const register: Register = (on, options) => {
       const tree = (
         <Box flexDirection="row" gap={2}>
           <Box flexDirection="column" width={col}>
-            {headerRows(col)}
-            {gaugeRows(col)}
-            {gitRows()}
+            {sessionRows(col)}
+            {isFramed && gitRows(col)}
           </Box>
           <Box flexDirection="column" width={col}>
             {agentRows(col)}
@@ -1074,11 +1206,8 @@ export const register: Register = (on, options) => {
     const tree = (
       <Box flexDirection="column" gap={isNarrow ? 0 : 1}>
         {art}
-        <Box flexDirection="column">
-          {headerRows(width)}
-          {gaugeRows(width)}
-          {gitRows()}
-        </Box>
+        {sessionRows(width)}
+        {isFramed && gitRows(width)}
         {agentRows(width)}
         {taskRows(width)}
         {fileRows(width)}

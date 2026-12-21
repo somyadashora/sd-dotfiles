@@ -2134,11 +2134,37 @@ does on each kind of row) in place of the sections. While it is up `?`,
 `paneKey()`. The footer is a `? keys` button and what to press next, which
 follows `e.props.isFocused`.
 
+**The look** (`look`: `neon`, `theme`, `plain`). Each section — session
+(model and effort as its title, the state and turn cost, the gauges), git
+(the branch as its title), agents, tasks, files, and the key card's two —
+is a `borderStyle="round"` frame in its own colour with its title a filled
+pill on the top border, after prismantis's bubbles and the nvim config's
+neon popups. `neon` is the cyberdream palette (`NEON` in `hooks/model.ts`:
+sky, orange, magenta, green, yellow, blue, purple), titles in its dark
+`#16181a`; `theme` the same frames in `/theme` keys (`THEMED`: remember,
+bashBorder, autoAccept, success, warning, suggestion, claude), titles in
+`inverseText`; `plain` the unframed headings, as before. Under 30 columns
+it is always plain. An empty agents or tasks list is the frame alone, "none
+yet" / "none" on its border. `frameTitle` fits a title to the border (the
+extra goes first) and `taskLine` cuts a task row to the frame, since the
+engine does not cut a row inside a `Button`. Two engine facts the title
+rests on, both found in tmux:
+
+- **A `position="absolute"` Box paints over what comes before it**, never
+  after: as a frame's first child its rows painted over the title.
+- **A bordered Box clips its children to inside the border**, so a title
+  at `top={-1}` inside the frame never shows. The title is therefore a
+  sibling AFTER the frame, in a plain wrapper Box, at `top={0} left={2}`:
+  `╭─ AGENTS  2 working ─…╮`.
+
 Options (`userConfig`, shown in `/config` as "Toggle key · sd-sidebar",
-"Reply width", "Sidebar width", "Open at start", and stored under
+"Reply width", "Sidebar width", "Open at start", "Look", and stored under
 settings.json's `pluginConfigs["sd-sidebar"]`): `toggleKey` (`ctrl+x s`),
 `proseWidth` (110; 0 turns it off), `width` (44, the dock's columns),
-`autoOpen` (true).
+`autoOpen` (true), `look` (`neon`; a string, since `userConfig` takes no
+`enum` — the validator refuses one — and anything else reads as neon). One
+session can try a look with `claude --settings
+'{"pluginConfigs":{"sd-sidebar":{"options":{"look":"plain"}}}}'`.
 
 **Loading.** `install.sh` (`ensure_claude_mods`) adds every `claude/mods/*`
 folder to `env.CLAUDE_CODE_PLUGIN_DIRS` in `~/.claude/settings.json`: Claude
@@ -2218,7 +2244,7 @@ Facts it rests on, each found the hard way:
   15 s otherwise.
 
 **Checks.** `claude plugin validate claude/mods/sd-sidebar` and
-`claude plugin test claude/mods/sd-sidebar` (29 tests: `tests/model.test.ts`
+`claude plugin test claude/mods/sd-sidebar` (35 tests: `tests/model.test.ts`
 for the pure parts in `hooks/model.ts`, `tests/sidebar.test.tsx` mounting the
 pane, band, status line and reply under the test kit's stubbed engine); the
 smoke test runs both where `claude` is installed. Claude Code writes its type

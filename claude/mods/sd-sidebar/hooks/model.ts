@@ -37,6 +37,73 @@ export const ART_COLORS = [
   'planMode',
 ] as const
 
+// --------------------------------------------------------------- frames
+
+/** What a section is framed in: `neon`, the /theme's own colours, or none. */
+export type Look = 'neon' | 'theme' | 'plain'
+
+/** The parts of the pane that get a frame of their own. */
+export type Section = 'session' | 'git' | 'agents' | 'tasks' | 'files' | 'keys' | 'enter'
+
+export const toLook = (value: unknown): Look =>
+  value === 'theme' || value === 'plain' ? value : 'neon'
+
+/**
+ * Cyberdream's neon (the repo's cyberdream scheme), a colour a section:
+ * sky, orange, magenta, green, yellow, blue, purple.
+ */
+export const NEON: Record<Section, string> = {
+  session: '#5ef1ff',
+  git: '#ffbd5e',
+  agents: '#ff5ef1',
+  tasks: '#5eff6c',
+  files: '#f1ff5e',
+  keys: '#5ea1ff',
+  enter: '#bd5eff',
+}
+
+/** The dark a neon title pill is written in: cyberdream's background. */
+export const NEON_INK = '#16181a'
+
+/** The same sections in the person's /theme (in the SD themes sky, peach, pink, green, yellow, blue, mauve). */
+export const THEMED: Record<Section, string> = {
+  session: 'remember',
+  git: 'bashBorder',
+  agents: 'autoAccept',
+  tasks: 'success',
+  files: 'warning',
+  keys: 'suggestion',
+  enter: 'claude',
+}
+
+/** A section's frame colour and its title's ink, or null where nothing is framed. */
+export function frameColors(look: Look, section: Section): { color: string; ink: string } | null {
+  if (look === 'plain') return null
+  return look === 'neon'
+    ? { color: NEON[section], ink: NEON_INK }
+    : { color: THEMED[section], ink: 'inverseText' }
+}
+
+/**
+ * A frame's title as drawn on its top border, `╭─ TITLE  extra ─…╮`, for a
+ * frame `width` columns wide: the corner and one rule before it, at least
+ * one rule and the corner after, so the title keeps 4 columns off the
+ * width and its extra what is left past the pill and a space either side.
+ */
+export function frameTitle(
+  title: string,
+  extra: string | undefined,
+  width: number,
+): { title: string; extra: string } {
+  const room = Math.max(1, width - 4)
+  const pill = cut(title, Math.max(1, room - 2))
+  const left = room - [...pill].length - 2 - 2
+  return {
+    title: pill,
+    extra: extra === undefined || extra === '' || left < 3 ? '' : cut(extra, left),
+  }
+}
+
 // ------------------------------------------------------------------ keys
 
 /** What a key does while the pane holds the keyboard. */
@@ -478,6 +545,26 @@ export function cut(text: string, width: number): string {
 }
 
 /** Cut to `width` columns from the start, keeping the tail: `…/hooks/x.ts`. */
+/**
+ * A task row's words and its "after #n" cut to `width` columns, past the
+ * mark and `#id `: the words go short first, down to 10 columns, then the
+ * "after" goes. A row in a button is not cut by the engine.
+ */
+export function taskLine(
+  id: string,
+  words: string,
+  after: readonly string[],
+  width: number,
+): { words: string; after: string } {
+  const room = Math.max(4, width - 2 - (id.length + 2))
+  const tail = after.length > 0 ? ` after #${after.join(' #')}` : ''
+  const length = [...words].length
+  if (length + tail.length <= room) return { words, after: tail }
+  if (tail !== '' && room - tail.length >= 10)
+    return { words: cut(words, room - tail.length), after: tail }
+  return { words: cut(words, room), after: '' }
+}
+
 export function cutLeft(text: string, width: number): string {
   const chars = [...text]
   if (chars.length <= width) return text

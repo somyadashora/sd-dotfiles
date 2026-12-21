@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
+import { NEON, NEON_INK } from '../hooks/model'
 
 const SURFACES = ['terminal', 'desktop'] as const
 
@@ -220,6 +221,66 @@ test('a narrow pane shrinks every section to a line', async ($, on) => {
   expect(await ui.find({ type: 'Text', text: /◐1/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /ctx 42%/ })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'agent-a1' })).toBeUndefined()
+  await ui.unmount()
+})
+
+type Drawn = { props: Record<string, unknown> }
+type Found = { findAll(q: { type: string; text?: string }): Promise<unknown[]> }
+const frames = async (ui: Found) =>
+  ((await ui.findAll({ type: 'Box' })) as Drawn[]).filter(b => b.props.borderStyle === 'round')
+/** A frame's title pill: the run on a background. */
+const pill = async (ui: Found, text: string) =>
+  ((await ui.findAll({ type: 'Text', text })) as Drawn[]).find(
+    t => t.props.backgroundColor !== undefined,
+  )
+
+test('each section is framed in its own neon, its title a pill on the border', async ($, on) => {
+  const { clock } = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const colors = (await frames(ui)).map(b => b.props.borderColor)
+  expect(colors).toEqual([NEON.session, NEON.git, NEON.agents, NEON.tasks])
+  expect((await pill(ui, ' AGENTS '))?.props).toMatchObject({
+    backgroundColor: NEON.agents,
+    color: NEON_INK,
+  })
+  // The model is the session's title; its state is the first row.
+  expect(await ui.find({ type: 'Text', text: ' Opus 5.5 ' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: ' main ' })).toBeDefined()
+  await ui.unmount()
+  // A narrow pane has no room for frames.
+  const narrow = await $.ui.mount({
+    ...PANE,
+    surface: 'terminal',
+    props: { ...PANE.props, bodyColumns: 26 },
+  })
+  expect(await frames(narrow)).toEqual([])
+  await narrow.unmount()
+})
+
+test('look: theme frames in the /theme colours', { options: { look: 'theme' } }, async ($, on) => {
+  const { clock } = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await frames(ui)).map(b => b.props.borderColor)).toEqual([
+    'remember',
+    'bashBorder',
+    'autoAccept',
+    'success',
+  ])
+  expect((await pill(ui, ' TASKS '))?.props.color).toBe('inverseText')
+  await ui.unmount()
+})
+
+test('look: plain draws no frames', { options: { look: 'plain' } }, async ($, on) => {
+  const { clock } = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true })
+  await clock.advance(1000)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await frames(ui)).toEqual([])
+  expect(await ui.find({ type: 'Text', text: 'AGENTS' })).toBeDefined()
   await ui.unmount()
 })
 

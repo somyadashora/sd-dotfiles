@@ -18,6 +18,12 @@ import {
   modNeedsFullWidth,
   drawnByMod,
   tableWidth,
+  frameColors,
+  frameTitle,
+  NEON,
+  NEON_INK,
+  taskLine,
+  toLook,
   paneKey,
   parseGitStatus,
   parseNumstat,
@@ -299,4 +305,42 @@ test('a reply a mod drew keeps the full width for a diagram, else as measured in
   expect(drawnByMod([{ plugin: 'prismantis' }])).toBe(true)
   expect(drawnByMod([{ plugin: 'other' }, { plugin: 'engine' }])).toBe(false)
   expect(drawnByMod([])).toBe(false)
+})
+
+test('a look is neon unless theme or plain; each section has its own colour', async () => {
+  expect(toLook('theme')).toBe('theme')
+  expect(toLook('plain')).toBe('plain')
+  expect(toLook('')).toBe('neon')
+  expect(toLook('Neon!')).toBe('neon')
+  expect(new Set(Object.values(NEON)).size).toBe(Object.keys(NEON).length)
+  expect(frameColors('neon', 'tasks')).toEqual({ color: NEON.tasks, ink: NEON_INK })
+  expect(frameColors('theme', 'agents')).toEqual({ color: 'autoAccept', ink: 'inverseText' })
+  expect(frameColors('plain', 'agents')).toBeNull()
+})
+
+test('a frame title fits its top border, the extra going first', async () => {
+  // ╭─ AGENTS  2 working ─…╮: 4 columns of corner and rule, a space either side of each part.
+  expect(frameTitle('AGENTS', '2 working', 44)).toEqual({ title: 'AGENTS', extra: '2 working' })
+  const long = frameTitle('AGENTS', '3 working · 2 waiting · 9 done · 1 failed', 30)
+  expect(long.title).toBe('AGENTS')
+  expect([...long.extra].length).toBe(30 - 6 - 8)
+  expect(long.extra.endsWith('…')).toBe(true)
+  expect(frameTitle('TASKS', '2/4', 13)).toEqual({ title: 'TASKS', extra: '' })
+  expect(frameTitle('Opus 5.5', undefined, 44).extra).toBe('')
+  expect(frameTitle('A very long model name indeed', 'high', 16).title).toBe('A very lo…')
+})
+
+test('a task row is cut to its room: the words first, then the after', async () => {
+  // 40 columns, less "○ " and "#4 ": 35 for the words and " after #3".
+  expect(taskLine('4', 'Run the lint', ['3'], 40)).toEqual({
+    words: 'Run the lint',
+    after: ' after #3',
+  })
+  const cut = taskLine('4', 'Run the lint on the new files', ['3'], 40)
+  expect(cut).toEqual({ words: 'Run the lint on the new f…', after: ' after #3' })
+  expect([...cut.words].length + cut.after.length).toBe(35)
+  expect(taskLine('4', 'Run the lint on the new files', ['1', '2', '3'], 24)).toEqual({
+    words: 'Run the lint on th…',
+    after: '',
+  })
 })
