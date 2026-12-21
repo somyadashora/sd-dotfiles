@@ -121,7 +121,9 @@ start_transcript() {
     >> "$LOG_FILE" 2>/dev/null || { rm -f "$fifo" "$fifo.log"; return 0; }
   # The terminal gets the colours (tee); the file gets the same lines without
   # them (sed, fed by tee's second fifo).
-  sed "s/${RP_ESC}\[[0-9;]*m//g" < "$fifo.log" >> "$LOG_FILE" &
+  # LC_ALL=C: a UTF-8 sed dies on a byte that is not valid UTF-8, which any
+  # tool's output may hold, and the transcript with it.
+  LC_ALL=C sed "s/${RP_ESC}\[[0-9;]*m//g" < "$fifo.log" >> "$LOG_FILE" &
   SED_PID=$!
   tee "$fifo.log" < "$fifo" &
   TEE_PID=$!

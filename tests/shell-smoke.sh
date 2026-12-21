@@ -274,6 +274,16 @@ if [ "$before" = "$after" ] && ! grep -qE '^  (\+|↻|↑) |Wrote |Updated |Remo
 else
   fail "second install.sh run changed something"; sed 's/^/      | /' "$work/install2.log" | head -n 20
 fi
+# Section headers are whole ━ characters: bash 3.2 on a Mac, in a UTF-8
+# locale, reads the first byte of ━ as a letter, so an unbraced "$rule━"
+# named another variable and left half characters (and BSD sed, writing the
+# tools installers' transcripts, died on them).
+bad_hdr=$(grep -ah '^━━ ' "$work/install1.log" "$work/install2.log" | grep -avE '^━━ [^━]+ (━)+$')
+if [ -z "$bad_hdr" ] && grep -q '^━━ Shell ━' "$work/install1.log"; then
+  pass "install.sh section headers are whole"
+else
+  fail "install.sh section headers:"; printf '%s\n' "$bad_hdr" | sed 's/^/      | /'
+fi
 
 # probe LABEL SHELL ARGS... — start an interactive shell on the installed rc
 # files and source the probe in it.

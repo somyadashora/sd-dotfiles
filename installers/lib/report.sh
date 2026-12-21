@@ -144,7 +144,7 @@ section() {
   rp_flush
   n=$((52 - ${#1}))
   while [ "$n" -gt 0 ]; do
-    rule="$rule━"
+    rule="${rule}━"
     n=$((n - 1))
   done
   printf '\n%s━━ %s%s%s %s%s\n' "$RP_C_RULE" "$RP_C_OFF$RP_C_TITLE" "$1" "$RP_C_OFF$RP_C_RULE" "$rule" "$RP_C_OFF"

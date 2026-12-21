@@ -222,7 +222,9 @@ start_transcript() {
   printf '\n===== %s | %s =====\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" \
     >> "$LOG_FILE" 2>/dev/null || return 0
   # The terminal gets the colours; the file gets the same lines without them.
-  exec > >(tee >(sed "s/${RP_ESC}\[[0-9;]*m//g" >> "$LOG_FILE")) 2>&1
+  # LC_ALL=C: BSD sed in a UTF-8 locale dies on a byte that is not valid
+  # UTF-8, which any tool's output may hold, and tee and this script with it.
+  exec > >(tee >(LC_ALL=C sed "s/${RP_ESC}\[[0-9;]*m//g" >> "$LOG_FILE")) 2>&1
   log "Transcript of this run: $(rp_tilde "$LOG_FILE")"
 }
 

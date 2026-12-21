@@ -246,7 +246,7 @@ __sl_cut() {
     (( w + cw > max - 1 )) && break
     out+=${s:i:j-i} w=$((w + cw)) i=$j
   done
-  __sl_v="$out…"
+  __sl_v="${out}…"
 }
 # The colour for a fill level: calm under half, warm under 80%, then red.
 __sl_level_fg() {

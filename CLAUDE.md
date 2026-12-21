@@ -206,7 +206,12 @@ verible (its macOS asset is an Apple Silicon build), slang-server (linked into
   associative arrays, `${x,,}`, `mapfile`, `printf %(…)T`; `${1+"$@"}` for
   an argument list that may be empty under `set -u` (3.2 calls an empty
   `"$@"` unbound); `FAILED_STEPS` is a string, since an empty array's
-  `"${a[@]}"` is an error there too. `install.sh` and
+  `"${a[@]}"` is an error there too. And **brace a variable written right
+  before a non-ASCII character** (`"${rule}━"`, never `"$rule━"`): in a
+  UTF-8 locale macOS's ctype calls byte 0xE2 a letter (â), so 3.2 reads it
+  into the name — `rule\xe2: unbound variable` under `set -u`, half a
+  character left in the output otherwise (the smoke test checks
+  install.sh's headers for it). `install.sh` and
   `tests/check-macos-install.sh` follow the same rules.
 - **No `setsid`(1) on macOS**, so `sandbox_run` (the herdr isolation above)
   falls back to `perl -MPOSIX` doing `setsid()` + `alarm()` + `exec`.
