@@ -1,0 +1,8 @@
+# What bin/sd-radio plays with, for macOS. Not in the main Brewfile on
+# purpose: the radio is an add-on, so only
+#   bash installers/install-macos-tools.sh --with-radio
+# installs these (one entry at a time, like the Brewfile). Also a plain
+# Brewfile: `brew bundle --file installers/Brewfile.radio`.
+
+brew "mpv"      # the player, run in the background by sd-radio
+brew "yt-dlp"   # YouTube links (mpv runs it); it brings deno, which YouTube needs

@@ -1,0 +1,447 @@
+#!/bin/sh
+# sd-radio — background music from any shell, tmux or herdr, played by mpv.
+#
+#   sd-radio play [NAME|URL]  play a station from the stations file (the first
+#                             one with no argument) or any URL mpv can open;
+#                             replaces whatever is playing
+#   sd-radio toggle           pause / resume; starts the first station if
+#                             nothing is playing
+#   sd-radio next | prev      next / previous entry of a playlist
+#   sd-radio stop             stop the player
+#   sd-radio now [--tmux]     one short line, "Artist – Title", for a status
+#                             bar; prints nothing and exits 1 when idle.
+#                             --tmux: '#' doubled, a space after it
+#   sd-radio list             the stations; on a terminal with fzf, a picker
+#                             that plays the pick
+#
+# It plays nothing itself: `play` starts mpv detached (--no-video --idle=no)
+# with a JSON IPC socket, and the other commands talk to that socket. A small
+# Lua script handed to mpv keeps the "now" line in a file as the station's
+# title changes, so `now` — which tmux's status bar and herdr's tab bar run
+# every few seconds — only reads a file and never wakes the player.
+#
+# Stations: ${XDG_CONFIG_HOME:-~/.config}/sd-radio/stations, per machine and
+# never in the dotfiles repo (written with three defaults on first use). One
+# station a line: NAME, spaces or a tab, URL; # starts a comment.
+#
+# Environment:
+#   SD_RADIO_COOKIES_BROWSER  e.g. chrome, safari, firefox: yt-dlp reads that
+#                             browser's YouTube login (private playlists,
+#                             Premium audio). Unset: no cookies. Nothing is
+#                             ever written anywhere.
+#   SD_RADIO_WIDTH            columns of the "now" line (default 40)
+#   SD_RADIO_MPV              the mpv to run (default: mpv on PATH)
+#   SD_RADIO_YTDLP            the yt-dlp mpv should use (default: on PATH)
+#   SD_RADIO_IPC              socat, perl or nc: force one IPC client
+#
+# POSIX sh (dash, macOS /bin/sh); BSD userland. Audio plays on the machine
+# that runs this script.
+set -u
+
+user=${USER:-${LOGNAME:-}}
+[ -n "$user" ] || user=$(id -un 2>/dev/null || id -u)
+base=${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}
+dir=${base%/}/sd-radio-$user
+sock=$dir/sock
+pidfile=$dir/pid
+
+# The pid file names a live process: the player is up. kill -0 also
+# succeeds on a zombie, which a player that quit or was killed stays until
+# whoever adopted it (init, as it was detached) reaps it: at once on a
+# desktop, late under a container's init. Linux says so in /proc, read
+# with builtins; macOS has no /proc and launchd reaps at once.
+alive() {
+  [ -r "$pidfile" ] || return 1
+  pid=
+  IFS= read -r pid < "$pidfile" 2>/dev/null
+  case $pid in '' | *[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  [ -r "/proc/$pid/stat" ] || return 0
+  st=
+  IFS= read -r st < "/proc/$pid/stat" 2>/dev/null
+  case ${st##*) } in Z*) return 1 ;; esac
+}
+
+# Everything a player leaves behind. mpv keeps its socket file after it quits.
+cleanup() {
+  rm -f "$sock" "$pidfile" "$dir/now" "$dir/now.tmux" "$dir/now.tmp" \
+    "$dir/now.tmux.tmp" "$dir/pid.tmp" "$dir/station"
+}
+
+# `now` comes first and touches nothing it does not have to: it runs from the
+# status bars every few seconds. Shell builtins only, unless the player died.
+if [ "${1:-}" = now ]; then
+  f=$dir/now end=''
+  case ${2:-} in --tmux | -t) f=$dir/now.tmux end=' ' ;; esac
+  [ -r "$f" ] || exit 1
+  if ! alive; then
+    cleanup 2>/dev/null
+    exit 1
+  fi
+  line=
+  IFS= read -r line < "$f" 2>/dev/null
+  [ -n "$line" ] || exit 1
+  printf '%s%s\n' "$line" "$end"
+  exit 0
+fi
+
+me=sd-radio
+config=${XDG_CONFIG_HOME:-$HOME/.config}/sd-radio
+stations=$config/stations
+
+say() { printf '%s\n' "$*"; }
+err() { printf '%s: %s\n' "$me" "$*" >&2; }
+
+usage() {
+  cat <<EOF
+Usage: sd-radio COMMAND
+  play [NAME|URL]  play a station (the first with no argument) or a URL
+  toggle           pause / resume; starts the first station when idle
+  next | prev      next / previous playlist entry
+  stop             stop the player
+  now [--tmux]     "Artist – Title" for a status bar; nothing when idle
+  list             the stations (a picker on a terminal with fzf)
+
+Stations: $stations
+Keys: prefix + M-m (tmux), prefix+alt+m (herdr, the Herdr app, Rex)
+Environment: SD_RADIO_COOKIES_BROWSER (chrome, safari, firefox) lets yt-dlp
+use that browser's YouTube login; SD_RADIO_WIDTH (40) is the "now" width.
+EOF
+}
+
+# A Mac app started from the Dock, or herdr's command shell, may have a bare
+# PATH: look where Homebrew and the tools installer put mpv and yt-dlp.
+for d in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin"; do
+  case :$PATH: in *":$d:"*) ;; *) [ -d "$d" ] && PATH=$PATH:$d ;; esac
+done
+export PATH
+
+mpv_bin=${SD_RADIO_MPV:-mpv}
+
+need_mpv() {
+  command -v "$mpv_bin" >/dev/null 2>&1 && return 0
+  if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
+    hint="brew install mpv (or: installers/install-macos-tools.sh --with-radio)"
+  elif [ -n "${TERMUX_VERSION:-}" ] || [ -d /data/data/com.termux ]; then
+    hint="pkg install mpv python-yt-dlp (or: installers/install-termux-tools.sh --with-radio)"
+  else
+    if command -v apt-get >/dev/null 2>&1; then hint="sudo apt install mpv"
+    elif command -v dnf >/dev/null 2>&1; then hint="sudo dnf install mpv"
+    elif command -v zypper >/dev/null 2>&1; then hint="sudo zypper install mpv"
+    elif command -v pacman >/dev/null 2>&1; then hint="sudo pacman -S mpv"
+    else hint="install mpv with your package manager"
+    fi
+    hint="$hint; yt-dlp for YouTube: installers/install-linux-tools.sh --with-radio"
+  fi
+  err "mpv is not installed: $hint"
+  exit 1
+}
+
+# The stations file, with three defaults the first time.
+ensure_stations() {
+  [ -f "$stations" ] && return 0
+  mkdir -p "$config" || return 1
+  cat > "$stations" <<'EOF'
+# sd-radio stations: one a line, NAME then URL (spaces or a tab between).
+# `sd-radio play NAME` plays one, `sd-radio play` the first. # starts a
+# comment. This file is per machine and never in the dotfiles repo, so
+# personal YouTube Music playlists go here too, e.g.
+#   my-mix  https://music.youtube.com/playlist?list=...
+swiss-jazz   https://stream.srg-ssr.ch/srgssr/rsj/mp3/128
+soma-sonic   https://ice1.somafm.com/sonicuniverse-128-mp3
+soma-groove  https://ice1.somafm.com/groovesalad-128-mp3
+EOF
+  err "wrote 3 default stations to $stations"
+}
+
+# Print "NAME URL" for every station.
+station_lines() {
+  [ -r "$stations" ] || return 0
+  while read -r name url _; do
+    case $name in '' | '#'*) continue ;; esac
+    [ -n "$url" ] && printf '%s %s\n' "$name" "$url"
+  done < "$stations"
+}
+
+# Resolve a name to "NAME URL": the exact name, else the one station whose
+# name contains it.
+find_station() {
+  want=$1 hit='' count=0
+  while read -r name url; do
+    if [ "$name" = "$want" ]; then printf '%s %s\n' "$name" "$url"; return 0; fi
+    case $name in *"$want"*) hit="$name $url" count=$((count + 1)) ;; esac
+  done <<EOF
+$(station_lines)
+EOF
+  if [ "$count" -eq 1 ]; then printf '%s\n' "$hit"; return 0; fi
+  if [ "$count" -gt 1 ]; then err "'$want' matches more than one station (sd-radio list)"
+  else err "no station '$want' in $stations (sd-radio list)"
+  fi
+  return 1
+}
+
+# Make the runtime dir: ours, a real directory, mode 700. It may be in /tmp.
+ensure_dir() {
+  (umask 077 && mkdir -p "$dir") 2>/dev/null
+  if [ -L "$dir" ] || [ ! -d "$dir" ] || [ ! -O "$dir" ]; then
+    err "$dir is not a directory of $user's; not using it"
+    exit 1
+  fi
+  chmod 700 "$dir"
+}
+
+# One JSON IPC command; prints mpv's reply. socat or perl return as soon as
+# mpv answers (it hangs up once we half-close); nc without -N has to wait for
+# its -w timeout, so it is the last resort. macOS has perl and nc, no socat.
+ipc() {
+  [ -S "$sock" ] || return 1
+  via=${SD_RADIO_IPC:-}
+  if [ -z "$via" ]; then
+    if command -v socat >/dev/null 2>&1; then via=socat
+    elif command -v perl >/dev/null 2>&1; then via=perl
+    else via=nc
+    fi
+  fi
+  case $via in
+    socat) printf '%s\n' "$1" | socat -t 1 - "UNIX-CONNECT:$sock" 2>/dev/null ;;
+    perl)
+      perl -MIO::Socket::UNIX -MIO::Select -e '
+        my $s = IO::Socket::UNIX->new(Peer => $ARGV[0]) or exit 2;
+        print $s "$ARGV[1]\n";
+        my $sel = IO::Select->new($s); my $b = "";
+        while ($sel->can_read(1)) {
+          my $n = sysread($s, $b, 4096, length $b); last unless $n;
+          if ($b =~ /"error":"([^"]*)"/) { print $b; exit 0 }
+        }
+        print $b; exit 0' "$sock" "$1" 2>/dev/null ;;
+    nc)
+      if nc -h 2>&1 | grep -q -e '[[:space:]]-N[[:space:]]'; then
+        printf '%s\n' "$1" | nc -N -U "$sock" 2>/dev/null
+      else
+        printf '%s\n' "$1" | nc -w 1 -U "$sock" 2>/dev/null
+      fi ;;
+    *) err "SD_RADIO_IPC must be socat, perl or nc"; return 1 ;;
+  esac
+}
+
+# Send a command; succeed only when mpv said "success". A socket nobody
+# answers on is a dead player: clean up after it.
+send() {
+  reply=$(ipc "$1") || reply=
+  case $reply in *'"error":"success"'*) return 0 ;; esac
+  alive || cleanup
+  return 1
+}
+
+# Stop the player: ask it to quit, wait up to 2s, then TERM it.
+stop_player() {
+  if alive; then
+    ipc '{"command":["quit"]}' >/dev/null 2>&1
+    n=0
+    while alive && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
+    alive && kill "$pid" 2>/dev/null
+  fi
+  cleanup
+}
+
+# The Lua script mpv runs: writes the "now" line (and a tmux-safe copy with
+# '#' doubled) whenever the title or the pause state changes, writes mpv's
+# own pid, and removes the line when mpv quits.
+write_lua() {
+  cat > "$dir/status.lua" <<'EOF'
+-- Written by sd-radio (sd-dotfiles); keeps <dir>/now for `sd-radio now`.
+local dir = mp.get_opt("sdradio-dir")
+if not dir or dir == "" then return end
+local width = tonumber(mp.get_opt("sdradio-width") or "") or 40
+local station = mp.get_opt("sdradio-name") or ""
+-- nf-md-music, nf-md-pause (Nerd Font, one column each)
+local PLAY, PAUSE = "\243\176\157\154 ", "\243\176\143\164 "
+
+local function put(name, text)
+  local tmp = dir .. "/" .. name .. ".tmp"
+  local h = io.open(tmp, "w")
+  if not h then return end
+  h:write(text, "\n")
+  h:close()
+  os.rename(tmp, dir .. "/" .. name)
+end
+
+local function clean(s)
+  if type(s) ~= "string" then return "" end
+  s = s:gsub("%c", " "):gsub("%s+", " ")
+  return (s:gsub("^ ", ""):gsub(" $", ""))
+end
+
+-- Cut to `width` columns with an ellipsis. CJK and emoji count two.
+local function fit(s)
+  local chars, cols = {}, 0
+  for ch in s:gmatch("[\1-\127\192-\255][\128-\191]*") do
+    local b = ch:byte(1)
+    local w = ((b >= 227 and b <= 237) or b == 240) and 2 or 1
+    chars[#chars + 1] = { ch, w }
+    cols = cols + w
+  end
+  if cols <= width then return s end
+  local out, used = {}, 0
+  for _, c in ipairs(chars) do
+    if used + c[2] > width - 1 then break end
+    out[#out + 1] = c[1]
+    used = used + c[2]
+  end
+  return (table.concat(out):gsub(" $", "")) .. "\226\128\166"
+end
+
+local function title()
+  local md = mp.get_property_native("metadata") or {}
+  local t = clean(md["icy-title"])
+  if t ~= "" then
+    return (t:gsub(" %- ", " \226\128\147 ", 1))  -- "Artist - Title" → en dash
+  end
+  local mt = clean(mp.get_property("media-title"))
+  if mt ~= "" and mt ~= (mp.get_property("filename") or "") then return mt end
+  if station ~= "" then return station end
+  local name = clean(md["icy-name"])
+  if name ~= "" then return name end
+  return mt
+end
+
+local last
+local function update()
+  local t = title()
+  if t == "" then return end
+  local line = fit((mp.get_property_native("pause") and PAUSE or PLAY) .. t)
+  if line == last then return end
+  last = line
+  put("now", line)
+  put("now.tmux", (line:gsub("#", "##")))
+end
+
+put("pid", tostring(mp.get_property("pid") or ""))
+mp.observe_property("metadata", "native", update)
+mp.observe_property("media-title", "string", update)
+mp.observe_property("pause", "bool", update)
+mp.register_event("shutdown", function()
+  os.remove(dir .. "/now")
+  os.remove(dir .. "/now.tmux")
+end)
+EOF
+}
+
+# Start mpv for URL (station NAME, may be empty), detached in its own session
+# so closing the terminal, tmux's run-shell or herdr's command shell never
+# takes it down.
+start_player() {
+  url=$1 name=$2
+  case $url in
+    *youtube.com/* | *youtu.be/*)
+      ytdlp=${SD_RADIO_YTDLP:-}
+      if [ -n "$ytdlp" ]; then
+        command -v "$ytdlp" >/dev/null 2>&1 || ytdlp=
+      else
+        ytdlp=$(command -v yt-dlp 2>/dev/null || command -v youtube-dl 2>/dev/null) || ytdlp=
+      fi
+      if [ -z "$ytdlp" ]; then
+        err "YouTube needs yt-dlp, which is not installed (brew install yt-dlp, or the tools installer with --with-radio)"
+        exit 1
+      fi ;;
+  esac
+  ensure_dir
+  stop_player
+  write_lua
+  set -- "$mpv_bin" --no-video --idle=no --force-window=no --input-terminal=no \
+    --msg-level=all=warn --input-ipc-server="$sock" --ytdl-format=bestaudio/best \
+    --script="$dir/status.lua" --script-opts-append=sdradio-dir="$dir" \
+    --script-opts-append=sdradio-width="${SD_RADIO_WIDTH:-40}" \
+    --script-opts-append=sdradio-name="$name"
+  [ -n "${SD_RADIO_YTDLP:-}" ] && set -- "$@" --script-opts-append=ytdl_hook-ytdl_path="$SD_RADIO_YTDLP"
+  [ -n "${SD_RADIO_COOKIES_BROWSER:-}" ] &&
+    set -- "$@" --ytdl-raw-options-append=cookies-from-browser="$SD_RADIO_COOKIES_BROWSER"
+  # yt-dlp needs a JavaScript runtime for YouTube; it uses deno by itself
+  # and node only when told to.
+  if ! command -v deno >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
+    set -- "$@" --ytdl-raw-options-append=js-runtimes=node
+  fi
+  set -- "$@" -- "$url"
+  if command -v setsid >/dev/null 2>&1; then
+    setsid "$@" < /dev/null > "$dir/mpv.log" 2>&1 &
+  elif command -v perl >/dev/null 2>&1; then
+    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or exit 127' "$@" \
+      < /dev/null > "$dir/mpv.log" 2>&1 &
+  else
+    nohup "$@" < /dev/null > "$dir/mpv.log" 2>&1 &
+  fi
+  printf '%s\n' "$!" > "$pidfile"
+  printf '%s\n' "$name" > "$dir/station"
+  # Wait up to 3s for the socket; a player that died at once says why.
+  n=0
+  while [ ! -S "$sock" ] && [ "$n" -lt 30 ]; do
+    alive || break
+    sleep 0.1
+    n=$((n + 1))
+  done
+  if ! alive; then
+    why=$(grep -v '^ *$' "$dir/mpv.log" 2>/dev/null | tail -n 1)
+    cleanup
+    err "mpv stopped at once${why:+: $why}"
+    exit 1
+  fi
+  say "Playing ${name:-$url}"
+}
+
+play() {
+  need_mpv
+  arg=${1:-}
+  case $arg in
+    *://* | /* | ./* | ../*) start_player "$arg" "" ;;
+    *)
+      ensure_stations
+      if [ -z "$arg" ]; then
+        hit=$(station_lines | head -n 1)
+        [ -n "$hit" ] || { err "no stations in $stations"; exit 1; }
+      else
+        hit=$(find_station "$arg") || exit 1
+      fi
+      start_player "${hit#* }" "${hit%% *}" ;;
+  esac
+}
+
+list() {
+  ensure_stations
+  current=
+  alive && [ -r "$dir/station" ] && IFS= read -r current < "$dir/station"
+  if [ -t 0 ] && [ -t 1 ] && command -v fzf >/dev/null 2>&1; then
+    pick=$(station_lines | awk -v cur="$current" \
+      '{ printf "%s %-16s %s\n", ($1 == cur ? "*" : " "), $1, $2 }' |
+      fzf --prompt='radio> ' --height=40% --reverse --no-multi \
+        --header='Enter plays · stations: '"$stations") || exit 0
+    pick=${pick#??}
+    play "${pick%% *}"
+  else
+    station_lines | awk -v cur="$current" \
+      '{ printf "%s %-16s %s\n", ($1 == cur ? "*" : " "), $1, $2 }'
+  fi
+}
+
+case ${1:-} in
+  play) shift; play "${1:-}" ;;
+  toggle)
+    if alive; then
+      send '{"command":["cycle","pause"]}' && exit 0
+    fi
+    cleanup
+    play "" ;;
+  next | prev)
+    cmd=playlist-$1
+    alive || { cleanup; err "nothing is playing"; exit 1; }
+    send '{"command":["'"$cmd"'"]}' && exit 0
+    case $reply in
+      *'"error"'*) err "no $1 entry: not a playlist, or at its end" ;;
+      *) err "the player did not answer" ;;
+    esac
+    exit 1 ;;
+  stop) stop_player ;;
+  list) list ;;
+  -h | --help | help) usage ;;
+  '') usage >&2; exit 2 ;;
+  *) err "unknown command '$1' (sd-radio -h)"; exit 2 ;;
+esac

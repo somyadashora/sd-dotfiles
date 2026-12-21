@@ -6,10 +6,15 @@
 # same on Linux and macOS. Safe to re-run: every step checks before it acts.
 #
 #   ./install.sh                        everything
+#   ./install.sh -v                     also list what was already in place
 #   ./install.sh --no-shell-rc          leave ~/.bashrc / ~/.zshrc alone
 #   ./install.sh --no-gitconfig         leave ~/.gitconfig alone
 #   ./install.sh --no-claude-settings   leave ~/.claude/settings.json alone
 #   ./install.sh --no-herdr-skills      write no Claude Code skills for herdr
+#
+# Each line is a mark: + new, ↻ replaced (a file moved aside to .backup, or
+# a link that pointed elsewhere), · already in place (one count a section,
+# unless -v), ! to do by hand. Colour on a terminal, NO_COLOR turns it off.
 #
 # Runs under macOS's /bin/bash 3.2, so: no associative arrays, no ${x,,}.
 
@@ -21,13 +26,15 @@ DO_SHELL_RC=1
 DO_GITCONFIG=1
 DO_CLAUDE=1
 DO_HERDR_SKILLS=1
+RP_VERBOSE=0
 for arg in "$@"; do
     case "$arg" in
+        -v|--verbose)   RP_VERBOSE=1 ;;
         --no-shell-rc)  DO_SHELL_RC=0 ;;
         --no-gitconfig) DO_GITCONFIG=0 ;;
         --no-claude-settings) DO_CLAUDE=0 ;;
         --no-herdr-skills) DO_HERDR_SKILLS=0 ;;
-        -h|--help)      sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)      sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "install.sh: unknown option '$arg' (see --help)" >&2; exit 2 ;;
     esac
 done
@@ -46,26 +53,64 @@ case "$DOTFILES_DIR" in
     *)         DOTFILES_DIR_RC="$DOTFILES_DIR" DOTFILES_DIR_GIT="$DOTFILES_DIR" ;;
 esac
 
-# Function to create symlink
+# How it speaks: lib/report.sh, shared with the tool installers — marks,
+# sections and the closing count. "Already in place" lines are folded into
+# one count a section (RP_FOLD) unless -v.
+# shellcheck source=installers/lib/report.sh
+. "$DOTFILES_DIR/installers/lib/report.sh"
+RP_FOLD=1
+
+# create_symlink SOURCE TARGET — TARGET links to SOURCE. A file there is kept
+# as TARGET.backup; a link to anywhere else is replaced.
 create_symlink() {
-    local source=$1
-    local target=$2
+    local source=$1 target=$2 shown old
+    shown="$(rp_tilde "$target") → ${source#"$DOTFILES_DIR"/}"
 
     if [ -L "$target" ] && [ "$(readlink "$target")" = "$source" ]; then
-        echo "Symlink already exists and points to correct location: $target"
+        report already "$shown"
         return
     fi
 
     if [ -e "$target" ] && [ ! -L "$target" ]; then
-        echo "Backing up existing file: $target -> $target.backup"
         mv "$target" "$target.backup"
+        ln -s "$source" "$target"
+        report replaced "$shown (the old one is kept as $(rp_tilde "$target").backup)"
+        return
     elif [ -L "$target" ]; then
-        echo "Removing existing symlink: $target"
+        old=$(readlink "$target")
         rm "$target"
+        ln -s "$source" "$target"
+        report replaced "$shown (it linked to $(rp_tilde "$old"))"
+        return
     fi
 
     ln -s "$source" "$target"
-    echo "Created symlink: $target -> $source"
+    report new "$shown"
+}
+
+# show_output — what sd-layout and herdr-skills print, as marks: what they
+# wrote is new, what they rewrote updated, what was there already in place,
+# what needs a hand to do, and anything else a plain line. Fed with < <(…),
+# never a pipe: a function at the end of a pipe runs in a subshell, and the
+# counts would go with it.
+show_output() {
+    local line first
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ -n "$line" ] || continue
+        line=${line#"Herdr app: "}
+        line=${line//"$HOME"\//\~/}
+        first=$(printf '%s' "${line%"${line#?}"}" | tr '[:lower:]' '[:upper:]')
+        line=$first${line#?}
+        case $line in
+            *"already there"* | *": up to date"* | "Claude Code skill "*": no "*" installed")
+                report already "$line" ;;
+            "Wrote "*) report new "$line" ;;
+            "Updated "*) report updated "$line" ;;
+            *"not linked yet"* | *"Power Tools "* | "No "*" yet."* | *"is not JSON"* | *"printed nothing"*)
+                report todo "$line" ;;
+            *) report log "$line" ;;
+        esac
+    done
 }
 
 # ensure_rc_block FILE PATTERN TEXT [OPEN CLOSE] — append TEXT to FILE between
@@ -77,7 +122,7 @@ ensure_rc_block() {
     local file=$1 pattern=$2 text=$3
     local open=${4:-"# >>> sd-dotfiles >>>"} close=${5:-"# <<< sd-dotfiles <<<"}
     if [ -f "$file" ] && grep -qF "$pattern" "$file"; then
-        echo "Already set up: $file"
+        report already "$(rp_tilde "$file") ($pattern)"
         return
     fi
     {
@@ -86,7 +131,7 @@ ensure_rc_block() {
         printf '%s\n' "$text"
         echo "$close"
     } >> "$file"
-    echo "Added sd-dotfiles block to $file"
+    report new "$(rp_tilde "$file"): added the sd-dotfiles block ($pattern)"
 }
 
 # add_git_include FILE — include FILE from ~/.gitconfig unless an include of
@@ -94,11 +139,11 @@ ensure_rc_block() {
 add_git_include() {
     local rel=$1
     if git config --global --get-all include.path 2>/dev/null | grep -qF "$rel"; then
-        echo "git already includes $rel"
+        report already "git config includes $rel"
         return
     fi
     git config --global --add include.path "$DOTFILES_DIR_GIT/$rel"
-    echo "git now includes $DOTFILES_DIR_GIT/$rel"
+    report new "git config includes $rel"
 }
 
 # ensure_claude_statusline — point Claude Code's statusLine at the linked
@@ -116,17 +161,17 @@ ensure_claude_statusline() {
     fi
     if [ -f "$file" ] && grep -q '"statusLine"' "$file"; then
         if grep -qF "\"$cmd\"" "$file" || grep -qF "\"$CLAUDE_DIR/statusline.sh\"" "$file"; then
-            echo "Already set up: $file (statusLine)"
+            report already "$(rp_tilde "$file"): statusLine"
         else
-            echo "Leaving $file alone: it has a statusLine of its own."
-            echo "  To use this one, set statusLine.command to $cmd"
+            report todo "$(rp_tilde "$file") has a statusLine of its own, so it is left as it is."
+            report_more "To use this one, set statusLine.command to $cmd"
         fi
         return
     fi
     if [ ! -s "$file" ]; then
         printf '{\n  "statusLine": {\n    "type": "command",\n    "command": "%s"\n  }\n}\n' \
             "$cmd" > "$file"
-        echo "Wrote $file with the sd-dotfiles statusLine"
+        report new "$(rp_tilde "$file"): statusLine (a new file)"
         return
     fi
     tmp="$file.sd-dotfiles.$$"
@@ -144,12 +189,12 @@ PY
         :
     else
         rm -f "$tmp"
-        echo "Could not add the statusLine to $file (no jq or python3, or it is not valid JSON)."
-        echo "  Add by hand:  \"statusLine\": { \"type\": \"command\", \"command\": \"$cmd\" }"
+        report todo "Could not add the statusLine to $(rp_tilde "$file") (no jq or python3, or it is not valid JSON)."
+        report_more "Add by hand:  \"statusLine\": { \"type\": \"command\", \"command\": \"$cmd\" }"
         return
     fi
     cat "$tmp" > "$file" && rm -f "$tmp"
-    echo "Added statusLine to $file"
+    report new "$(rp_tilde "$file"): statusLine"
 }
 
 # ensure_claude_mods — have Claude Code load this repo's mods (claude/mods/*)
@@ -180,8 +225,8 @@ print(json.load(open(sys.argv[1])).get("env", {}).get("CLAUDE_CODE_PLUGIN_DIRS",
             cur="?"
         fi
         if [ "$cur" = "?" ]; then
-            echo "Could not add the Claude Code mods to $file (no jq or python3, or it is not valid JSON)."
-            echo "  Add by hand:  \"env\": { \"CLAUDE_CODE_PLUGIN_DIRS\": \"$want\" }"
+            report todo "Could not add the Claude Code mods to $(rp_tilde "$file") (no jq or python3, or it is not valid JSON)."
+            report_more "Add by hand:  \"env\": { \"CLAUDE_CODE_PLUGIN_DIRS\": \"$want\" }"
             return
         fi
     fi
@@ -192,7 +237,7 @@ print(json.load(open(sys.argv[1])).get("env", {}).get("CLAUDE_CODE_PLUGIN_DIRS",
         case ":$cur:" in *":$p:"*) ;; *) missing="$missing $p" ;; esac
     done
     if [ -z "$missing" ]; then
-        echo "Already set up: $file (Claude Code mods)"
+        report already "$(rp_tilde "$file"): Claude Code mods (env.CLAUDE_CODE_PLUGIN_DIRS)"
         return
     fi
     # Keep every entry but one naming a mod of ours from another place.
@@ -211,7 +256,7 @@ print(json.load(open(sys.argv[1])).get("env", {}).get("CLAUDE_CODE_PLUGIN_DIRS",
     new="$new${new:+:}$want"
     if [ ! -s "$file" ]; then
         printf '{\n  "env": {\n    "CLAUDE_CODE_PLUGIN_DIRS": "%s"\n  }\n}\n' "$new" > "$file"
-        echo "Wrote $file: Claude Code now loads the mods in claude/mods"
+        report new "$(rp_tilde "$file"): Claude Code loads the mods in claude/mods (a new file)"
         return
     fi
     tmp="$file.sd-dotfiles.$$"
@@ -229,12 +274,12 @@ PY
         :
     else
         rm -f "$tmp"
-        echo "Could not add the Claude Code mods to $file."
-        echo "  Add by hand:  \"env\": { \"CLAUDE_CODE_PLUGIN_DIRS\": \"$new\" }"
+        report todo "Could not add the Claude Code mods to $(rp_tilde "$file")."
+        report_more "Add by hand:  \"env\": { \"CLAUDE_CODE_PLUGIN_DIRS\": \"$new\" }"
         return
     fi
     cat "$tmp" > "$file" && rm -f "$tmp"
-    echo "Claude Code now loads the mods in claude/mods ($file, env.CLAUDE_CODE_PLUGIN_DIRS)"
+    report new "$(rp_tilde "$file"): Claude Code loads the mods in claude/mods (env.CLAUDE_CODE_PLUGIN_DIRS)"
 }
 
 # ensure_herdr_app_settings — the Herdr app's settings.json gets this repo's
@@ -249,12 +294,12 @@ ensure_herdr_app_settings() {
         grep -q '"theme"' "$file" || missing="$missing theme"
         grep -q '"font"' "$file" || missing="$missing font"
         if [ -z "$missing" ]; then
-            echo "Already set up: $file (theme, font)"
+            report already "$(rp_tilde "$file"): theme, font"
             return
         fi
     else
         printf '{\n  "theme": "%s",\n  "font": "%s"\n}\n' "$theme" "$font" > "$file"
-        echo "Wrote $file with the sd-dotfiles theme and font"
+        report new "$(rp_tilde "$file"): the sd-dotfiles theme and font (a new file)"
         return
     fi
     tmp="$file.sd-dotfiles.$$"
@@ -273,19 +318,20 @@ PY
         :
     else
         rm -f "$tmp"
-        echo "Could not add$missing to $file (no jq or python3, or it is not valid JSON)."
-        echo "  Add by hand:  \"theme\": \"$theme\", \"font\": \"$font\""
+        report todo "Could not add$missing to $(rp_tilde "$file") (no jq or python3, or it is not valid JSON)."
+        report_more "Add by hand:  \"theme\": \"$theme\", \"font\": \"$font\""
         return
     fi
     cat "$tmp" > "$file" && rm -f "$tmp"
-    echo "Added$missing to $file"
+    report new "$(rp_tilde "$file"):$missing"
 }
 
-echo "Installing dotfiles..."
+printf '%sInstalling sd-dotfiles%s from %s\n' "$RP_C_TITLE" "$RP_C_OFF" "$(rp_tilde "$DOTFILES_DIR")"
 
 # Shell rc files: bash and zsh each source their entry point, which pulls in
 # the shared shell/ layer. Written as a marked block (idempotent); an
 # existing hand-written `source …/bash/.bash_rc` line is left as it is.
+section "Shell"
 if [ "$DO_SHELL_RC" = 1 ]; then
     ensure_rc_block "$HOME/.bashrc" "bash/.bash_rc" \
 "export DOTFILES_DIR=\"$DOTFILES_DIR_RC\"
@@ -308,15 +354,23 @@ source \"\$DOTFILES_DIR/zsh/.zshrc\""
         ensure_rc_block "$HOME/.bash_profile" ".bashrc" \
 '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"'
     fi
+else
+    report warn "Left ~/.bashrc, ~/.zshrc and ~/.zshenv alone (--no-shell-rc)."
 fi
 
 # Git: aliases + the delta pager config (which falls back to less/cat when
 # delta is missing, so including it is safe on any machine).
-if [ "$DO_GITCONFIG" = 1 ] && command -v git >/dev/null 2>&1; then
+section "Git"
+if [ "$DO_GITCONFIG" != 1 ]; then
+    report warn "Left ~/.gitconfig alone (--no-gitconfig)."
+elif ! command -v git >/dev/null 2>&1; then
+    report todo "No git here: run ./install.sh again once it is installed, for its aliases and delta."
+else
     add_git_include "git/git-aliases.gitconfig"
     add_git_include "git/delta.gitconfig"
 fi
 
+section "Editors"
 # Neovim configuration
 mkdir -p "$HOME/.config"
 create_symlink "$DOTFILES_DIR/nvim" "$HOME/.config/nvim"
@@ -325,11 +379,6 @@ create_symlink "$DOTFILES_DIR/nvim" "$HOME/.config/nvim"
 # companion to nvim/, not a copy of it). Machine-specific overrides belong in
 # ~/.vimrc.local, which the vimrc sources and this repo never touches.
 create_symlink "$DOTFILES_DIR/vim/.vimrc" "$HOME/.vimrc"
-
-# Tmux configuration
-create_symlink "$DOTFILES_DIR/tmux/.tmux.conf" "$HOME/.tmux.conf"
-mkdir -p "$HOME/.config/tmux"
-create_symlink "$DOTFILES_DIR/tmux/scripts" "$HOME/.config/tmux/scripts"
 
 # Lazygit configuration (only the config file — lazygit writes state.yml
 # next to it, which must stay local and out of the repo). lazygit's own answer
@@ -351,6 +400,32 @@ if [ -z "$LAZYGIT_DIR" ]; then
 fi
 mkdir -p "$LAZYGIT_DIR"
 create_symlink "$DOTFILES_DIR/lazygit/config.yml" "$LAZYGIT_DIR/config.yml"
+
+# Sublime Text configuration: the whole sublime/ dir becomes Packages/User,
+# so settings edited inside Sublime land straight in the repo. Machine-local
+# files plugins drop there are filtered by sublime/.gitignore. Prefers the
+# ST4 dir, falls back to ST3, and pre-creates the ST4 path if Sublime hasn't
+# run yet (Sublime picks it up on first launch). macOS keeps it under
+# ~/Library/Application Support; the keymap there is "Default (OSX)".
+if [ "$OS" = macos ]; then
+    SUBLIME_CONFIG="$HOME/Library/Application Support/Sublime Text"
+    if [ ! -d "$SUBLIME_CONFIG" ] && [ -d "$HOME/Library/Application Support/Sublime Text 3" ]; then
+        SUBLIME_CONFIG="$HOME/Library/Application Support/Sublime Text 3"
+    fi
+else
+    SUBLIME_CONFIG="$HOME/.config/sublime-text"
+    if [ ! -d "$SUBLIME_CONFIG" ] && [ -d "$HOME/.config/sublime-text-3" ]; then
+        SUBLIME_CONFIG="$HOME/.config/sublime-text-3"
+    fi
+fi
+mkdir -p "$SUBLIME_CONFIG/Packages"
+create_symlink "$DOTFILES_DIR/sublime" "$SUBLIME_CONFIG/Packages/User"
+
+section "Terminals and multiplexers"
+# Tmux configuration
+create_symlink "$DOTFILES_DIR/tmux/.tmux.conf" "$HOME/.tmux.conf"
+mkdir -p "$HOME/.config/tmux"
+create_symlink "$DOTFILES_DIR/tmux/scripts" "$HOME/.config/tmux/scripts"
 
 # Ghostty: read from ~/.config/ghostty/config on macOS and Linux alike.
 # File-level, like lazygit: Ghostty may keep other files beside it.
@@ -402,6 +477,7 @@ create_symlink "$DOTFILES_DIR/rex/init.lua" "$REX_DIR/init.lua"
 #                     and uses the Power Tools mods exactly where installed
 #   AGENTS.local.md   a marked block pointing agents at herdr-app/agent-notes.md
 #                     (below)
+section "Herdr app"
 HERDR_APP_DIR="${HERDR_APP_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr-app}"
 mkdir -p "$HERDR_APP_DIR/mods" "$HERDR_APP_DIR/themes"
 herdr_app_keys=keys.json
@@ -430,9 +506,9 @@ themes or mods, read $DOTFILES_DIR_GIT/herdr-app/agent-notes.md: it says
 which file to change instead. Notes about this machine go outside this block." \
     "<!-- >>> sd-dotfiles >>> -->" "<!-- <<< sd-dotfiles <<< -->"
 if command -v python3 >/dev/null 2>&1; then
-    python3 "$DOTFILES_DIR/herdr-app/sd-layout" || :
+    show_output < <(python3 "$DOTFILES_DIR/herdr-app/sd-layout" 2>&1)
 else
-    echo "Herdr app: no python3, so no SD layout (herdr-app/sd-layout writes it)."
+    report todo "No python3, so no SD layout (herdr-app/sd-layout writes it)."
 fi
 
 # Claude Code: the status line (claude/statusline.sh — prompt-tc's capsules
@@ -440,6 +516,7 @@ fi
 # link, like lazygit's: ~/.claude is Claude Code's own state directory
 # (sessions, history, credentials), none of which belongs in the repo.
 # CLAUDE_CONFIG_DIR, when set, is where Claude Code keeps it instead.
+section "Claude Code"
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 mkdir -p "$CLAUDE_DIR"
 create_symlink "$DOTFILES_DIR/claude/statusline.sh" "$CLAUDE_DIR/statusline.sh"
@@ -468,29 +545,10 @@ done
 # matches the version installed here; nothing for a program that is not.
 # getdotfiles runs it again after a pull, which follows a Herdr update.
 if [ "$DO_HERDR_SKILLS" = 1 ]; then
-    "$DOTFILES_DIR/claude/herdr-skills" || :
+    show_output < <("$DOTFILES_DIR/claude/herdr-skills" 2>&1)
 fi
 
-# Sublime Text configuration: the whole sublime/ dir becomes Packages/User,
-# so settings edited inside Sublime land straight in the repo. Machine-local
-# files plugins drop there are filtered by sublime/.gitignore. Prefers the
-# ST4 dir, falls back to ST3, and pre-creates the ST4 path if Sublime hasn't
-# run yet (Sublime picks it up on first launch). macOS keeps it under
-# ~/Library/Application Support; the keymap there is "Default (OSX)".
-if [ "$OS" = macos ]; then
-    SUBLIME_CONFIG="$HOME/Library/Application Support/Sublime Text"
-    if [ ! -d "$SUBLIME_CONFIG" ] && [ -d "$HOME/Library/Application Support/Sublime Text 3" ]; then
-        SUBLIME_CONFIG="$HOME/Library/Application Support/Sublime Text 3"
-    fi
-else
-    SUBLIME_CONFIG="$HOME/.config/sublime-text"
-    if [ ! -d "$SUBLIME_CONFIG" ] && [ -d "$HOME/.config/sublime-text-3" ]; then
-        SUBLIME_CONFIG="$HOME/.config/sublime-text-3"
-    fi
-fi
-mkdir -p "$SUBLIME_CONFIG/Packages"
-create_symlink "$DOTFILES_DIR/sublime" "$SUBLIME_CONFIG/Packages/User"
-
-echo "Dotfiles installation complete!"
+report_summary
+echo
 echo "Open a new terminal (or: exec \$SHELL -l) to load the shell config."
-echo "Tools: bash installers/install-$([ "$OS" = macos ] && echo macos || echo linux)-tools.sh"
+echo "Tools: bash installers/install-$([ "$OS" = macos ] && echo macos || echo linux)-tools.sh  (add --with-radio for bin/sd-radio's player)"

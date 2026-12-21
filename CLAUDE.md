@@ -59,10 +59,12 @@ each installed program's own `--skill` (see `## AI coding skills`).
 
 ```bash
 ./install.sh                             # symlink all configs (first: TPM reads ~/.tmux.conf)
+./install.sh -v                          # …and list what was already in place too
 bash installers/install-linux-tools.sh   # tools for standard Linux
 bash installers/install-macos-tools.sh   # tools for macOS (Homebrew + installers/Brewfile)
 bash installers/install-termux-tools.sh  # tools for Termux (Android)
 pwsh installers/install-windows-tools.ps1  # tools for Windows (Scoop, no admin)
+bash installers/install-*-tools.sh --with-radio  # + sd-radio's mpv / yt-dlp (not Windows)
 ```
 
 All four tool installers share one contract, because a failing install you
@@ -76,7 +78,57 @@ an `exit` in a sourced script ends the shell that sourced it, which is
 indistinguishable from a crash. The Windows one additionally holds the window
 open on failure (`-NoPause` to opt out), which is the double-click case. All of
 them exit 0 when a step failed and say so in a final `Finished with failed
-steps:` line — which is what CI greps.
+steps:` line — which is what CI greps. The Termux one runs under **dash**,
+where a `return` at a script's top level acts as `exit`: the usual
+`(return 0 2>/dev/null)` probe is true even for a script that was RUN, so it
+also checks `$0` — run as `install-termux-tools.sh` it was not sourced (and
+zsh's `$ZSH_EVAL_CONTEXT` says `file` when it was). Before that fix it refused
+to run at all under dash.
+
+**What they print** (`installers/lib/report.sh`, shared by install.sh and
+the three shell installers, POSIX sh plus `local` like lib/zsh-plugins.sh).
+Mauve `━━ Section ━━` headers, then one line per thing, each a mark: green
+`+` new, `↑` updated (with the version it replaced: `Upgraded lazygit 0.62.0
+(was 0.61.1).`), peach `↻` replaced (install.sh: a file moved aside to
+`.backup`, or a link that pointed elsewhere), dim `·` already there / up to
+date, yellow `!` a warning or a thing to do by hand, red `✗` a failed step,
+blue `›` what is happening now; paths from `~`. A last line counts them —
+`Done  3 new · 1 updated · 24 up to date · 1 failed` — after which the
+`Finished with failed steps:` line still comes, unchanged. install.sh folds
+its `·` lines into one `· N already in place` per section, so a second run
+is a screen of section headers (`-v` lists them all). Colour only when
+stdout is a terminal, `NO_COLOR` is unset and TERM is not dumb, decided when
+the lib is sourced, i.e. BEFORE `start_transcript` turns stdout into a pipe
+to tee; the marks stay without it, and the transcript gets the text with the
+SGR stripped (sed in the tee; on Termux a second fifo, as dash has no process
+substitution). Facts it rests on:
+
+- The installers' `ok "…"` calls sort themselves: `… is current` /
+  `already …` / `… up to date` is `·`, `Installed …` / `Upgraded …` is `+`,
+  or `↑` when `needs_update` (or a marker file, for the commit-pinned
+  fetches) set `RP_WAS` to the version being replaced. The Homebrew path
+  keeps its `Installing ` / `Upgrading ` log lines, which macos-install.yml's
+  second-run check greps.
+- `run_step` runs each step in a subshell, where a count would not outlive
+  the step, so the tool installers count in a file (`report_file`,
+  `$OPT_DIR/.install-report.<pid>`, removed by `report_summary`); install.sh
+  keeps them in variables, and feeds what sd-layout / herdr-skills print
+  through `show_output < <(…)`: a function at the end of a PIPE is a
+  subshell too, and its counts were lost.
+- The smoke test reads install.sh's links from its `+` / `↻` lines and
+  calls a second run unchanged when no `+ ↻ ↑` line appears and the summary
+  says `already in place`.
+
+**sd-radio's player is opt-in**: `--with-radio` adds a "Radio" section.
+macOS installs `installers/Brewfile.radio` (mpv, yt-dlp; brew's yt-dlp
+brings deno) entry by entry, as the Brewfile; Linux fetches the standalone
+yt-dlp release (`yt-dlp_linux` / `_aarch64`, checked against the release's
+`SHA2-256SUMS`, in `$OPT_DIR/yt-dlp-<version>`, linked into `~/.local/bin`,
+no sudo) and only reports mpv, with the distro's install line (`sudo apt
+install mpv`, EPEL + RPM Fusion on RHEL), since mpv needs the system's audio
+stack; Termux is `pkg install mpv python-yt-dlp socat`; Windows has none.
+Each warns when neither deno nor node is there (yt-dlp needs a JavaScript
+runtime for YouTube).
 
 The zsh plugins are one shared library, `installers/lib/zsh-plugins.sh`,
 sourced by the Linux, macOS and Termux installers (so it is POSIX sh plus
@@ -136,8 +188,9 @@ the macOS twin of the Linux installer and keeps the shared contract above.
 
 **The installer.** Homebrew is the package manager (bootstrapped with its
 official script when missing, after an Xcode CLT check). `installers/Brewfile`
-is the package list — formulae plus three casks (the two Nerd Fonts, Ghostty) —
-but the installer reads only its `brew "x"` / `cask "x"` lines and installs
+is the package list — formulae plus three casks (the two Nerd Fonts, Ghostty);
+`installers/Brewfile.radio` (mpv, yt-dlp) is added with `--with-radio` —
+but the installer reads only their `brew "x"` / `cask "x"` lines and installs
 each as its own `run_step`, so one bad bottle never blocks the rest;
 `brew bundle` is all-or-nothing, which is why it is not used. The list is
 read on fd 3 so brew keeps the terminal as stdin. A cask already present
@@ -256,7 +309,11 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # herdr-app/gen-keys, its JSON and (with node) JS parsing,
                                 # and sd-side's task-list script and rules; claude/prismantis
                                 # against a stand-in claude (install at the pin, off stays
-                                # off, update moves the pin, old or no claude).
+                                # off, update moves the pin, old or no claude); bin/sd-radio
+                                # against a stand-in mpv (perl, on the IPC socket): silent
+                                # when idle, the mpv hint, the stations file, play / now /
+                                # toggle / next / stop, cookies only when set, a YouTube
+                                # link without yt-dlp, a killed player cleaned up.
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -2325,6 +2382,93 @@ Facts it rests on, each checked against a scratch `CLAUDE_CONFIG_DIR`:
 - How it sits with sd-sidebar's 110-column replies: see **A mod that draws
   the reply itself** under `## Claude Code sidebar mod`.
 
+## sd-radio (`bin/sd-radio`)
+
+Music in the background while you work: `sd-radio play [NAME|URL]`,
+`toggle`, `next` / `prev`, `stop`, `now [--tmux]`, `list` (an fzf picker
+on a terminal), `-h`. POSIX sh (dash, macOS `/bin/sh`), on PATH through
+`shell/env.sh`'s `bin/`. It starts **mpv** detached and talks to it over
+mpv's JSON IPC socket, so the music keeps playing when the terminal, the
+tmux popup or herdr's command shell that started it is gone. mpv and yt-dlp
+come from the tool installers' `--with-radio` (see `## Installation`);
+without mpv it prints the platform's install line and exits 1.
+
+**Stations** are a per-machine file, never in the repo:
+`${XDG_CONFIG_HOME:-~/.config}/sd-radio/stations`, one `NAME URL` a line,
+`#` comments. The first run writes three: Radio Swiss Jazz and SomaFM's
+Sonic Universe and Groove Salad. `play NAME` takes the exact name, else
+the one station whose name contains it (two matches is an error, not a
+guess); `play` alone, and `toggle` with nothing playing, start the first
+station; a URL or a file path plays as given. Personal YouTube Music
+playlists go in the same file.
+
+**YouTube** goes through mpv's ytdl hook, so it needs yt-dlp (checked
+before anything is stopped: a link it cannot play leaves the music that is
+on). `SD_RADIO_COOKIES_BROWSER=chrome` (or safari, firefox) adds
+`--ytdl-raw-options-append=cookies-from-browser=chrome`: yt-dlp reads
+that browser's YouTube login itself, at each play. **Caveat:** yt-dlp is a
+third-party YouTube client, which Google does not allow and may act on, so
+use a browser (or profile) signed in **only** to the personal account you
+mean. Nothing names an account, and no cookie file is ever written. yt-dlp
+needs a JavaScript runtime for YouTube; it finds deno itself, and node only
+when told, so with no deno and a node, sd-radio adds `js-runtimes=node`.
+
+**Where audio plays**: on the machine that runs the script. A tmux or herdr
+key runs it where that tmux / herdr runs (in an ssh session, the remote
+box); Rex runs its actions on the Mac even for a remote session; the
+Herdr app's key runs it on this computer.
+
+**`now` is for status bars**, so it is fast and silent: shell builtins
+only, about 1.5 ms under dash, and nothing on stdout with exit 1 when
+nothing plays (herdr clears a failed tab-bar entry; tmux draws nothing).
+That works because the player writes the line, not `now`: each play writes
+`status.lua` into the runtime dir and hands it to mpv (`--script`, options
+via `--script-opts-append`, one `key=value` each), and the script rewrites
+`now` and `now.tmux` (every `#` doubled, a trailing space) whenever the
+title or pause state changes, and removes them when mpv quits. The line is
+a Nerd Font music / pause glyph and the title: the stream's `icy-title`
+(its first ` - ` an en dash), else mpv's media title, else the station
+name, cut to `SD_RADIO_WIDTH` (40) columns with `…`, CJK and emoji counted
+as two.
+
+- **Runtime dir** `${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/sd-radio-$USER`,
+  made mode 700 and refused if it is a link or not ours (it may be in
+  /tmp). It holds the socket, `pid`, the `now` files, `station` and
+  `mpv.log`; a player that dies at once reports the log's last line.
+- **IPC client**: socat, else perl's `IO::Socket::UNIX` (a Mac has perl
+  and nc but no socat), else nc (`-N` where its help lists it, else `-w
+  1`, which waits out the timeout); `SD_RADIO_IPC` forces one. A command
+  counts only when mpv answers `"error":"success"`; a socket nobody answers
+  is a dead player and is cleaned up — mpv leaves its socket file behind.
+- **Alive** = the pid file's process exists and, on Linux, `/proc/<pid>/stat`
+  (read with builtins) does not say zombie: `kill -0` succeeds on one, and
+  a detached player is adopted by init, which in a container may reap it
+  late. Without that check every `stop` waited its full 2 s here, and a
+  killed player still showed in `now`. macOS has no /proc; launchd reaps
+  at once.
+- **Detached** with `setsid`, else perl's `POSIX::setsid` (macOS), else
+  nohup. `stop` asks mpv to quit, waits up to 2 s, then TERMs it.
+- **PATH**: an app started from the Dock, or herdr's command shell, may
+  have a bare PATH, so it adds `/opt/homebrew/bin`, `/usr/local/bin` and
+  `~/.local/bin`.
+- **Stations checked by hand**: Radio Swiss Jazz moved to
+  `stream.srg-ssr.ch/srgssr/rsj/mp3/128`; SomaFM answers 403 to curl's
+  user agent but plays in mpv. Played end to end against mpv 0.37 on Linux.
+
+**Keys** — the same toggle everywhere, plus the line in the status bars:
+tmux `prefix M-m` (`run-shell -b`; a failure shows in `display-message`)
+and `#(… now --tmux)` in mauve before the clock pill, through
+`~/.config/tmux/scripts/../../bin`, the scripts link (tmux runs `#()` only
+for an attached client, at `status-interval`); herdr `prefix+alt+m` and a
+`tab_bar_right` command entry every 5 s, through the config link as
+getdotfiles does; the Herdr app `prefix+alt+m` (sd-prefix's `radio`, a
+toast with what it said); Rex `prefix+alt+m` (`sd_radio`, "SD: Radio play
+/ pause"). Each cheatsheet has a RADIO block.
+
+**Not done, on purpose**: Spotify and Apple Music (their streams are
+copy-protected; possible later through spotify_player's Spotify Connect,
+or AppleScript to Music.app), and remote control from a phone.
+
 ## Critical tmux format rule
 
 **Never use `#[fg=color,bg=color]` multi-attribute style tags inside `#{?cond,true,false}`
@@ -2885,4 +3029,6 @@ prismantis on|off  # Claude Code's prismantis mod, for new sessions (an open
               # one: /reload-plugins); status, update; claude/prismantis -h
 ghostty-theme NAME  # Ghostty's theme on this machine: crust / midnight /
               # deep-ocean / dragon / mocha (no arg lists them); then Cmd+Shift+,
+sd-radio play|toggle|next|prev|stop|now|list  # music in the background
+              # (mpv); prefix+M-m / prefix+alt+m toggles it everywhere
 ```

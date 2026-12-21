@@ -80,6 +80,12 @@
 #   Ctrl+b + Alt+d          - getdotfiles (pull this repo)
 #   Ctrl+b + Alt+c          - This cheatsheet
 #
+# RADIO (bin/sd-radio: mpv in the background; the tools installers'
+# --with-radio installs it):
+#   Ctrl+b + Alt+m          - Play / pause (nothing playing: the first station)
+#   The tab bar shows what plays, before the time; nothing when idle.
+#   sd-radio play NAME|URL, next, prev, stop, list - the rest, in a shell
+#
 # PLUGINS:
 #   herdr-navigator — one fuzzy list over every workspace, agent, session,
 #   remote, directory and action. The tmux-fzf of herdr, so it keeps tmux's key.
@@ -194,6 +200,11 @@ status_indicators = "symbols"               # shape as well as colour per state
 show_agent_labels_on_pane_borders = true
 tab_bar_right_separator = " "
 
+# What bin/sd-radio is playing, from its status file (no player wakes up);
+# when nothing plays it prints nothing and exits 1, which herdr shows as an
+# empty entry until the next run. Found through this file's symlink, like the
+# key bindings below.
+#
 # The tmux status scripts are plain /bin/sh and know nothing about tmux, so the
 # herdr tab bar reuses the ones install.sh already symlinked — same Bangalore
 # time and weather the tmux status bar shows, same 30-minute weather cache.
@@ -201,6 +212,7 @@ tab_bar_right_separator = " "
 # config was never installed these just render empty.
 tab_bar_right = [
   { type = "zoom" },
+  { type = "command", command = 'd=$(readlink "$HOME/.config/herdr/config.toml") && exec "${d%/*}/../bin/sd-radio" now', interval_seconds = 5, timeout_seconds = 2 },
   { type = "command", command = "$HOME/.config/tmux/scripts/tmux-tz-time Asia/Kolkata", interval_seconds = 30, timeout_seconds = 5 },
   { type = "command", command = "$HOME/.config/tmux/scripts/tmux-weather Bangalore", interval_seconds = 300, timeout_seconds = 10 },
 ]
@@ -397,6 +409,15 @@ command = '''cd "$(dirname "$(dirname "$(readlink "$HOME/.config/herdr/config.to
 description = "getdotfiles"
 width = "80%"
 height = "60%"
+
+# Background music (bin/sd-radio): play / pause, starting the first station
+# when nothing plays. tmux has it on prefix + M-m. sd-radio starts mpv in a
+# session of its own, so the player outlives this shell.
+[[keys.command]]
+key = "prefix+alt+m"
+type = "shell"
+command = '''d=$(readlink "$HOME/.config/herdr/config.toml") && exec "${d%/*}/../bin/sd-radio" toggle'''
+description = "radio play / pause"
 
 # The same block herdr-cs prints in the shell. The ^ anchor matters: without it
 # the pattern would match this very line and restart the range.

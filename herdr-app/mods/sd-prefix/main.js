@@ -101,6 +101,14 @@ export function script(text, ...args) {
 
 const WAIT = 'printf "\\n%s" "Enter closes. "; read -r _';
 
+// Radio play / pause: bin/sd-radio from the checkout this mod is linked from,
+// found as getdotfiles finds it. Then the line it plays (it keeps one in a
+// file), since the app has no status bar to show it in.
+const RADIO = 'l=$(readlink "$1/mods/sd-prefix" 2>/dev/null); '
+  + 'case $l in */herdr-app/mods/sd-prefix) r=${l%/herdr-app/mods/sd-prefix}/bin/sd-radio ;; '
+  + '*) echo "sd-prefix is not linked from a dotfiles checkout: run install.sh there." >&2; exit 1 ;; esac; '
+  + '"$r" toggle >/dev/null || exit; sleep 0.3; "$r" now || true';
+
 const POPUPS = {
   lazygit: {
     size: 0.9,
@@ -563,6 +571,17 @@ const FNS = {
     self.dismiss();
     if (hostsMod(layout(), "sd-nav")) run(dir < 0 ? "sd-nav.older" : "sd-nav.newer");
     else notify({ title: "Pane history needs the SD layout", body: "Switch with Ctrl+Shift+L (Cmd+Shift+L on a Mac) and pick SD.", level: "info" });
+  },
+
+  // On this computer, whatever machine the pane is on: the audio plays where
+  // the player runs. mpv starts in a session of its own, so it outlives this.
+  radio(self, _arg, cx) {
+    self.task("Radio", cx, async () => {
+      const r = await exec("/bin/sh", ["-c", RADIO, "sd", appHome()], { timeout: 8000 });
+      const say = (r.code === 0 ? r.stdout : r.stderr || r.stdout).trim().replace(/^sd-radio: /, "");
+      if (r.code !== 0) notify({ title: "Radio", body: say || "sd-radio failed", level: "error" });
+      else if (say) notify({ title: "Radio", body: say, level: "info" });
+    });
   },
 
   popup(self, name, cx) {

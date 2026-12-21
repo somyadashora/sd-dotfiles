@@ -6,8 +6,8 @@
 #  /bin/bash 3.2) and install-termux-tools.sh (sh — dash on Termux), so this
 #  file is POSIX sh plus `local`, which all three have. Assignments after
 #  `local` are quoted: dash word-splits them. The caller provides log / ok /
-#  warn / have, FORCE, OPT_DIR and latest_commit (each installer already
-#  defines them for its own steps).
+#  warn (lib/report.sh), have, FORCE, OPT_DIR and latest_commit (each installer
+#  already has them for its own steps).
 #
 #  Everything lands in $OPT_DIR (~/.somyadashora/sd-tools), which is the first
 #  place zsh/.zshrc looks. A missing plugin only costs its feature: .zshrc
@@ -52,6 +52,9 @@ sd_install_zsh_abbrev_alias() {
   mv "$tmp/src/abbrev-alias" "$dir/src/abbrev-alias"
   mv "$tmp/abbrev-alias.plugin.zsh" "$dir/abbrev-alias.plugin.zsh"
   rm -rf "$tmp"
+  # The version replaced, for lib/report.sh's "(was …)".
+  # shellcheck disable=SC2034  # read by ok (lib/report.sh)
+  [ -f "$marker" ] && RP_WAS=$(cut -c1-7 "$marker")
   printf '%s\n' "$sha" > "$marker"
   ok "Installed zsh-abbrev-alias (${sha7})."
 }
@@ -88,6 +91,8 @@ sd_install_zsh_plugin() {
   rm -rf "$dest"
   mv "$tmp/$name" "$dest"
   rm -rf "$tmp"
+  # shellcheck disable=SC2034  # read by ok (lib/report.sh)
+  [ -f "$marker" ] && RP_WAS=$(cat "$marker")
   printf '%s\n' "$ref" > "$marker"
   ok "Installed ${name} (${ref})."
 }

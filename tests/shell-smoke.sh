@@ -29,6 +29,10 @@
 #      brought up to date, once; what is not linked yet named), keys.json and the
 #      Ctrl+b table matching herdr-app/gen-keys, every JSON file parsing, and
 #      the mods' JavaScript parsing (when node is installed)
+#  11. sd-radio against a stand-in mpv on its IPC socket: silent when idle,
+#      the mpv hint, the stations file, play / now / toggle / next / stop,
+#      cookies only when asked for, a YouTube link without yt-dlp, a killed
+#      player cleaned up
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -132,8 +136,12 @@ else
   fail "install.sh exited non-zero"; sed 's/^/      | /' "$work/install1.log"
 fi
 
-# Every link it reported must exist and point at a real repo file.
-links=$(sed -n 's/^Created symlink: \(.*\) -> \(.*\)$/\1|\2/p' "$work/install1.log")
+# Every link it reported must exist and point at a real repo file. install.sh
+# writes a link it made as "  + ~/TARGET → REPO-PATH" (lib/report.sh), the
+# target from ~, the source from the checkout; one that took a file's or
+# another link's place as "  ↻ …", with a note after it.
+links=$(sed -n -e "s#^  + ~\(.*\) → \([^ ]*\)\$#$HOME\1|$repo/\2#p" \
+  -e "s#^  ↻ ~\(.*\) → \([^ ]*\) (.*\$#$HOME\1|$repo/\2#p" "$work/install1.log")
 for want in nvim vim/.vimrc tmux/.tmux.conf tmux/scripts lazygit/config.yml \
     ghostty/config herdr/config.toml herdr/spreader.yaml rex/init.lua claude/statusline.sh sublime; do
   line=$(printf '%s\n' "$links" | grep -F "|$repo/$want" | head -n 1)
@@ -257,7 +265,11 @@ before=$(cksum $rcs "$HOME/.gitconfig" "$settings" $happ_state 2>&1)
 PATH="$fakebin:$PATH" "$SMOKE_BASH" "$repo/install.sh" >"$work/install2.log" 2>&1 || fail "install.sh second run exited non-zero"
 # shellcheck disable=SC2086
 after=$(cksum $rcs "$HOME/.gitconfig" "$settings" $happ_state 2>&1)
-if [ "$before" = "$after" ] && ! grep -qE 'Created symlink|Added sd-dotfiles|now includes|Backing up|Added statusLine|now loads|Wrote |Updated |Removed ' "$work/install2.log"; then
+# Nothing new (+), replaced (↻) or updated (↑) — alternation, not a bracket:
+# in the C locale a bracket would match the bytes of other marks — and
+# nothing the helper scripts wrote.
+if [ "$before" = "$after" ] && ! grep -qE '^  (\+|↻|↑) |Wrote |Updated |Removed ' "$work/install2.log" \
+    && grep -q '^Done  .*already in place' "$work/install2.log"; then
   pass "second install.sh run changes nothing"
 else
   fail "second install.sh run changed something"; sed 's/^/      | /' "$work/install2.log" | head -n 20
@@ -547,6 +559,115 @@ if [ "$pm_ok" = 1 ]; then
   pass "prismantis ($pm_sh): installs at $pm_pin, rerun leaves it, off/on, an off one stays off, update moves the pin, old or no claude does nothing"
 else
   fail "prismantis:"; for f in "$pm"/[0-9].log; do echo "    -- $f"; sed 's/^/      | /' "$f"; done; sed 's/^/      calls | /' "$pm/calls"
+fi
+
+echo "== sd-radio"
+# bin/sd-radio (POSIX sh, so under dash too) against a stand-in mpv in perl
+# that records its arguments, answers JSON IPC on the socket it is given
+# (logging each command), keeps the "now" lines as sd-radio's Lua script
+# would, and quits on "quit" leaving its socket behind, as mpv does.
+rd="$work/radio"
+mkdir -p "$rd/bin" "$rd/state" "$rd/home"
+cat > "$rd/bin/mpv" <<'STUB'
+#!/usr/bin/env perl
+use strict; use warnings; use IO::Socket::UNIX;
+my $st = $ENV{RADIO_STATE};
+my ($sock, $dir) = ('', '');
+open(my $args, '>', "$st/args") or die; print $args "$_\n" for @ARGV; close $args;
+for (@ARGV) {
+  $sock = $1 if /^--input-ipc-server=(.*)/;
+  $dir = $1 if /^--script-opts-append=sdradio-dir=(.*)/;
+}
+my $paused = 0;
+sub put { my ($n, $t) = @_; open(my $h, '>', "$dir/$n.tmp") or return; print $h "$t\n"; close $h; rename "$dir/$n.tmp", "$dir/$n"; }
+sub now { my $l = ($paused ? 'II ' : '> ') . 'Stand-in - Song #1'; put('now', $l); (my $t = $l) =~ s/#/##/g; put('now.tmux', $t); }
+now();
+unlink $sock;
+my $srv = IO::Socket::UNIX->new(Local => $sock, Listen => 5) or die "listen: $!";
+while (my $c = $srv->accept) {
+  while (my $line = <$c>) {
+    chomp $line;
+    open(my $log, '>>', "$st/ipc") or die; print $log "$line\n"; close $log;
+    print $c qq({"data":null,"request_id":0,"error":"success"}\n);
+    if ($line =~ /"cycle","pause"/) { $paused = !$paused; now(); }
+    if ($line =~ /"quit"/) { unlink "$dir/now", "$dir/now.tmux"; exit 0; }
+  }
+  close $c;
+}
+STUB
+chmod +x "$rd/bin/mpv"
+rd_sh="sh"
+command -v dash >/dev/null 2>&1 && rd_sh=dash
+rd_dir="$rd/r/sd-radio-smoke"
+rd_run() {
+  HOME="$rd/home" USER=smoke XDG_RUNTIME_DIR="$rd/r" XDG_CONFIG_HOME="$rd/cfg" RADIO_STATE="$rd/state" \
+    SD_RADIO_MPV="${RD_MPV:-$rd/bin/mpv}" SD_RADIO_IPC=perl "$rd_sh" "$repo/bin/sd-radio" "$@"
+}
+rd_ok=1 rd_why=
+rd_bad() { rd_ok=0; rd_why="$rd_why $1;"; }
+rd_pid() { cat "$rd_dir/pid" 2>/dev/null; }
+# Running and not a zombie (a container's init may reap a quit player late).
+rd_live() { kill -0 "$1" 2>/dev/null && case $(ps -o stat= -p "$1" 2>/dev/null) in *Z*) false ;; esac; }
+# Idle: `now` prints nothing and fails, so a status bar shows nothing.
+out=$(rd_run now 2>&1) && rd_bad "now succeeded with no player"
+[ -z "$out" ] || rd_bad "now printed '$out' with no player"
+# No mpv: a hint, not a stack of errors.
+out=$(RD_MPV="$rd/none/mpv" rd_run play 2>&1) && rd_bad "play succeeded without mpv"
+case $out in *"mpv is not installed: "*) ;; *) rd_bad "no install hint: $out" ;; esac
+# The stations file is written once, with three stations.
+out=$(rd_run list 2>"$rd/list.err")
+grep -q 'wrote 3 default stations' "$rd/list.err" && [ -f "$rd/cfg/sd-radio/stations" ] \
+  && [ "$(printf '%s\n' "$out" | grep -c 'https://')" = 3 ] || rd_bad "stations file: $out $(cat "$rd/list.err")"
+out=$(rd_run play nosuch 2>&1) && rd_bad "an unknown station played"
+case $out in *"no station 'nosuch'"*) ;; *) rd_bad "unknown station: $out" ;; esac
+out=$(rd_run play soma 2>&1) && rd_bad "an ambiguous name played"
+case $out in *"matches more than one station"*) ;; *) rd_bad "ambiguous station: $out" ;; esac
+# Play: mpv's arguments, the runtime dir, the "now" lines.
+out=$(rd_run play soma-groove 2>&1) || rd_bad "play failed: $out"
+[ "$out" = "Playing soma-groove" ] || rd_bad "play said '$out'"
+grep -qx -- "--input-ipc-server=$rd_dir/sock" "$rd/state/args" \
+  && grep -qx -- '--script-opts-append=sdradio-name=soma-groove' "$rd/state/args" \
+  && [ "$(tail -n 2 "$rd/state/args" | tr '\n' ' ')" = "-- https://ice1.somafm.com/groovesalad-128-mp3 " ] \
+  && ! grep -q cookies "$rd/state/args" || rd_bad "mpv arguments: $(tr '\n' ' ' < "$rd/state/args")"
+case $(ls -ld "$rd_dir") in drwx------*) ;; *) rd_bad "runtime dir is $(ls -ld "$rd_dir")" ;; esac
+if command -v luac >/dev/null 2>&1; then
+  luac -p "$rd_dir/status.lua" 2>"$rd/luac.err" || rd_bad "status.lua: $(cat "$rd/luac.err")"
+fi
+[ "$(rd_run now)" = "> Stand-in - Song #1" ] || rd_bad "now: '$(rd_run now)'"
+[ "$(rd_run now --tmux)" = "> Stand-in - Song ##1 " ] || rd_bad "now --tmux: '$(rd_run now --tmux)'"
+rd_run list | grep -q '^\* soma-groove ' || rd_bad "list does not mark the station playing"
+rd_run toggle >/dev/null 2>&1 || rd_bad "toggle failed"
+grep -qx '{"command":\["cycle","pause"\]}' "$rd/state/ipc" || rd_bad "toggle sent no cycle pause"
+[ "$(rd_run now)" = "II Stand-in - Song #1" ] || rd_bad "now after toggle: '$(rd_run now)'"
+rd_run next >/dev/null 2>&1 && grep -qx '{"command":\["playlist-next"\]}' "$rd/state/ipc" || rd_bad "next"
+# YouTube with no yt-dlp: says so, and leaves the player that is playing.
+out=$(SD_RADIO_YTDLP="$rd/none/yt-dlp" rd_run play 'https://www.youtube.com/watch?v=x' 2>&1) \
+  && rd_bad "YouTube played without yt-dlp"
+case $out in *"YouTube needs yt-dlp"*) ;; *) rd_bad "no yt-dlp: $out" ;; esac
+rd_run now >/dev/null || rd_bad "the player stopped for a YouTube link it could not play"
+# Another station replaces the player; cookies only when asked for.
+old=$(rd_pid)
+SD_RADIO_COOKIES_BROWSER=firefox rd_run play soma-sonic >/dev/null 2>&1 || rd_bad "second play failed"
+grep -qx -- '--ytdl-raw-options-append=cookies-from-browser=firefox' "$rd/state/args" || rd_bad "no cookies argument"
+grep -qx '{"command":\["quit"\]}' "$rd/state/ipc" || rd_bad "the old player was not asked to quit"
+{ [ -n "$old" ] && ! rd_live "$old"; } || rd_bad "the old player ($old) is still running"
+# Stop leaves nothing behind, socket included.
+rd_run stop
+[ ! -e "$rd_dir/sock" ] && [ ! -e "$rd_dir/pid" ] && [ ! -e "$rd_dir/now" ] || rd_bad "stop left $(ls "$rd_dir" | tr '\n' ' ')"
+rd_run now >/dev/null 2>&1 && rd_bad "now succeeded after stop"
+# toggle with nothing playing starts the first station; a player that is
+# killed is cleaned up by the next `now`.
+[ "$(rd_run toggle 2>&1)" = "Playing swiss-jazz" ] || rd_bad "toggle from idle did not start the first station"
+kill -9 "$(rd_pid)" 2>/dev/null
+n=0; while rd_live "$(rd_pid)" && [ "$n" -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
+out=$(rd_run now 2>&1) && rd_bad "now succeeded for a killed player"
+[ -z "$out" ] && [ ! -e "$rd_dir/now" ] && [ ! -e "$rd_dir/sock" ] || rd_bad "a killed player left $(ls "$rd_dir" | tr '\n' ' ')"
+rd_run bogus >/dev/null 2>&1; [ $? = 2 ] || rd_bad "an unknown command did not exit 2"
+p=$(rd_pid); [ -n "$p" ] && kill "$p" 2>/dev/null
+if [ "$rd_ok" = 1 ]; then
+  pass "sd-radio ($rd_sh): silent when idle, mpv hint, stations file, play/now/toggle/next/stop over IPC, cookies only when set, no yt-dlp, a killed player cleaned up"
+else
+  fail "sd-radio:$rd_why"
 fi
 
 echo "== rex"

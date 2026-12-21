@@ -77,6 +77,7 @@ READ WHAT AGENTS WROTE:
 POPUPS & APP:
   Ctrl+b + Shift+t           - Scratch shell
   Ctrl+b + Alt+d             - getdotfiles (pull the dotfiles)
+  Ctrl+b + Alt+m             - Radio: play / pause (bin/sd-radio)
   Ctrl+b + Alt+c             - This cheatsheet
   Ctrl+b + ?                 - All keys
   Ctrl+b + :                 - Command palette

@@ -30,11 +30,13 @@ BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 OPT_DIR="${OPT_DIR:-$HOME/.somyadashora/sd-tools}"
 VERSION_DIR="${OPT_DIR}/.versions"
 BREWFILE="${BREWFILE:-$SCRIPT_DIR/Brewfile}"
+BREWFILE_RADIO="${BREWFILE_RADIO:-$SCRIPT_DIR/Brewfile.radio}"
 FORCE=0
 SKIP_CASKS=0
 SKIP_HERDR=0
 SKIP_PRISMANTIS=0
 SKIP_RUSTUP=0
+WITH_RADIO=0
 NO_LOG=0
 LOG_FILE="${LOG_FILE:-$OPT_DIR/install-macos-tools.log}"
 # The option loop below shifts the script's positional parameters, so `$@` is
@@ -56,6 +58,8 @@ Options:
                  that build from source are then skipped.
   --skip-prismantis
                  Do not install the prismantis mod for Claude Code.
+  --with-radio   Also install what bin/sd-radio plays with: the entries of
+                 installers/Brewfile.radio (mpv, yt-dlp).
   --no-log       Do not write a transcript of this run to LOG_FILE.
   -h, --help     Show this help.
 
@@ -63,6 +67,7 @@ Environment overrides:
   BIN_DIR    Directory for command symlinks. Default: ~/.local/bin
   OPT_DIR    Directory for downloaded tool payloads. Default: ~/.somyadashora/sd-tools
   BREWFILE   The package list. Default: installers/Brewfile
+  BREWFILE_RADIO  The --with-radio list. Default: installers/Brewfile.radio
   LOG_FILE   Transcript of the run. Default: $OPT_DIR/install-macos-tools.log
 
 Homebrew itself is installed first if it is missing (it asks for your
@@ -77,6 +82,7 @@ while [[ $# -gt 0 ]]; do
     --skip-herdr) SKIP_HERDR=1 ;;
     --skip-prismantis) SKIP_PRISMANTIS=1 ;;
     --skip-rustup) SKIP_RUSTUP=1 ;;
+    --with-radio) WITH_RADIO=1 ;;
     --no-log) NO_LOG=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -84,10 +90,10 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-ok() { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33mWARN:\033[0m %s\n' "$*" >&2; }
-die() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+# log / ok / warn / die, sections and the closing summary: lib/report.sh,
+# shared with the Linux and Termux installers and install.sh.
+# shellcheck source=lib/report.sh
+. "$SCRIPT_DIR/lib/report.sh"
 have() { command -v "$1" >/dev/null 2>&1; }
 
 require_macos() {
@@ -150,6 +156,7 @@ needs_update() {
     return 1
   fi
   log "Updating ${label}: ${installed_version} -> ${latest_version}"
+  RP_WAS=$installed_version
   return 0
 }
 
@@ -214,8 +221,9 @@ start_transcript() {
   mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || return 0
   printf '\n===== %s | %s =====\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" \
     >> "$LOG_FILE" 2>/dev/null || return 0
-  exec > >(tee -a "$LOG_FILE") 2>&1
-  log "Transcript of this run: ${LOG_FILE}"
+  # The terminal gets the colours; the file gets the same lines without them.
+  exec > >(tee >(sed "s/${RP_ESC}\[[0-9;]*m//g" >> "$LOG_FILE")) 2>&1
+  log "Transcript of this run: $(rp_tilde "$LOG_FILE")"
 }
 
 # Make cargo available, bootstrapping a Rust toolchain via rustup when it is
@@ -245,7 +253,7 @@ ensure_cargo() {
 # them when it runs, so this only matters on a Mac that has Homebrew already.
 check_xcode_clt() {
   if xcode-select -p >/dev/null 2>&1; then
-    ok "Xcode Command Line Tools present."
+    ok "Xcode Command Line Tools are already installed."
     return 0
   fi
   warn "Xcode Command Line Tools are missing; opening Apple's installer."
@@ -266,7 +274,7 @@ ensure_homebrew() {
   local brew
   brew=$(find_brew) || true
   if [[ -n "$brew" ]]; then
-    ok "Homebrew present ($brew)."
+    ok "Homebrew is already installed ($brew)."
     return 0
   fi
   # The documented install command. It is interactive (sudo password, RETURN
@@ -299,8 +307,14 @@ brew_update() {
 }
 
 # The Brewfile's `brew "x"` / `cask "x"` lines as "kind name".
+# brewfile_entries FILE — "brew NAME" / "cask NAME", one a line.
 brewfile_entries() {
-  sed -n -E 's/^[[:space:]]*(brew|cask)[[:space:]]+"([^"]+)".*/\1 \2/p' "$BREWFILE"
+  sed -n -E 's/^[[:space:]]*(brew|cask)[[:space:]]+"([^"]+)".*/\1 \2/p' "$1"
+}
+
+# brew_version formula|cask NAME — the installed version, for the report.
+brew_version() {
+  brew list "--$1" --versions "$2" 2>/dev/null | awk 'NR == 1 { print $NF }' || true
 }
 
 # A formula Homebrew may know under another name. tree-sitter's CLI moved
@@ -325,8 +339,11 @@ brew_formula() {
   fi
   if brew list --formula "$name" >/dev/null 2>&1; then
     if [[ -n "$(brew outdated --formula --quiet "$name" 2>/dev/null)" ]]; then
+      RP_WAS=$(brew_version formula "$name")
+      RP_WAS=${RP_WAS:-older}
       log "Upgrading ${name}"
       brew upgrade --formula "$name"
+      ok "Upgraded ${name} $(brew_version formula "$name")."
     else
       ok "${name} is current."
     fi
@@ -334,6 +351,7 @@ brew_formula() {
   fi
   log "Installing ${name}"
   brew install --formula "$name"
+  ok "Installed ${name} $(brew_version formula "$name")."
 }
 
 font_present() {  # a glob under the user's or the system's font folder
@@ -360,8 +378,11 @@ brew_cask() {
   local name=$1
   if brew list --cask "$name" >/dev/null 2>&1; then
     if [[ -n "$(brew outdated --cask --quiet "$name" 2>/dev/null)" ]]; then
+      RP_WAS=$(brew_version cask "$name")
+      RP_WAS=${RP_WAS:-older}
       log "Upgrading ${name}"
       brew upgrade --cask "$name"
+      ok "Upgraded ${name} $(brew_version cask "$name")."
     else
       ok "${name} is current."
     fi
@@ -373,6 +394,7 @@ brew_cask() {
   fi
   log "Installing ${name}"
   brew install --cask "$name"
+  ok "Installed ${name} $(brew_version cask "$name")."
 }
 
 # ─── Pieces Homebrew does not carry ───────────────────────────────────────────
@@ -403,6 +425,7 @@ install_abbrev_alias() {
   log "Installing bash-abbrev-alias (${sha:0:7})"
   mkdir -p "$OPT_DIR/abbrev-alias"
   curl -fsSL -o "$dest" "$url" || { warn "Download failed for bash-abbrev-alias; skipping."; return 0; }
+  [[ -f "$marker" ]] && RP_WAS=$(cut -c1-7 "$marker")
   printf '%s\n' "$sha" > "$marker"
   ok "Installed bash-abbrev-alias (${sha:0:7})."
 }
@@ -421,6 +444,7 @@ install_fzf_git() {
   log "Installing fzf-git.sh (${sha:0:7})"
   mkdir -p "$OPT_DIR/fzf-git"
   curl -fsSL -o "$dest" "$url" || { warn "Download failed for fzf-git.sh; skipping."; return 0; }
+  [[ -f "$marker" ]] && RP_WAS=$(cut -c1-7 "$marker")
   printf '%s\n' "$sha" > "$marker"
   ok "Installed fzf-git.sh (${sha:0:7})."
 }
@@ -451,7 +475,9 @@ install_bat_themes() {
     url="https://raw.githubusercontent.com/${repo}/${sha}/${path// /%20}"
     log "Installing bat theme ${name} (${sha:0:7})"
     curl -fsSL -o "$themes_dir/$file" "$url" || { warn "Download failed for bat theme ${name}; skipping."; continue; }
+    [[ -f "$marker" ]] && RP_WAS=$(cut -c1-7 "$marker")
     printf '%s\n' "$sha" > "$marker"
+    ok "Installed bat theme ${name} (${sha:0:7})."
     changed=1
   done
   # Kanagawa's gutter fix-up, as on Linux (invisible line numbers otherwise).
@@ -463,7 +489,7 @@ install_bat_themes() {
   fi
   if [[ "$changed" == 1 ]]; then
     bat cache --build >/dev/null
-    ok "Rebuilt bat's theme cache."
+    log "Rebuilt bat's theme cache."
   fi
 }
 
@@ -476,7 +502,7 @@ install_bat_themes() {
 install_terminfo() {
   local infocmp tmp
   if /usr/bin/infocmp tmux-256color >/dev/null 2>&1; then
-    ok "terminfo tmux-256color is known."
+    ok "terminfo tmux-256color is already known."
     return 0
   fi
   infocmp="${HOMEBREW_PREFIX:-/opt/homebrew}/opt/ncurses/bin/infocmp"
@@ -502,7 +528,8 @@ install_terminfo() {
 # have set while loading the config, so it is set here the way tpm sets it.
 install_tpm() {
   local tpm_dir="$HOME/.tmux/plugins/tpm" plugins_dir="$HOME/.tmux/plugins/"
-  local sock socket rc=0
+  local sock socket rc=0 had=0
+  [[ -f "$HOME/.tmux/plugins/tmux/catppuccin.tmux" ]] && had=1
   # tpm's own rule: a tmux.conf under XDG_CONFIG_HOME moves the plugins too.
   if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/tmux/tmux.conf" ]]; then
     plugins_dir="${XDG_CONFIG_HOME:-$HOME/.config}/tmux/plugins/"
@@ -532,7 +559,7 @@ install_tpm() {
   tmux -L "$sock" kill-server 2>/dev/null || true
   [[ -S "$socket" ]] && rm -f "$socket"
   (( rc == 0 )) || die "TPM could not install every plugin (prefix+I in tmux retries)."
-  ok "tmux plugins installed."
+  if (( had )); then ok "tmux plugins already installed."; else ok "Installed tmux plugins."; fi
 }
 
 # Verible's release carries one macOS build, made on Apple Silicon. On an
@@ -689,8 +716,8 @@ fix_zsh_completion_dirs() {
   ok "zsh completion directories are private (compinit will load them)."
 }
 
-show_status() {
-  local tool shell_now
+check_tools() {
+  local tool
   local PATH="$BIN_DIR:$PATH"
   for tool in nvim tmux git zsh bash fzf rg fd bat delta lazygit tree-sitter herdr \
       verible-verilog-ls slang-server; do
@@ -700,10 +727,17 @@ show_status() {
       warn "${tool} is not installed."
     fi
   done
+  if [[ "$WITH_RADIO" == 1 ]]; then
+    for tool in mpv yt-dlp; do
+      if have "$tool"; then ok "${tool}: $(command -v "$tool")"; else warn "${tool} is not installed."; fi
+    done
+  fi
+}
+
+show_next() {
+  local shell_now
   shell_now=$(dscl . -read "/Users/$(id -un)" UserShell 2>/dev/null | awk '{print $2}') || shell_now=""
   cat <<EOF_STATUS
-
-Done.
 
 Next:
   ./install.sh                   link the configs (if you have not yet)
@@ -717,6 +751,7 @@ One macOS setting to change by hand: System Settings > Keyboard > Keyboard
 Shortcuts > Input Sources — "Select the previous input source" takes
 Ctrl+Space, which is tmux's prefix here. Turn it off.
 EOF_STATUS
+  [[ "$WITH_RADIO" == 1 ]] || printf '\nMusic (bin/sd-radio): run again with --with-radio for mpv and yt-dlp.\n'
 }
 
 # Isolate each step: run it in a subshell so any failure — including a `die`
@@ -729,62 +764,92 @@ run_step() {
   [[ $# -gt 0 ]] && label="$step $1"
   # ${1+"$@"}, not "$@": bash 3.2 calls an empty "$@" unbound under set -u.
   if ! ( "$step" ${1+"$@"} ); then
-    warn "${label} failed; continuing with the remaining steps."
+    report failed "${label} failed; continuing with the remaining steps." >&2
     FAILED_STEPS="${FAILED_STEPS} ${label// /:}"
   fi
 }
 
-main() {
+# brewfile_install FILE — every entry of FILE, each its own step. fd 3, so a
+# brew that reads stdin (a sudo prompt, a confirmation) gets the terminal
+# instead of the rest of the list.
+brewfile_install() {
   local kind name
+  while read -r kind name <&3; do
+    [[ "$name" == herdr && "$SKIP_HERDR" == 1 ]] && continue
+    case "$kind" in
+      brew) run_step brew_formula "$name" ;;
+      cask) [[ "$SKIP_CASKS" == 1 ]] || run_step brew_cask "$name" ;;
+    esac
+  done 3< <(brewfile_entries "$1")
+}
+
+main() {
+  local have_brew=0
   require_macos
   prepare_dirs
   start_transcript "$0 $SD_ARGV"
-  log "Detected macOS $(sw_vers -productVersion 2>/dev/null || echo '?')/$(uname -m); payloads go to ${OPT_DIR}"
+  report_file "$OPT_DIR/.install-report.$$"
+  log "Detected macOS $(sw_vers -productVersion 2>/dev/null || echo '?')/$(uname -m); payloads go to $(rp_tilde "$OPT_DIR")"
 
+  section "Homebrew"
   run_step check_xcode_clt
   run_step ensure_homebrew
   if use_homebrew; then
+    have_brew=1
     run_step brew_update
-    # fd 3, so a brew that reads stdin (a sudo prompt, a confirmation) gets
-    # the terminal instead of the rest of the list.
-    while read -r kind name <&3; do
-      [[ "$name" == herdr && "$SKIP_HERDR" == 1 ]] && continue
-      case "$kind" in
-        brew) run_step brew_formula "$name" ;;
-        cask) [[ "$SKIP_CASKS" == 1 ]] || run_step brew_cask "$name" ;;
-      esac
-    done 3< <(brewfile_entries)
+    brewfile_install "$BREWFILE"
   else
     warn "No Homebrew: skipping every Brewfile package."
   fi
 
+  section "Shell"
   run_step install_zsh_plugins
   run_step install_abbrev_alias
   run_step install_fzf_git
   run_step install_bat_themes
+  run_step fix_zsh_completion_dirs
+
+  section "tmux"
   run_step install_terminfo
   run_step install_tpm
+
+  section "SystemVerilog"
   run_step install_verible
   run_step install_slang_server
+
+  section "herdr"
   if [[ "$SKIP_HERDR" == 1 ]]; then
     warn "Skipping herdr, its plugins and the Herdr app powertools (--skip-herdr)."
   else
     run_step install_herdr_plugins
     run_step install_herdr_powertools
   fi
+
+  section "Claude Code"
   if [[ "$SKIP_PRISMANTIS" == 1 ]]; then
     warn "Skipping prismantis (--skip-prismantis)."
   else
     run_step install_prismantis
   fi
-  run_step fix_zsh_completion_dirs
 
-  show_status
+  if [[ "$WITH_RADIO" == 1 ]]; then
+    section "Radio (--with-radio)"
+    if (( have_brew )); then
+      brewfile_install "$BREWFILE_RADIO"
+    else
+      warn "No Homebrew: skipping mpv and yt-dlp."
+    fi
+  fi
+
+  section "Check"
+  check_tools
+
+  report_summary
   if [[ -n "$FAILED_STEPS" ]]; then
     warn "Finished with failed steps:${FAILED_STEPS} (everything else installed)."
   fi
-  [[ "$NO_LOG" == 1 ]] || log "Full transcript: ${LOG_FILE}"
-  ok "macOS tool installation complete."
+  [[ "$NO_LOG" == 1 ]] || log "Full transcript: $(rp_tilde "$LOG_FILE")"
+  show_next
 }
 
 main ${1+"$@"}

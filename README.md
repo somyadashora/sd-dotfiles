@@ -49,6 +49,7 @@ onboarding cheat-card, and there's a full keymap cheatsheet a `<leader>fH` away.
 | `git/`            | git aliases + [delta](https://github.com/dandavison/delta) pager      |
 | `ghostty/`        | [Ghostty](https://ghostty.org) terminal config (macOS and Linux)      |
 | `ai/skills/`      | portable AI-agent skills (RTL coding/style contracts, code review)    |
+| `bin/`            | `getdotfiles`, `ghostty-theme`, `sd-radio`, `watch-ps` (on PATH)      |
 | `installers/`     | tool installers for Linux, macOS (Homebrew), Termux & Windows         |
 | `tests/`          | bash/zsh prompt parity, install smoke test, macOS install check       |
 | `install.sh`      | symlinks everything into your home directory, hooks up rc files + git |
@@ -78,6 +79,9 @@ bash installers/install-termux-tools.sh  # …or on Termux (Android)
 bash installers/install-macos-tools.sh   # …or on a Mac (Homebrew)
 ```
 
+Add `--with-radio` to a tool installer for [sd-radio](#sd-radio)'s player
+(mpv, yt-dlp); it is not part of the basic install.
+
 On Linux, a tmux older than 3.2 (or none) is replaced by tmux 3.6a built from
 source into `~/.somyadashora/sd-tools` — no sudo, needs `cc` and `make`.
 The Linux and macOS installers also install the tmux plugins (TPM,
@@ -85,7 +89,11 @@ catppuccin, …) listed in `~/.tmux.conf`, which is why `./install.sh` goes
 first. On Termux, press `prefix + I` once inside tmux instead.
 
 `install.sh` backs up any real file it would overwrite to `*.backup`, and is
-idempotent (a second run changes nothing). It links:
+idempotent (a second run changes nothing). It prints a section per part, a
+mark per line (`+` new, `↻` replaced, `!` to do by hand; what was already
+in place is one count per section, `./install.sh -v` lists it) and a total;
+the tool installers print the same way (`+` new, `↑` updated, `·` up to
+date, `✗` failed). It links:
 
 ```
 nvim/               → ~/.config/nvim
@@ -349,6 +357,31 @@ The prompt keeps its own colours: pair a theme with its prompt scheme
 
 ---
 
+## sd-radio
+
+Music in the background while you work, from any terminal:
+
+```bash
+sd-radio play            # the first station (or: play soma-groove, play <URL>)
+sd-radio toggle          # pause / resume — also prefix + M-m in tmux,
+                         # prefix+alt+m in herdr, the Herdr app and Rex
+sd-radio next | prev | stop | list
+sd-radio now             # "Artist – Title", for the tmux status bar and herdr's tab bar
+```
+
+It runs [mpv](https://mpv.io) detached, so closing the terminal doesn't stop
+the music, and the sound comes out of the machine that runs it (over ssh,
+the remote one). Stations are per machine, in
+`~/.config/sd-radio/stations` (`NAME URL` a line; three internet radio
+stations the first time). YouTube and YouTube Music links play through
+yt-dlp; `SD_RADIO_COOKIES_BROWSER=chrome` lets it use that browser's YouTube
+login (for your own playlists). yt-dlp is a third-party YouTube client, so
+use a browser signed in **only** to the account you mean; no cookies are
+copied anywhere. Spotify and Apple Music are not supported (copy-protected).
+
+Install the player with `--with-radio` on any tool installer, or
+`brew install mpv yt-dlp` / `sudo apt install mpv`.
+
 ## Shell (bash & zsh) & git
 
 bash and zsh get the same setup: four prompt styles, seven colour schemes
@@ -558,6 +591,7 @@ tmux/
   .tmux.conf
   scripts/                      # status-bar widgets (Linux + macOS)
 shell/                          # bash ∩ zsh: env.sh prompt.sh theme.sh aliases.sh
+bin/                            # getdotfiles, ghostty-theme, sd-radio, watch-ps
 bash/  zsh/  fzf/               # each shell's own half, fzf config
 claude/
   statusline.sh                 # Claude Code status line (prompt-tc capsules)

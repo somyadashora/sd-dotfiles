@@ -78,6 +78,10 @@
 --   Ctrl+b + Alt+d          - getdotfiles (also tmux's Ctrl+b + g + d + f)
 --   Ctrl+b + Alt+c          - This cheatsheet (rex-cs in the shell)
 --
+-- RADIO (bin/sd-radio: mpv in the background, on the Mac):
+--   Ctrl+b + Alt+m          - Play / pause (nothing playing: the first station)
+--   sd-radio play NAME|URL, next, prev, stop, list - the rest, in a shell
+--
 -- HELP / CONFIG:
 --   Ctrl+b + ?              - This cheatsheet (same as Ctrl+b + Alt+c); the
 --                             pill after a bare prefix lists the keys too
@@ -384,11 +388,30 @@ rm -f "$f"]], ctx.block_id, 0.9, 0.9)
   end,
 })
 
+-- Radio play / pause (bin/sd-radio), tmux's and herdr's key. Rex runs actions
+-- on the Mac, which is where the music should play; sd-radio starts mpv in a
+-- session of its own and returns. A problem (no mpv, say) is the action's
+-- error.
+rex.action({
+  name = "sd_radio",
+  title = "SD: Radio play / pause",
+  category = "SD dotfiles",
+  run = function(ctx, args)
+    local r = rex.exec({ "sh", "-c", [[d=$(readlink "$1") || d=$1
+exec "${d%/*}/../bin/sd-radio" toggle]], "sh", config_file() })
+    if not (r and r.ok) then
+      local msg = r and r.stderr and r.stderr:gsub("%s+$", "") or ""
+      error(msg ~= "" and msg or "sd-radio did not run", 0)
+    end
+  end,
+})
+
 pbind("shift+t", "pane.new_floating")
 pbind("alt+g", "sd_lazygit")
 pbind("alt+d", "sd_getdotfiles")
 pbind("g>d>f", "sd_getdotfiles")
 pbind("alt+c", "sd_cheatsheet")
+pbind("alt+m", "sd_radio")
 -- tmux's prefix+? lists the keys. Not Rex's client.key_hints.show: the docs
 -- list it, the app on the Mac (2026-12) calls it an unknown action.
 pbind("shift+[Slash]", "sd_cheatsheet") -- ?

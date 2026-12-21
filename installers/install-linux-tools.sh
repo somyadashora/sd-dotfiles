@@ -31,6 +31,7 @@ SKIP_RUSTUP=0
 SKIP_HERDR=0
 SKIP_PRISMANTIS=0
 SKIP_TMUX=0
+WITH_RADIO=0
 NO_LOG=0
 # tmux: the host's own is kept when it is at least TMUX_MIN; below that (or
 # missing) TMUX_VERSION is built from source into $OPT_DIR — the release
@@ -57,6 +58,9 @@ Options:
   --skip-tmux   Do not build tmux, even when the host's tmux is too old.
   --skip-prismantis
                 Do not install the prismantis mod for Claude Code.
+  --with-radio  Also install yt-dlp, which bin/sd-radio needs for YouTube, and
+                say how to get mpv, which plays the music (it needs your
+                distro's package manager, so this script only checks for it).
   --no-log      Do not write a transcript of this run to LOG_FILE.
   -h, --help    Show this help.
 
@@ -91,6 +95,7 @@ while [[ $# -gt 0 ]]; do
     --skip-herdr) SKIP_HERDR=1 ;;
     --skip-prismantis) SKIP_PRISMANTIS=1 ;;
     --skip-tmux) SKIP_TMUX=1 ;;
+    --with-radio) WITH_RADIO=1 ;;
     --no-log) NO_LOG=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -98,10 +103,10 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-log() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-ok() { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33mWARN:\033[0m %s\n' "$*" >&2; }
-die() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+# log / ok / warn / die, sections and the closing summary: lib/report.sh,
+# shared with the macOS and Termux installers and install.sh.
+# shellcheck source=lib/report.sh
+. "$SCRIPT_DIR/lib/report.sh"
 have() { command -v "$1" >/dev/null 2>&1; }
 
 require_linux() {
@@ -193,6 +198,7 @@ needs_update() {
     return 1
   fi
   log "Updating ${label}: ${installed_version} -> ${latest_version}"
+  RP_WAS=$installed_version
   return 0
 }
 
@@ -305,8 +311,9 @@ start_transcript() {
   mkdir -p "$(dirname "$LOG_FILE")" 2>/dev/null || return 0
   printf '\n===== %s | %s =====\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" \
     >> "$LOG_FILE" 2>/dev/null || return 0
-  exec > >(tee -a "$LOG_FILE") 2>&1
-  log "Transcript of this run: ${LOG_FILE}"
+  # The terminal gets the colours; the file gets the same lines without them.
+  exec > >(tee >(sed "s/${RP_ESC}\[[0-9;]*m//g" >> "$LOG_FILE")) 2>&1
+  log "Transcript of this run: $(rp_tilde "$LOG_FILE")"
 }
 
 skip_incompatible_binary() {
@@ -648,7 +655,9 @@ install_bat_themes() {
     # Plain curl: raw.githubusercontent.com needs no auth, and a scoped
     # GITHUB_TOKEN header can actively break it.
     curl -fsSL -o "$themes_dir/$file" "$url" || { warn "Download failed for bat theme ${name}; skipping."; continue; }
+    [[ -f "$marker" ]] && RP_WAS=$(cut -c1-7 "$marker")
     printf '%s\n' "$sha" > "$marker"
+    ok "Installed bat theme ${name} (${sha:0:7})."
     changed=1
   done
   # Upstream fix-up (idempotent; runs even when the theme was already
@@ -666,7 +675,7 @@ install_bat_themes() {
   fi
   if [[ "$changed" == 1 ]]; then
     bat cache --build >/dev/null
-    ok "Rebuilt bat's theme cache."
+    log "Rebuilt bat's theme cache."
   fi
 }
 
@@ -684,6 +693,7 @@ install_abbrev_alias() {
   log "Installing bash-abbrev-alias (${sha:0:7})"
   mkdir -p "$OPT_DIR/abbrev-alias"
   curl -fsSL -o "$dest" "$url" || { warn "Download failed for bash-abbrev-alias; skipping."; return 0; }
+  [[ -f "$marker" ]] && RP_WAS=$(cut -c1-7 "$marker")
   printf '%s\n' "$sha" > "$marker"
   ok "Installed bash-abbrev-alias (${sha:0:7})."
 }
@@ -702,6 +712,7 @@ install_fzf_git() {
   log "Installing fzf-git.sh (${sha:0:7})"
   mkdir -p "$OPT_DIR/fzf-git"
   curl -fsSL -o "$dest" "$url" || { warn "Download failed for fzf-git.sh; skipping."; return 0; }
+  [[ -f "$marker" ]] && RP_WAS=$(cut -c1-7 "$marker")
   printf '%s\n' "$sha" > "$marker"
   ok "Installed fzf-git.sh (${sha:0:7})."
 }
@@ -944,6 +955,7 @@ install_meslo_font() {
   fi
 
   log "Installing MesloLGS Nerd Font ${version}"
+  [[ -f "$marker" ]] && RP_WAS=$(strip_v "$(cat "$marker")")
   tmp=$(tmpdir); archive="$tmp/Meslo.tar.xz"
   download "https://github.com/ryanoasis/nerd-fonts/releases/download/${tag}/Meslo.tar.xz" "$archive"
   mkdir -p "$tmp/Meslo" "$FONT_DIR"
@@ -1036,6 +1048,7 @@ install_tmux() {
         current=$("$target" -V </dev/null 2>/dev/null | extract_version) || true
       fi
       log "Updating tmux: ${current:-unknown} -> ${want} (built into ${dest})"
+      RP_WAS=${current:-}
       ;;
     *)
       if [[ -e "$link" ]]; then
@@ -1047,7 +1060,7 @@ install_tmux() {
         current=$(command_version tmux || true)
       fi
       if [[ -n "$current" ]] && version_ge "$current" "$TMUX_MIN"; then
-        ok "tmux available (${current}, the host's; >= ${TMUX_MIN} runs all of .tmux.conf)."
+        ok "tmux is current (${current}, the host's; >= ${TMUX_MIN} runs all of .tmux.conf)."
         return 0
       fi
       log "tmux ${current:-is missing}${current:+ is older than ${TMUX_MIN}}; building tmux ${want} into ${dest}"
@@ -1172,7 +1185,8 @@ install_tmux() {
 # calls reach the tmux install_tmux built — the one the shell runs.
 install_tpm() {
   local tpm_dir="$HOME/.tmux/plugins/tpm" plugins_dir="$HOME/.tmux/plugins/"
-  local PATH="$BIN_DIR:$PATH" sock socket rc=0
+  local PATH="$BIN_DIR:$PATH" sock socket rc=0 had=0
+  [[ -f "$HOME/.tmux/plugins/tmux/catppuccin.tmux" ]] && had=1
   # tpm's own rule: a tmux.conf under XDG_CONFIG_HOME moves the plugins too.
   if [[ -f "${XDG_CONFIG_HOME:-$HOME/.config}/tmux/tmux.conf" ]]; then
     plugins_dir="${XDG_CONFIG_HOME:-$HOME/.config}/tmux/plugins/"
@@ -1207,7 +1221,67 @@ install_tpm() {
   # so check the one file .tmux.conf runs by path.
   [[ -f "$HOME/.tmux/plugins/tmux/catppuccin.tmux" ]] \
     || die "$HOME/.tmux/plugins/tmux/catppuccin.tmux is missing; tmux will show its default status bar."
-  ok "tmux plugins installed."
+  if (( had )); then ok "tmux plugins already installed."; else ok "Installed tmux plugins."; fi
+}
+
+# --with-radio: what bin/sd-radio plays with. yt-dlp is its standalone
+# build (one file with Python inside, so no pip and no sudo), checked against
+# the release's own SHA2-256SUMS and linked into BIN_DIR. mpv is only
+# checked: it needs the distro's package manager, which this script never
+# runs, so a missing one gets the line that installs it.
+install_ytdlp() {
+  local arch=$1 tag version asset url tmp sum want got dest
+  case "$arch" in
+    x86_64) asset=yt-dlp_linux ;;
+    arm64) asset=yt-dlp_linux_aarch64 ;;
+    *) warn "No yt-dlp build for ${arch}; sd-radio plays stations, not YouTube."; return 0 ;;
+  esac
+  tag=$(latest_tag yt-dlp/yt-dlp)
+  [[ -n "$tag" ]] || die "Could not resolve latest yt-dlp release."
+  needs_update yt-dlp yt-dlp "$tag" || return 0
+  version=$(strip_v "$tag")
+  url="https://github.com/yt-dlp/yt-dlp/releases/download/${tag}"
+  tmp=$(tmpdir)
+  download "$url/$asset" "$tmp/$asset"
+  download "$url/SHA2-256SUMS" "$tmp/SHA2-256SUMS"
+  want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA2-256SUMS")
+  if have sha256sum; then sum=sha256sum; elif have shasum; then sum="shasum -a 256"; else sum=""; fi
+  [[ -n "$sum" ]] || { rm -rf "$tmp"; die "No sha256sum or shasum to check yt-dlp with."; }
+  got=$($sum "$tmp/$asset" | awk '{ print $1 }')
+  if [[ -z "$want" || "$want" != "$got" ]]; then
+    rm -rf "$tmp"
+    die "yt-dlp ${version}: checksum does not match SHA2-256SUMS; not installed."
+  fi
+  chmod +x "$tmp/$asset"
+  if ! test_binary "$tmp/$asset"; then
+    skip_incompatible_binary yt-dlp "$tmp"
+    return 0
+  fi
+  dest="$OPT_DIR/yt-dlp-$version"
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  mv "$tmp/$asset" "$dest/yt-dlp"
+  link_binary "$dest/yt-dlp" yt-dlp
+  rm -rf "$tmp"
+  ok "Installed yt-dlp ${version}."
+  # YouTube's player needs a JavaScript runtime for yt-dlp: deno by default,
+  # node where sd-radio sees no deno (it passes --js-runtimes node).
+  have deno || have node || warn "yt-dlp needs deno or node for YouTube, and neither is installed; stations play without them."
+}
+
+check_mpv() {
+  local hint
+  if have mpv; then
+    ok "mpv is current ($(mpv --version </dev/null 2>/dev/null | head -n 1 | extract_version || echo installed), the distro's)."
+    return 0
+  fi
+  if have apt-get; then hint="sudo apt install mpv"
+  elif have dnf; then hint="sudo dnf install mpv (RHEL and Rocky: from EPEL and RPM Fusion)"
+  elif have zypper; then hint="sudo zypper install mpv"
+  elif have pacman; then hint="sudo pacman -S mpv"
+  else hint="your distro's mpv package"
+  fi
+  warn "mpv is not installed, and sd-radio needs it: ${hint}"
 }
 
 check_existing_only_tools() {
@@ -1228,7 +1302,7 @@ run_step() {
   local step=$1
   shift
   if ! ( "$step" "$@" ); then
-    warn "${step#install_} failed; continuing with the remaining tools."
+    report failed "${step#install_} failed; continuing with the remaining tools." >&2
     FAILED_STEPS+=("${step#install_}")
   fi
 }
@@ -1239,25 +1313,36 @@ main() {
   require_basic_tools
   prepare_dirs
   start_transcript "$0 $SD_ARGV"
+  report_file "$OPT_DIR/.install-report.$$"
   arch=$(host_arch)
-  log "Detected Linux/${arch}; installing into ${OPT_DIR} and ${BIN_DIR}"
+  log "Detected Linux/${arch}; installing into $(rp_tilde "$OPT_DIR") and $(rp_tilde "$BIN_DIR")"
 
+  section "Editors and search"
   run_step install_nvim "$arch"
   run_step install_lazygit "$arch"
   run_step install_fzf "$arch"
   run_step install_ripgrep "$arch"
   run_step install_fd "$arch"
   run_step install_tree_sitter "$arch"
-  run_step install_slang_server "$arch"
   run_step install_delta "$arch"
   run_step install_bat "$arch"
   run_step install_bat_themes
+
+  section "SystemVerilog"
+  run_step install_slang_server "$arch"
+  run_step install_verible "$arch"
+
+  section "Shell"
   run_step install_abbrev_alias
   run_step install_fzf_git
   run_step install_zsh_plugins
-  run_step install_verible "$arch"
+  run_step check_existing_only_tools
+
+  section "tmux"
   run_step install_tmux
   run_step install_tpm
+
+  section "herdr"
   if [[ "$SKIP_HERDR" == 1 ]]; then
     warn "Skipping herdr, its plugins and the Herdr app powertools (--skip-herdr)."
   else
@@ -1265,22 +1350,34 @@ main() {
     run_step install_herdr_plugins
     run_step install_herdr_powertools
   fi
+
+  section "Claude Code"
   if [[ "$SKIP_PRISMANTIS" == 1 ]]; then
     warn "Skipping prismantis (--skip-prismantis)."
   else
     run_step install_prismantis
   fi
-  run_step install_meslo_font
-  run_step check_existing_only_tools
 
+  section "Fonts"
+  if [[ "$SKIP_FONTS" == 1 ]]; then
+    warn "Skipping MesloLGS Nerd Font (--skip-fonts)."
+  else
+    run_step install_meslo_font
+  fi
+
+  if [[ "$WITH_RADIO" == 1 ]]; then
+    section "Radio (--with-radio)"
+    run_step install_ytdlp "$arch"
+    run_step check_mpv
+  fi
+
+  report_summary
   if (( ${#FAILED_STEPS[@]} > 0 )); then
     warn "Finished with failed steps: ${FAILED_STEPS[*]} (everything else installed)."
   fi
-  [[ "$NO_LOG" == 1 ]] || log "Full transcript: ${LOG_FILE}"
+  [[ "$NO_LOG" == 1 ]] || log "Full transcript: $(rp_tilde "$LOG_FILE")"
 
   cat <<EOF_STATUS
-
-Done.
 
 Make sure this is early in PATH:
   export PATH="$BIN_DIR:\$PATH"
@@ -1305,6 +1402,7 @@ Useful checks:
   tmux -V
   git --version
 EOF_STATUS
+  [[ "$WITH_RADIO" == 1 ]] || printf '\nMusic (bin/sd-radio): run again with --with-radio for yt-dlp and the mpv check.\n'
 }
 
 main "$@"
