@@ -32,7 +32,11 @@
 #  11. sd-radio against a stand-in mpv on its IPC socket: silent when idle,
 #      the mpv hint, the stations file, play / now / toggle / next / stop,
 #      status and volume (kept for the next player), next on a single stream
-#      moving to the next station, cookies only when asked for, a YouTube
+#      moving to the next station, the public stations (radio/stations, found
+#      from the script, through a link too) and a machine's private ones
+#      (added, in place of a public one, hiding one; an old generated file
+#      rewritten; three written when there is no public list), cookies only
+#      when asked for, a YouTube
 #      link without yt-dlp, a killed player cleaned up; the player (sd-radio
 #      ui) in a tmux pane, and the Herdr app's radio-data.js reading what
 #      status and list print (when tmux and node are installed)
@@ -628,9 +632,15 @@ chmod +x "$rd/bin/mpv"
 rd_sh="sh"
 command -v dash >/dev/null 2>&1 && rd_sh=dash
 rd_dir="$rd/r/sd-radio-smoke"
+# The public list is a copy of the three the tests name; RD_PUBLIC (even
+# empty) and RD_CFG change it and the private file's config dir for one call.
+printf '%s\n' '# public' 'swiss-jazz   https://stream.srg-ssr.ch/srgssr/rsj/mp3/128' \
+  'soma-sonic   https://ice1.somafm.com/sonicuniverse-128-mp3' \
+  'soma-groove  https://ice1.somafm.com/groovesalad-128-mp3' > "$rd/public"
 rd_run() {
-  HOME="$rd/home" USER=smoke XDG_RUNTIME_DIR="$rd/r" XDG_CONFIG_HOME="$rd/cfg" RADIO_STATE="$rd/state" \
-    SD_RADIO_MPV="${RD_MPV:-$rd/bin/mpv}" SD_RADIO_IPC=perl "$rd_sh" "$repo/bin/sd-radio" "$@"
+  HOME="$rd/home" USER=smoke XDG_RUNTIME_DIR="$rd/r" XDG_CONFIG_HOME="${RD_CFG:-$rd/cfg}" RADIO_STATE="$rd/state" \
+    SD_RADIO_PUBLIC="${RD_PUBLIC-$rd/public}" SD_RADIO_MPV="${RD_MPV:-$rd/bin/mpv}" SD_RADIO_IPC=perl \
+    "$rd_sh" "$repo/bin/sd-radio" "$@"
 }
 rd_ok=1 rd_why=
 rd_bad() { rd_ok=0; rd_why="$rd_why $1;"; }
@@ -643,10 +653,46 @@ out=$(rd_run now 2>&1) && rd_bad "now succeeded with no player"
 # No mpv: a hint, not a stack of errors.
 out=$(RD_MPV="$rd/none/mpv" rd_run play 2>&1) && rd_bad "play succeeded without mpv"
 case $out in *"mpv is not installed: "*) ;; *) rd_bad "no install hint: $out" ;; esac
-# The stations file is written once, with three stations.
+# The public list's three; the private file is written once, quietly, with
+# comments and no stations.
 out=$(rd_run list 2>"$rd/list.err")
-grep -q 'wrote 3 default stations' "$rd/list.err" && [ -f "$rd/cfg/sd-radio/stations" ] \
-  && [ "$(printf '%s\n' "$out" | grep -c 'https://')" = 3 ] || rd_bad "stations file: $out $(cat "$rd/list.err")"
+[ ! -s "$rd/list.err" ] && [ -f "$rd/cfg/sd-radio/stations" ] && ! grep -qv '^#' "$rd/cfg/sd-radio/stations" \
+  && [ "$(printf '%s\n' "$out" | grep -c 'https://')" = 3 ] && ! printf '%s\n' "$out" | grep -q private \
+  || rd_bad "stations: $out $(cat "$rd/list.err")"
+# A machine's own: one added, one in place of a public one, one hidden, one
+# the same as the public one (still public).
+mkdir -p "$rd/cfg2/sd-radio"
+printf '%s\n' 'my-mix  https://music.youtube.com/playlist?list=PLx' 'soma-sonic https://example.org/other' \
+  'swiss-jazz https://stream.srg-ssr.ch/srgssr/rsj/mp3/128' '-soma-groove  # not here' > "$rd/cfg2/sd-radio/stations"
+out=$(RD_CFG="$rd/cfg2" rd_run list 2>&1)
+want='  swiss-jazz       https://stream.srg-ssr.ch/srgssr/rsj/mp3/128
+  soma-sonic       https://example.org/other  private
+  my-mix           https://music.youtube.com/playlist?list=PLx  private'
+[ "$out" = "$want" ] || rd_bad "public + private: $(printf '%s' "$out" | tr '\n' '|')"
+RD_CFG="$rd/cfg2" rd_run play soma-groove >/dev/null 2>&1 && rd_bad "a hidden station played"
+# What an older sd-radio wrote, untouched, is written again the new way.
+mkdir -p "$rd/cfg3/sd-radio"
+printf '%s\n' '# sd-radio stations: one a line, NAME then URL (spaces or a tab between).' \
+  '# `sd-radio play NAME` plays one, `sd-radio play` the first. # starts a' \
+  '# comment. This file is per machine and never in the dotfiles repo, so' \
+  '# personal YouTube Music playlists go here too, e.g.' \
+  '#   my-mix  https://music.youtube.com/playlist?list=...' \
+  'swiss-jazz   https://stream.srg-ssr.ch/srgssr/rsj/mp3/128' \
+  'soma-sonic   https://ice1.somafm.com/sonicuniverse-128-mp3' \
+  'soma-groove  https://ice1.somafm.com/groovesalad-128-mp3' > "$rd/cfg3/sd-radio/stations"
+RD_CFG="$rd/cfg3" rd_run list >/dev/null 2>&1
+grep -qv '^#' "$rd/cfg3/sd-radio/stations" && rd_bad "the old generated stations file was kept"
+# No public list: the three go in the private file, said so.
+out=$(RD_CFG="$rd/cfg4" RD_PUBLIC='' rd_run list 2>&1)
+case $out in *"no public list: wrote 3 stations"*"soma-groove"*private*) ;; *) rd_bad "no public list: $out" ;; esac
+# The real public list, found from the script's own place, through a link too.
+ln -s "$repo/bin/sd-radio" "$rd/bin/radio-link"
+want=$(awk '$1 != "" && $1 !~ /^#/ && $2 != "" { print $1 }' "$repo/radio/stations")
+for how in "$repo/bin/sd-radio" "$rd/bin/radio-link"; do
+  got=$(env -u SD_RADIO_PUBLIC HOME="$rd/home" XDG_CONFIG_HOME="$rd/cfg5" XDG_RUNTIME_DIR="$rd/r" USER=smoke \
+    "$how" list 2>&1 | awk '{ print $1 }')
+  [ -n "$want" ] && [ "$got" = "$want" ] || rd_bad "the repo's radio/stations via $how: $got"
+done
 out=$(rd_run play nosuch 2>&1) && rd_bad "an unknown station played"
 case $out in *"no station 'nosuch'"*) ;; *) rd_bad "unknown station: $out" ;; esac
 out=$(rd_run play soma 2>&1) && rd_bad "an ambiguous name played"
@@ -685,8 +731,8 @@ out=$(rd_run ui </dev/null 2>&1) && rd_bad "the player ran without a terminal"
 case $out in *"needs a terminal"*) ;; *) rd_bad "the player without a terminal: $out" ;; esac
 # The Herdr app's reading of status and list (radio-data.js, pure).
 if command -v node >/dev/null 2>&1; then
-  rd_run status > "$rd/status.out"; rd_run list > "$rd/list.out"
-  node --input-type=module - "$repo/herdr-app/mods/sd-side/radio-data.js" "$rd/status.out" "$rd/list.out" "$rd_dir" \
+  rd_run status > "$rd/status.out"; rd_run list > "$rd/list.out"; RD_CFG="$rd/cfg2" rd_run list > "$rd/list2.out"
+  node --input-type=module - "$repo/herdr-app/mods/sd-side/radio-data.js" "$rd/status.out" "$rd/list.out" "$rd_dir" "$rd/list2.out" \
     > "$rd/node.log" 2>&1 <<'EOF' || rd_bad "radio-data.js: $(tr '\n' ' ' < "$rd/node.log")"
 import { readFileSync } from "node:fs";
 const m = await import(process.argv[2]);
@@ -696,6 +742,9 @@ const st = m.parseStatus(readFileSync(process.argv[3], "utf8"));
 eq("status", [st.dir, st.state, st.title, st.station, st.volume, st.tracks], [process.argv[5], "playing", "Stand-in - Song #1", "swiss-jazz", 70, 1]);
 eq("stopped", m.parseStatus("dir=/x\nstate=stopped\n").state, "stopped");
 eq("stations", m.parseStations(readFileSync(process.argv[4], "utf8")).map((s) => s.name), ["swiss-jazz", "soma-sonic", "soma-groove"]);
+eq("private", m.parseStations(readFileSync(process.argv[6], "utf8")).map((s) => [s.name, s.url, s.private]),
+  [["swiss-jazz", "https://stream.srg-ssr.ch/srgssr/rsj/mp3/128", false], ["soma-sonic", "https://example.org/other", true],
+    ["my-mix", "https://music.youtube.com/playlist?list=PLx", true]]);
 eq("where", [m.where("https://ice1.somafm.com/groovesalad-128-mp3"), m.where("/music/set.mp3")], ["ice1.somafm.com", "set.mp3"]);
 eq("title", [m.titleOf(st), m.titleOf({ state: "paused", title: "", station: "s" }), m.titleOf({ state: "stopped" })], ["Stand-in - Song #1", "s", ""]);
 if (bad.length) { console.log(bad.join("\n")); process.exit(1); }
@@ -704,7 +753,7 @@ fi
 # The player in a terminal: what plays, the stations; - turns it down, q ends it.
 if command -v tmux >/dev/null 2>&1; then
   rt() { tmux -L "sd-smoke-radio-$$" -f /dev/null "$@"; }
-  rt new-session -d -x 64 -y 20 "env HOME='$rd/home' USER=smoke XDG_RUNTIME_DIR='$rd/r' XDG_CONFIG_HOME='$rd/cfg' RADIO_STATE='$rd/state' SD_RADIO_MPV='$rd/bin/mpv' SD_RADIO_IPC=perl TERM=xterm-256color '$repo/bin/sd-radio' ui" 2>/dev/null
+  rt new-session -d -x 64 -y 20 "env HOME='$rd/home' USER=smoke XDG_RUNTIME_DIR='$rd/r' XDG_CONFIG_HOME='$rd/cfg' RADIO_STATE='$rd/state' SD_RADIO_PUBLIC='$rd/public' SD_RADIO_MPV='$rd/bin/mpv' SD_RADIO_IPC=perl TERM=xterm-256color '$repo/bin/sd-radio' ui" 2>/dev/null
   sleep 1.2
   scr=$(rt capture-pane -p 2>/dev/null)
   case $scr in *Radio*"Stand-in - Song #1"*"swiss-jazz · volume 70%"*Stations*"● swiss-jazz"*soma-groove*"q close"*) ;;
@@ -741,7 +790,7 @@ out=$(rd_run now 2>&1) && rd_bad "now succeeded for a killed player"
 rd_run bogus >/dev/null 2>&1; [ $? = 2 ] || rd_bad "an unknown command did not exit 2"
 p=$(rd_pid); [ -n "$p" ] && kill "$p" 2>/dev/null
 if [ "$rd_ok" = 1 ]; then
-  pass "sd-radio ($rd_sh): silent when idle, mpv hint, stations file, play/now/toggle/next/stop over IPC, status, volume kept, next station, the player, radio-data.js, cookies only when set, no yt-dlp, a killed player cleaned up"
+  pass "sd-radio ($rd_sh): silent when idle, mpv hint, stations file, play/now/toggle/next/stop over IPC, status, volume kept, next station, public + private stations, the player, radio-data.js, cookies only when set, no yt-dlp, a killed player cleaned up"
 else
   fail "sd-radio:$rd_why"
 fi

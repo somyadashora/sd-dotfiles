@@ -9,9 +9,10 @@
 //   │    swiss-jazz · track 3/12                                │
 //   │    ⏮  ⏯  ⏭  ■              🔈 ▬▬▬▬▬▬▬──── 80  🔊          │
 //   ╰──────────────────────────────────────────────────────────╯
-//   STATIONS
+//   STATIONS · 4 · 1 private
 //   › 1 ● swiss-jazz          stream.srg-ssr.ch
 //     2   soma-sonic          ice1.somafm.com
+//     4   my-mix      private  music.youtube.com
 //   Space play/pause · n/p next/prev · s stop · +/- volume · …
 //
 //   sidebar:  [ ♪ Artist – Title                     ⏮ ⏯ ⏭ ]   while it plays
@@ -262,7 +263,7 @@ function nowCard(view, t, st, cx) {
   const stopped = !st || st.state === "stopped";
   const paused = st?.state === "paused";
   const title = stopped ? "Nothing playing" : titleOf(st);
-  const info = stopped ? "Space or a station plays · stations: ~/.config/sd-radio/stations"
+  const info = stopped ? "Space or a station plays · yours: ~/.config/sd-radio/stations"
     : [st.station && st.station !== title ? st.station : "", st.tracks > 1 ? `track ${st.track}/${st.tracks}` : "", paused ? "paused" : ""]
       .filter(Boolean).join(" · ");
   const vol = st?.volume;
@@ -301,12 +302,15 @@ function stationRow(view, t, s, i, st) {
     .child(div().w(12).flex_none().font_family(mono()).text_size(10.5).text_color(t.dim).child(i < 9 ? String(i + 1) : ""))
     .child(h_flex().w(10).flex_none().justify_center().child(dot ? div().size(7).rounded_full().bg(dot) : div()))
     .child(div().flex_none().max_w(200).truncate().text_size(13).text_color(t.foreground).when(playing, (d) => d.font_semibold()).child(s.name))
+    .when(s.private, (el) => el.child(div().flex_none().px(5).rounded(4).bg(alpha(t.foreground, 0.08)).text_size(9.5)
+      .text_color(t.muted).tooltip("Yours: ~/.config/sd-radio/stations, on this machine only").child("private")))
     .child(div().flex_1().min_w(0).truncate().text_right().font_family(mono()).text_size(10.5).text_color(t.dim).child(where(s.url)));
 }
 
 export function renderRadio(view, t, cx) {
   const st = shared(KEY);
   const n = view.stations.length;
+  const mine = view.stations.filter((s) => s.private).length;
   return v_flex().id("sd-radio").track_focus(view.handle).size_full().min_h(0).p(14).gap(10).bg(t.popover).text_size(13)
     .on_key_down((e, cx) => { cx.stop_propagation(); key(view, e, cx); })
     .child(h_flex().w_full().gap(8).items_center()
@@ -316,11 +320,12 @@ export function renderRadio(view, t, cx) {
       .child(div().id("sd-rd-esc").px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => close(view)).child("Esc")))
     .child(nowCard(view, t, st, cx))
-    .child(div().pt(2).text_size(10).font_semibold().text_color(t.dim).child(n ? `STATIONS · ${n}` : "STATIONS"))
+    .child(div().pt(2).text_size(10).font_semibold().text_color(t.dim)
+      .child(n ? `STATIONS · ${n}${mine ? ` · ${mine} private` : ""}` : "STATIONS"))
     .child(v_flex().id("sd-rd-list").w_full().flex_1().min_h(0).gap(1).overflow_y_scrollbar().track_scroll(view.list)
       .children(view.stations.map((s, i) => stationRow(view, t, s, i, st)))
       .when(!n, (el) => el.child(div().px(10).py(8).text_size(12).text_color(t.dim)
-        .child("No stations yet: ~/.config/sd-radio/stations, one NAME URL a line."))))
+        .child("No stations: radio/stations in the dotfiles (public), or ~/.config/sd-radio/stations (yours), one NAME URL a line."))))
     .when(Boolean(view.msg), (el) => el.child(div().w_full().truncate().text_size(11.5).text_color(t.blocked).child(view.msg)))
     .child(div().flex_none().text_size(10.5).text_color(t.dim)
       .child("Space play/pause · n/p next/prev · s stop · +/- volume · 1-9 or ↑↓ Enter a station · Esc"));

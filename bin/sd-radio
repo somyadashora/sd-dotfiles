@@ -1,9 +1,9 @@
 #!/bin/sh
 # sd-radio — background music from any shell, tmux or herdr, played by mpv.
 #
-#   sd-radio play [NAME|URL]  play a station from the stations file (the first
-#                             one with no argument) or any URL mpv can open;
-#                             replaces whatever is playing
+#   sd-radio play [NAME|URL]  play a station (the first one with no
+#                             argument) or any URL mpv can open; replaces
+#                             whatever is playing
 #   sd-radio toggle           pause / resume; starts the first station if
 #                             nothing is playing
 #   sd-radio next | prev      next / previous entry of a playlist; on a
@@ -16,8 +16,8 @@
 #   sd-radio status           the player's state as KEY=VALUE lines (dir,
 #                             state, title, station, volume, track, tracks)
 #                             for the Herdr app's player and sidebar
-#   sd-radio list             the stations; on a terminal with fzf, a picker
-#                             that plays the pick
+#   sd-radio list             the stations, "private" after your own; on a
+#                             terminal with fzf, a picker that plays the pick
 #   sd-radio ui               the player: what plays, the stations, and keys
 #                             (Space, n/p, s, +/-, 1-9, j/k Enter, q); what
 #                             prefix + Alt+p opens in tmux, herdr and Rex
@@ -30,9 +30,17 @@
 # seconds — only reads a file and never wakes the player, and the Herdr app
 # watches that dir rather than polling.
 #
-# Stations: ${XDG_CONFIG_HOME:-~/.config}/sd-radio/stations, per machine and
-# never in the dotfiles repo (written with three defaults on first use). One
-# station a line: NAME, spaces or a tab, URL; # starts a comment.
+# Stations come from two files, one a line (NAME, spaces or a tab, URL; #
+# starts a comment):
+#   public   radio/stations in the dotfiles checkout this script is in: every
+#            machine has it, and so does anyone, as the repo is public. Radio
+#            streams only.
+#   private  ${XDG_CONFIG_HOME:-~/.config}/sd-radio/stations: this machine's
+#            own, never in git (YouTube Music playlists go here). Written on
+#            first use with comments saying so.
+# The public ones come first, in their order, then the private ones. A
+# private NAME the public list has too plays its own URL in that place, and
+# a line "-NAME" alone hides that public station on this machine.
 #
 # Environment:
 #   SD_RADIO_COOKIES_BROWSER  e.g. chrome, safari, firefox: yt-dlp reads that
@@ -43,6 +51,7 @@
 #   SD_RADIO_MPV              the mpv to run (default: mpv on PATH)
 #   SD_RADIO_YTDLP            the yt-dlp mpv should use (default: on PATH)
 #   SD_RADIO_IPC              socat, perl or nc: force one IPC client
+#   SD_RADIO_PUBLIC           the public stations file (empty: none)
 #
 # POSIX sh (dash, macOS /bin/sh); BSD userland. Audio plays on the machine
 # that runs this script.
@@ -97,7 +106,27 @@ fi
 
 me=sd-radio
 config=${XDG_CONFIG_HOME:-$HOME/.config}/sd-radio
-stations=$config/stations
+private=$config/stations
+
+# The public list is in the checkout this script lives in: follow a link to
+# the script, then ../radio/stations from its folder (tmux and herdr call it
+# through their config links, which cd resolves).
+self=$0
+while [ -L "$self" ]; do
+  l=$(readlink "$self") || break
+  case $l in /*) self=$l ;; *) case $self in */*) self=${self%/*}/$l ;; *) self=$l ;; esac ;; esac
+done
+case $self in */*) here=${self%/*} ;; *) here=. ;; esac
+if [ "${SD_RADIO_PUBLIC+set}" = set ]; then
+  public=$SD_RADIO_PUBLIC
+else
+  public=$(cd "$here/.." 2>/dev/null && pwd -P) && public=$public/radio/stations || public=
+fi
+
+# A path for people: ~ for the home directory.
+tilde() {
+  case $1 in "$HOME"/*) printf '~%s\n' "${1#"$HOME"}" ;; *) printf '%s\n' "$1" ;; esac
+}
 
 say() { printf '%s\n' "$*"; }
 err() { printf '%s: %s\n' "$me" "$*" >&2; }
@@ -115,7 +144,8 @@ Usage: sd-radio COMMAND
   list             the stations (a picker on a terminal with fzf)
   ui               the player (Space, n/p, s, +/-, 1-9, j/k Enter, q)
 
-Stations: $stations
+Stations: public  $(tilde "${public:-(none)}") (every machine; the repo is public)
+          private $(tilde "$private") (this machine; never in git)
 Keys: prefix + Alt+m play / pause, prefix + Alt+p the player (tmux, herdr,
 the Herdr app, Rex)
 Environment: SD_RADIO_COOKIES_BROWSER (chrome, safari, firefox) lets yt-dlp
@@ -151,37 +181,68 @@ need_mpv() {
   exit 1
 }
 
-# The stations file, with three defaults the first time.
+# The private file, written the first time: comments saying what goes
+# there, and three stations too when there is no public list (this script
+# away from its checkout). One that an older sd-radio wrote and nobody
+# changed since (its cksum; those three stations are the public list now)
+# is written again the new way, or it would keep the public ones as they
+# were then.
+OLD_STATIONS='2984230246 500'
 ensure_stations() {
-  [ -f "$stations" ] && return 0
+  if [ -f "$private" ]; then
+    [ "$(cksum < "$private" 2>/dev/null | awk '{ print $1, $2 }')" = "$OLD_STATIONS" ] || return 0
+    [ -n "$public" ] && [ -r "$public" ] || return 0
+  fi
   mkdir -p "$config" || return 1
-  cat > "$stations" <<'EOF'
-# sd-radio stations: one a line, NAME then URL (spaces or a tab between).
-# `sd-radio play NAME` plays one, `sd-radio play` the first. # starts a
-# comment. This file is per machine and never in the dotfiles repo, so
-# personal YouTube Music playlists go here too, e.g.
+  {
+    cat <<'EOF'
+# sd-radio: this machine's own stations. Never in the dotfiles repo, so
+# personal YouTube Music playlists go here, e.g.
 #   my-mix  https://music.youtube.com/playlist?list=...
+# One a line: NAME, then spaces or a tab, then URL; # starts a comment.
+# They come after the public list (radio/stations in the dotfiles, on every
+# machine). A NAME the public list has too plays this URL instead, and a
+# line "-NAME" alone hides that public station here. `sd-radio list` shows
+# them all.
+EOF
+    if [ -z "$public" ] || [ ! -r "$public" ]; then
+      cat <<'EOF'
 swiss-jazz   https://stream.srg-ssr.ch/srgssr/rsj/mp3/128
 soma-sonic   https://ice1.somafm.com/sonicuniverse-128-mp3
 soma-groove  https://ice1.somafm.com/groovesalad-128-mp3
 EOF
-  err "wrote 3 default stations to $stations"
+      err "no public list: wrote 3 stations to $(tilde "$private")"
+    fi
+  } > "$private"
 }
 
-# Print "NAME URL" for every station.
+# Every station, "NAME URL SOURCE" (public or private): the public list in
+# its order, a private station with a public name in that place (unless its
+# URL is the same), then the other private ones; "-NAME" hides one.
 station_lines() {
-  [ -r "$stations" ] || return 0
-  while read -r name url _; do
-    case $name in '' | '#'*) continue ;; esac
-    [ -n "$url" ] && printf '%s %s\n' "$name" "$url"
-  done < "$stations"
+  set --
+  [ -n "$public" ] && [ -r "$public" ] && set -- src=public "$public"
+  [ -r "$private" ] && set -- "$@" src=private "$private"
+  [ $# -gt 0 ] || return 0
+  awk '
+    $1 == "" || $1 ~ /^#/ { next }
+    src == "private" && $1 ~ /^-./ && ($2 == "" || $2 ~ /^#/) { hide[substr($1, 2)] = 1; next }
+    $2 == "" || $2 ~ /^#/ { next }
+    {
+      if (!($1 in url)) nm[++n] = $1
+      else if (url[$1] == $2) next
+      url[$1] = $2; from[$1] = src
+    }
+    END { for (i = 1; i <= n; i++) if (!(nm[i] in hide)) print nm[i], url[nm[i]], from[nm[i]] }
+  ' "$@"
 }
 
 # Resolve a name to "NAME URL": the exact name, else the one station whose
 # name contains it.
 find_station() {
   want=$1 hit='' count=0
-  while read -r name url; do
+  while read -r name url _; do
+    [ -n "$name" ] || continue
     if [ "$name" = "$want" ]; then printf '%s %s\n' "$name" "$url"; return 0; fi
     case $name in *"$want"*) hit="$name $url" count=$((count + 1)) ;; esac
   done <<EOF
@@ -189,7 +250,7 @@ $(station_lines)
 EOF
   if [ "$count" -eq 1 ]; then printf '%s\n' "$hit"; return 0; fi
   if [ "$count" -gt 1 ]; then err "'$want' matches more than one station (sd-radio list)"
-  else err "no station '$want' in $stations (sd-radio list)"
+  else err "no station '$want' (sd-radio list)"
   fi
   return 1
 }
@@ -461,8 +522,8 @@ play() {
     *)
       ensure_stations
       if [ -z "$arg" ]; then
-        hit=$(station_lines | head -n 1)
-        [ -n "$hit" ] || { err "no stations in $stations"; exit 1; }
+        hit=$(station_lines | awk 'NR == 1 { print $1, $2 }')
+        [ -n "$hit" ] || { err "no stations: add some to $(tilde "$private")"; exit 1; }
       else
         hit=$(find_station "$arg") || exit 1
       fi
@@ -470,20 +531,26 @@ play() {
   esac
 }
 
+# "* NAME URL" for the one playing, else "  NAME URL"; "  private" after a
+# station of the private file.
+list_lines() {
+  awk -v cur="$current" '{
+    printf "%s %-16s %s%s\n", ($1 == cur ? "*" : " "), $1, $2, ($3 == "private" ? "  private" : "")
+  }'
+}
+
 list() {
   ensure_stations
   current=
   alive && [ -r "$dir/station" ] && IFS= read -r current < "$dir/station"
   if [ -t 0 ] && [ -t 1 ] && command -v fzf >/dev/null 2>&1; then
-    pick=$(station_lines | awk -v cur="$current" \
-      '{ printf "%s %-16s %s\n", ($1 == cur ? "*" : " "), $1, $2 }' |
+    pick=$(station_lines | list_lines |
       fzf --prompt='radio> ' --height=40% --reverse --no-multi \
-        --header='Enter plays · stations: '"$stations") || exit 0
+        --header="Enter plays · yours: $(tilde "$private")") || exit 0
     pick=${pick#??}
     play "${pick%% *}"
   else
-    station_lines | awk -v cur="$current" \
-      '{ printf "%s %-16s %s\n", ($1 == cur ? "*" : " "), $1, $2 }'
+    station_lines | list_lines
   fi
 }
 
@@ -575,9 +642,10 @@ ui_c() { printf '%s[%sm' "$ESC" "$1"; }
 
 ui_load_stations() {
   ns=0
-  while read -r name url; do
+  while read -r name url src; do
+    [ -n "$name" ] || continue
     ns=$((ns + 1))
-    eval "s_name_$ns=\$name s_url_$ns=\$url"
+    eval "s_name_$ns=\$name s_url_$ns=\$url s_src_$ns=\$src"
   done <<EOF
 $(station_lines)
 EOF
@@ -634,11 +702,12 @@ ui_draw() {
     [ "$sel" -gt "$room" ] && top=$((sel - room + 1))
     i=$top
     while [ "$i" -le "$ns" ] && [ "$i" -lt $((top + room)) ]; do
-      eval "name=\$s_name_$i url=\$s_url_$i"
+      eval "name=\$s_name_$i url=\$s_url_$i src=\$s_src_$i"
       case $url in
         *://*) where=${url#*://} where=${where%%/*} ;;
         *) where=${url##*/} ;;
       esac
+      [ "$src" = private ] && where="$where · private"
       num=' '
       [ "$i" -le 9 ] && num=$i
       cur=' ' cc=
@@ -653,7 +722,7 @@ ui_draw() {
       fi
       i=$((i + 1))
     done
-    [ "$ns" -gt 0 ] || printf '   %sno stations in %s%s%s[K\n' "$dim" "$stations" "$off" "$ESC"
+    [ "$ns" -gt 0 ] || printf '   %sno stations: add some to %s%s%s[K\n' "$dim" "$(tilde "$private")" "$off" "$ESC"
     printf '%s[K\n' "$ESC"
     printf ' %sSpace%s play/pause  %sn%s/%sp%s next/prev  %ss%s stop%s[K\n' \
       "$bold" "$off" "$bold" "$off" "$bold" "$off" "$bold" "$off" "$ESC"

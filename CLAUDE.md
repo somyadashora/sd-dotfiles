@@ -324,7 +324,9 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # when idle, the mpv hint, the stations file, play / now /
                                 # toggle / next / stop, status and volume (kept for the
                                 # next player), next on a single stream moving to the next
-                                # station, cookies only when set, a YouTube link without
+                                # station, the public stations and a machine's private
+                                # ones (added, replacing, hiding; an old generated file
+                                # rewritten), cookies only when set, a YouTube link without
                                 # yt-dlp, a killed player cleaned up; the player (`ui`) in
                                 # a tmux pane, and the app's radio-data.js under node.
                                 # SMOKE_BASH=/bin/bash for 3.2
@@ -2408,14 +2410,29 @@ tmux popup or herdr's command shell that started it is gone. mpv and yt-dlp
 come from the tool installers' `--with-radio` (see `## Installation`);
 without mpv it prints the platform's install line and exits 1.
 
-**Stations** are a per-machine file, never in the repo:
-`${XDG_CONFIG_HOME:-~/.config}/sd-radio/stations`, one `NAME URL` a line,
-`#` comments. The first run writes three: Radio Swiss Jazz and SomaFM's
-Sonic Universe and Groove Salad. `play NAME` takes the exact name, else
-the one station whose name contains it (two matches is an error, not a
-guess); `play` alone, and `toggle` with nothing playing, start the first
-station; a URL or a file path plays as given. Personal YouTube Music
-playlists go in the same file. `next` / `prev` step through a playlist;
+**Stations** come from two files, one `NAME URL` a line, `#` comments.
+**Public**: `radio/stations` in the repo — every machine has it, and so
+does anyone, since the repo is public on GitHub, so radio streams only
+(Radio Swiss Jazz, SomaFM's Sonic Universe and Groove Salad). sd-radio
+finds it from its own place, `../radio/stations` (following a link to the
+script; `cd … && pwd -P` resolves the tmux and herdr config links it is
+called through), so a pull reaches it and nothing is linked;
+`SD_RADIO_PUBLIC` names another file, empty for none. **Private**:
+`${XDG_CONFIG_HOME:-~/.config}/sd-radio/stations`, per machine and never in
+git — personal YouTube Music playlists, a work-only list. The first use
+writes it with comments saying so (and the three stations only when there
+is no public list). Merged by one awk (`station_lines`, `NAME URL SOURCE`):
+the public ones in their order, then the private ones; a private name the
+public list has plays its own URL in that place (the same URL stays
+public), and `-NAME` alone hides that public station on this machine.
+`list` puts `  private` after a private one, which the terminal player and
+the Herdr app's show as a tag. A private file exactly as an older sd-radio
+wrote it (its `cksum`, `OLD_STATIONS`: the same three stations) is written
+again the new way, or it would pin the public ones as they were. `play
+NAME` takes the exact name, else the one station whose name contains it
+(two matches is an error, not a guess); `play` alone, and `toggle` with
+nothing playing, start the first station; a URL or a file path plays as
+given. `next` / `prev` step through a playlist;
 on a single stream (mpv answers that there is no next entry) they play
 the next / previous station in the file, round at the ends, and at a
 playlist's end they say so. `volume` takes 0-100, `+N` / `-N` from where
@@ -2508,7 +2525,8 @@ the Herdr app its own (below). Each cheatsheet has a RADIO block.
 **In the Herdr app** the player is sd-side a fourth time, `props {role:
 "radio"}`, a popup from sd-prefix's `player` (500x480): a card with what
 plays and the station, ⏮ ⏯ ⏭ ■ and a volume bar with − / + buttons, then
-the stations, a click plays one; the terminal player's keys. At the bottom
+the stations (a private one tagged), a click plays one; the terminal
+player's keys. At the bottom
 of the sidebar, under the Tasks panel, a line `♪ Artist – Title` while
 music is on (nothing when stopped): ⏯ on it, ⏮ ⏭ on hover, a click opens
 the player. Both run the `bin/sd-radio` of the checkout sd-side is linked

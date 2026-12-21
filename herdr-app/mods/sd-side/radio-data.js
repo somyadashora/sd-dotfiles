@@ -22,12 +22,13 @@ export function parseStatus(text) {
 }
 
 // `sd-radio list` (not a terminal): "* NAME URL" for the one playing, else
-// "  NAME URL".
+// "  NAME URL", and "  private" after one of this machine's own stations
+// (~/.config/sd-radio/stations) rather than the public list in the repo.
 export function parseStations(text) {
   const out = [];
   for (const line of String(text ?? "").split("\n")) {
-    const m = line.match(/^([* ]) (\S+)\s+(\S+)/);
-    if (m) out.push({ name: m[2], url: m[3] });
+    const m = line.match(/^([* ]) (\S+)\s+(\S+)(?:\s+(private))?\s*$/);
+    if (m) out.push({ name: m[2], url: m[3], private: Boolean(m[4]) });
   }
   return out;
 }

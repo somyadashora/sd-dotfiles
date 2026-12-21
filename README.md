@@ -365,15 +365,20 @@ Music in the background while you work, from any terminal:
 sd-radio play            # the first station (or: play soma-groove, play <URL>)
 sd-radio toggle          # pause / resume — also prefix + M-m in tmux,
                          # prefix+alt+m in herdr, the Herdr app and Rex
-sd-radio next | prev | stop | list
+sd-radio next | prev | stop | list | volume +5
+sd-radio ui              # the player — also prefix + Alt+p in tmux, herdr,
+                         # the Herdr app (with buttons) and Rex
 sd-radio now             # "Artist – Title", for the tmux status bar and herdr's tab bar
 ```
 
 It runs [mpv](https://mpv.io) detached, so closing the terminal doesn't stop
 the music, and the sound comes out of the machine that runs it (over ssh,
-the remote one). Stations are per machine, in
-`~/.config/sd-radio/stations` (`NAME URL` a line; three internet radio
-stations the first time). YouTube and YouTube Music links play through
+the remote one). Stations come from two files, `NAME URL` a line:
+`radio/stations` in this repo, the **public** list every machine gets (the
+repo is public, so radio streams only), and `~/.config/sd-radio/stations`,
+each machine's **private** one, never in git, for your own playlists. The
+private ones come after the public ones; one with a public station's name
+replaces it, and a line `-NAME` hides it on that machine. YouTube and YouTube Music links play through
 yt-dlp; `SD_RADIO_COOKIES_BROWSER=chrome` lets it use that browser's YouTube
 login (for your own playlists). yt-dlp is a third-party YouTube client, so
 use a browser signed in **only** to the account you mean; no cookies are
