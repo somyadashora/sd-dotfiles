@@ -28,7 +28,8 @@
 #      merged, AGENTS.local.md given its block (the person's lines kept), the SD layout written from a main.json (and an older SD one
 #      brought up to date, once; what is not linked yet named), keys.json and the
 #      Ctrl+b table matching herdr-app/gen-keys, every JSON file parsing, and
-#      the mods' JavaScript parsing (when node is installed)
+#      the mods' JavaScript parsing (when node is installed); sd-side's
+#      machine tiles run under node with stand-ins for the app (tests/herdr-app)
 #  11. sd-radio against a stand-in mpv on its IPC socket: silent when idle,
 #      the mpv hint, the stations file, play / now / toggle / next / stop,
 #      status and volume (kept for the next player), next on a single stream
@@ -1180,6 +1181,16 @@ EOF
     pass "sd-side task lists: the script finds and reads them, and where a list starts"
   else
     fail "sd-side task lists"; sed 's/^/      | /' "$work/tasks.log"
+  fi
+  # sd-side's machine tiles, the mod itself run under node with stand-ins
+  # for the app's modules (tests/herdr-app; node's module hooks, 20.6+).
+  if ! node -e 'process.exit(typeof require("node:module").register === "function" ? 0 : 1)' 2>/dev/null; then
+    echo "   node too old for module hooks: sd-side's tiles not checked"
+  elif (cd "$repo" && node --import ./tests/herdr-app/register.mjs tests/herdr-app/sd-side-tiles.mjs herdr-app/mods/sd-side) \
+    >"$work/tiles.log" 2>&1; then
+    pass "sd-side machine tiles: a machine's tile goes to its last space, All only filters"
+  else
+    fail "sd-side machine tiles"; sed 's/^/      | /' "$work/tiles.log"
   fi
 fi
 

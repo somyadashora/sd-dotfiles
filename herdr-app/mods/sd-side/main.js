@@ -5,7 +5,8 @@
 // then Agents):
 //
 //   [✓ All clear        2 working · 1 idle  ▦]   what needs you; ▦ the board
-//   [ my-mac ][ vps ][ All ]                    tiles, with more than one machine
+//   [ my-mac ][ vps ][ All ]                    tiles, with more than one machine:
+//                                               a machine's goes to its last space
 //   ╭ ▣ my-mac               1 waiting · 2 working  + ╮   a card per machine
 //   │ ╭ S sd-dotfiles                  ⑂ main ╮      │   a capsule per space
 //   │ │ ■ Fix the parser             12m      │      │   a row per terminal
@@ -67,10 +68,14 @@ import { initRadio, radioLine, renderRadio, watchRadio } from "./radio.js";
 const RAIL = 120;
 const FOLDS = "folds";   // localStorage: "s:<space>" -> folded
 const OPEN = "open";     // localStorage: the machine tile picked, or ALL
+const LAST = "last-space"; // localStorage: machine -> the space last shown there
 const SPLIT = "split";   // localStorage: the Tasks panel's share of the height
 const TFOLD = "tasks-folded";
 const SPLIT_DEFAULT = 0.42;
 const stop = (_e, cx) => cx.stop_propagation();
+
+// The machine whose space is shown.
+const shownOn = (snap, key) => snap.spaces.find((s) => s.active)?.machine === key;
 
 function stored(key, fallback) {
   try {
@@ -93,6 +98,8 @@ export default class SdSide extends View {
     this.width = 268;
     this.folds = stored(FOLDS, {});
     this.open = stored(OPEN, ALL);
+    this.last = stored(LAST, {});
+    this.shownId = null;
     this.height = 600;
     this.share = Math.min(0.8, Math.max(0.15, Number(stored(SPLIT, SPLIT_DEFAULT)) || SPLIT_DEFAULT));
     this.tasksFolded = stored(TFOLD, false) === true;
@@ -123,10 +130,45 @@ export default class SdSide extends View {
     cx.notify();
   }
 
+  // A tile picks which cards show; a machine's tile also goes there.
   pick(key, cx) {
     this.open = key;
     localStorage.setItem(OPEN, JSON.stringify(key));
+    if (key !== ALL) this.goMachine(key);
     cx.notify();
+  }
+
+  // Show a machine: the space last shown there, which brings back its own
+  // last tab (the app keeps one per space), else the one where something
+  // changed last, else its first. Nothing when it is already shown or has
+  // no space. Read at the click, as things are then.
+  goMachine(key) {
+    const snap = snapshot();
+    const m = snap.mBy.get(key);
+    if (!m?.spaces.length || shownOn(snap, key)) return false;
+    const recent = (s) => Math.max(0, ...s.groups.map((g) => g.tab.changed_at ?? 0));
+    const s = m.spaces.find((x) => x.id === this.last[key]) ?? [...m.spaces].sort((a, b) => recent(b) - recent(a))[0];
+    run("space.select", { id: s.id });
+    if (activeView() !== "main") showTerminals();
+    return true;
+  }
+
+  // The shown space, remembered per machine for goMachine. With a machine's
+  // tile picked, the pick follows the shown space to another machine (an
+  // agent opened from the top line, Ctrl+b ;), so its card stays in view.
+  follow(snap) {
+    const cur = snap.spaces.find((s) => s.active);
+    if (!cur || cur.id === this.shownId || checking()) return;
+    const first = this.shownId == null;
+    this.shownId = cur.id;
+    if (this.last[cur.machine] !== cur.id) {
+      this.last = { ...stored(LAST, {}), [cur.machine]: cur.id };
+      localStorage.setItem(LAST, JSON.stringify(this.last));
+    }
+    if (!first && this.open !== ALL && this.open !== cur.machine) {
+      this.open = cur.machine;
+      localStorage.setItem(OPEN, JSON.stringify(cur.machine));
+    }
   }
 
   hovered(id, on, cx) {
@@ -225,7 +267,8 @@ export default class SdSide extends View {
     };
     const all = snap.machines.find((m) => m.light === "waiting")?.light ?? snap.machines.find((m) => m.light)?.light ?? null;
     const list = [tile(ALL, "All", t.foreground, all, "Every machine"),
-      ...snap.machines.map((m) => tile(m.key, m.name, machineColor(t, m.key, keys), m.light, `${m.name} · ${countText(m.count) || "no agents"}`))];
+      ...snap.machines.map((m) => tile(m.key, m.name, machineColor(t, m.key, keys), m.light,
+        [m.name, countText(m.count) || "no agents", m.spaces.length && !shownOn(snap, m.key) ? "a click goes to its last space" : ""].filter(Boolean).join(" · ")))];
     const per = Math.ceil(list.length / Math.ceil(list.length / 3));
     const rows = [];
     for (let i = 0; i < list.length; i += per) rows.push(h_flex().w_full().flex_none().gap(4).children(list.slice(i, i + per)));
@@ -357,8 +400,10 @@ export default class SdSide extends View {
       .child(svg(ICON(name)).size(12));
   }
 
-  // A machine: one tint of its colour around its spaces.
-  card(t, m, keys) {
+  // A machine: one tint of its colour around its spaces. Its heading goes
+  // there, as its tile does.
+  card(t, m, keys, snap) {
+    const go = m.spaces.length > 0 && !shownOn(snap, m.key);
     const color = machineColor(t, m.key, keys);
     const summary = m.offline ? "offline" : m.layout === "loading" ? "loading…" : countText(m.count);
     const newSpace = (id, label) => h_flex().id(id).w_full().h(28).flex_none().px(10).gap(8).items_center().rounded(8)
@@ -367,7 +412,9 @@ export default class SdSide extends View {
       .child(svg(ICON("folder-plus")).size(13)).child(div().truncate().child(label));
     return v_flex().id(`sd-card-${m.key}`).w_full().flex_none().rounded(12).p(4).gap(4)
       .bg(alpha(color, 0.09)).border(1).border_color(alpha(color, 0.36)).opacity(m.offline ? 0.62 : 1)
-      .child(h_flex().w_full().h(28).flex_none().gap(8).px(6).items_center()
+      .child(h_flex().id(`sd-card-head-${m.key}`).w_full().h(28).flex_none().gap(8).px(6).items_center().rounded(8)
+        .when(go, (el) => el.cursor_pointer().hover((s) => s.bg(alpha(color, 0.14))).tooltip(`Go to ${m.name}: its last space`)
+          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); this.goMachine(m.key); }))
         .child(this.glyph(t, m.key, color, 18))
         .child(div().flex_shrink(1).min_w(0).max_w(150).truncate().text_size(13).font_bold().text_color(t.foreground).child(m.name))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(11)
@@ -453,6 +500,7 @@ export default class SdSide extends View {
       setAgentOrder(snap.agents.map((r) => r.address));
     }
     const keys = snap.machines.map((m) => m.key);
+    this.follow(snap);
     if (this.open !== ALL && !snap.mBy.has(this.open)) this.open = ALL;
     const root = v_flex().id("sd-side").size_full().min_h(0)
       .on_size_change(({ width, height }, cx) => {
@@ -488,7 +536,7 @@ export default class SdSide extends View {
       .child(v_flex().id("sd-side-body").w_full().flex_1().min_h(0).px(8).pt(6).gap(10).overflow_y_scrollbar().track_scroll(this.scroll)
         .child(this.attention(t, snap))
         .child(this.tiles(t, snap, keys) ?? div())
-        .children(shown.map((m) => this.card(t, m, keys)))
+        .children(shown.map((m) => this.card(t, m, keys, snap)))
         .child(div().h(4).flex_none()))
       .when(!this.tasksFolded, (el) => el.child(this.divider(t)))
       .when(this.tasksFolded, (el) => el.child(div().w_full().h(1).flex_none().mt(4).bg(t.border)))

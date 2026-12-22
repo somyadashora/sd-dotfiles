@@ -328,7 +328,9 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # ones (added, replacing, hiding; an old generated file
                                 # rewritten), cookies only when set, a YouTube link without
                                 # yt-dlp, a killed player cleaned up; the player (`ui`) in
-                                # a tmux pane, and the app's radio-data.js under node.
+                                # a tmux pane, and the app's radio-data.js under node;
+                                # sd-side's machine tiles under node, with stand-ins for
+                                # the app's modules (tests/herdr-app, node 20.6+).
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -1623,7 +1625,14 @@ agent in it waits, green when one has finished. On top, one line names the
 agent that has waited longest (then the latest done) and goes there on
 click, else "All clear" with the counts; it ends with the **board button**
 and a red count of who waits. With more than one machine, tiles (All, then
-each, three a row) pick which cards show. Hover: × closes a row (Herdr's
+each, three a row) pick which cards show, and a machine's tile (or its
+card's heading) also goes there: to the space last shown on it
+(`last-space` in localStorage, noted as the shown space changes), which
+brings back that space's own last tab (the app keeps one per space), else
+to its space where something changed last. All, and the machine already
+shown, only filter; with a machine picked, the pick follows the shown space
+to another machine (an agent opened from the top line, `prefix+;`), so its
+card stays in view. Hover: × closes a row (Herdr's
 `pane.close`), + and × on a band are a new tab and closing the space (which
 Herdr asks about first); a chevron folds a capsule (kept in localStorage).
 Right-click opens the app's own menus (sheet-side's space popup, the `menu`
