@@ -37,6 +37,7 @@ return {
       { "<leader>e", group = "Explorer" }, -- nvim-tree
       { "<leader>f", group = "Find" }, -- telescope
       { "<leader>h", group = "Git hunks" }, -- gitsigns stage/reset/preview/blame
+      { "<leader>i", group = "Agent tour" }, -- an agent's changes, in order (core/tour.lua)
       { "<leader>l", group = "Lint & LazyGit" },
       { "<leader>M", group = "Multi-cursor" }, -- vim-visual-multi
       { "<leader>m", group = "Bookmarks" }, -- bookmarks.nvim (Space-m; bare `m` is marks.nvim)

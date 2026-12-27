@@ -11,6 +11,7 @@
 #   ./install.sh --no-gitconfig         leave ~/.gitconfig alone
 #   ./install.sh --no-claude-settings   leave ~/.claude/settings.json alone
 #   ./install.sh --no-herdr-skills      write no Claude Code skills for herdr
+#   ./install.sh --no-mcp               register no MCP server with the coding agents
 #
 # Each line is a mark: + new, ↻ replaced (a file moved aside to .backup, or
 # a link that pointed elsewhere), · already in place (one count a section,
@@ -26,6 +27,7 @@ DO_SHELL_RC=1
 DO_GITCONFIG=1
 DO_CLAUDE=1
 DO_HERDR_SKILLS=1
+DO_MCP=1
 RP_VERBOSE=0
 for arg in "$@"; do
     case "$arg" in
@@ -34,6 +36,7 @@ for arg in "$@"; do
         --no-gitconfig) DO_GITCONFIG=0 ;;
         --no-claude-settings) DO_CLAUDE=0 ;;
         --no-herdr-skills) DO_HERDR_SKILLS=0 ;;
+        --no-mcp) DO_MCP=0 ;;
         -h|--help)      sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "install.sh: unknown option '$arg' (see --help)" >&2; exit 2 ;;
     esac
@@ -102,11 +105,13 @@ show_output() {
         first=$(printf '%s' "${line%"${line#?}"}" | tr '[:lower:]' '[:upper:]')
         line=$first${line#?}
         case $line in
-            *"already there"* | *": up to date"* | "Claude Code skill "*": no "*" installed")
+            *"already there"* | *": up to date"* | "Claude Code skill "*": no "*" installed" | \
+            "MCP server "*": no "*" installed")
                 report already "$line" ;;
             "Wrote "*) report new "$line" ;;
             "Updated "*) report updated "$line" ;;
-            *"not linked yet"* | *"Power Tools "* | "No "*" yet."* | *"is not JSON"* | *"printed nothing"*)
+            *"not linked yet"* | *"Power Tools "* | "No "*" yet."* | *"is not JSON"* | *"printed nothing"* | \
+            *"add by hand"*)
                 report todo "$line" ;;
             *) report log "$line" ;;
         esac
@@ -546,6 +551,14 @@ done
 # getdotfiles runs it again after a pull, which follows a Herdr update.
 if [ "$DO_HERDR_SKILLS" = 1 ]; then
     show_output < <("$DOTFILES_DIR/claude/herdr-skills" 2>&1)
+fi
+
+# The change tour in Neovim (ai/nvim-mcp): the MCP server registered with
+# each coding agent installed here (Claude Code, Codex, OpenCode), at its
+# place in this checkout, so a pull updates it with nothing to run.
+if [ "$DO_MCP" = 1 ]; then
+    section "Coding agents"
+    show_output < <("$DOTFILES_DIR/ai/nvim-mcp/install" 2>&1)
 fi
 
 report_summary

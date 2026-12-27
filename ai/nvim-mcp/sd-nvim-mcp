@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+# sd-nvim-mcp: an MCP server (stdio) that lets a coding agent — Claude Code,
+# Codex, OpenCode — show the changes it just made in your Neovim, as a tour:
+# a quickfix list (Trouble), jumplist entries, marks, and a numbered note
+# beside each change. The nvim half is nvim/lua/somya/core/tour.lua; keys
+# there: ]a / [a step, <leader>il list, <leader>in note, <leader>ic clear.
+#
+# Which nvim: every nvim started with this config (and a UI) lists itself in
+# ${XDG_CACHE_HOME:-~/.cache}/sd-nvim/<pid>.json with its socket and folder.
+# This takes the one open on the changed files' project, the one used last
+# when there are several. SD_NVIM_SOCKET names one outright.
+#
+# It talks to nvim with `nvim --server SOCKET --remote-expr`, so it needs
+# python3 (3.6+, standard library only) and nvim on PATH; nothing else.
+# Registered with the agents by ai/nvim-mcp/install.
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+NAME = "sd-nvim"
+VERSION = "1.0.0"
+PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
+
+INSTRUCTIONS = """\
+sd-nvim shows changes you have made in the user's Neovim as a tour they \
+read step by step. When the user asks to see, mark, review or read your \
+changes in nvim / vim, or to put them in marks, the quickfix list, the \
+jumplist or Trouble: first make the edits with your normal tools, then call \
+nvim_tour ONCE with every change, in the order that explains the change best \
+(not file order), one entry per logical change (not per line), each with a \
+`text` line copied from the file as it is now and a one-line `note` saying \
+what changed and why. Don't call it for changes you have not made yet. The \
+user steps through with ]a / [a and sees the list with <leader>il."""
+
+TOOLS = [
+    {
+        "name": "nvim_tour",
+        "title": "Show changes in Neovim",
+        "description": (
+            "Show the changes you just made in the user's Neovim as a guided tour: a quickfix list "
+            "(shown in Trouble), jumplist entries, marks, and a numbered note at the end of each "
+            "changed line. Use after making edits, when the user asks to see, mark, review or read "
+            "them in nvim/vim, or asks for marks, the quickfix list, the jumplist or Trouble. Call "
+            "once with every change, in reading order (the order that explains the change, not file "
+            "order), one entry per logical change. A new tour replaces the previous one."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "A few words for the whole change, e.g. 'rename req to valid'."},
+                "changes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "The changes, in the order the user should read them.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "file": {"type": "string", "description": "The file: absolute, or relative to the project."},
+                            "text": {
+                                "type": "string",
+                                "description": "One line of the change copied exactly as it is in the file NOW "
+                                "(a distinctive part of it is enough). Preferred over `line`: it is found even "
+                                "when lines have moved.",
+                            },
+                            "line": {"type": "integer", "description": "1-based line number; with `text`, only a hint for which match."},
+                            "note": {"type": "string", "description": "One line: what changed here and why."},
+                        },
+                        "required": ["file", "note"],
+                    },
+                },
+                "marks": {
+                    "type": "string",
+                    "enum": ["global", "local", "none"],
+                    "description": "Leave out unless the user asked: their nvim's default applies. global: A, B, C... "
+                    "across files (the user's own marks come back when the tour is cleared); local: a, b, c... in "
+                    "each file; none.",
+                },
+                "open": {
+                    "type": "boolean",
+                    "description": "Jump to the first change (default true). nvim only moves when the user is not typing.",
+                },
+            },
+            "required": ["changes"],
+        },
+    },
+    {
+        "name": "nvim_tour_clear",
+        "title": "Clear the Neovim change tour",
+        "description": "Remove the tour from the user's Neovim (notes, numbers, the marks put back). Only when the user asks.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+]
+
+
+class Problem(Exception):
+    pass
+
+
+def log(*a):
+    print("sd-nvim-mcp:", *a, file=sys.stderr, flush=True)
+
+
+# ── finding the nvim ───────────────────────────────────────────────────────
+
+def registry_dir():
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return os.path.join(base, "sd-nvim")
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, ValueError, OverflowError):
+        return isinstance(pid, int)
+    return True
+
+
+def nvims():
+    out = []
+    d = registry_dir()
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return out
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(d, name)
+        try:
+            with open(path) as f:
+                e = json.load(f)
+        except (OSError, ValueError):
+            continue
+        server = e.get("server") if isinstance(e, dict) else None
+        gone = server and server.startswith("/") and not os.path.exists(server)
+        if not server or gone or not alive(e.get("pid")):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            continue
+        e["cwd"] = os.path.realpath(e.get("cwd") or "/")
+        out.append(e)
+    return out
+
+
+def git_root(path):
+    d = path if os.path.isdir(path) else os.path.dirname(path)
+    try:
+        r = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, universal_newlines=True, timeout=3)
+        if r.returncode == 0 and r.stdout.strip():
+            return os.path.realpath(r.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return d
+
+
+def inside(path, folder):
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def pick(files):
+    forced = os.environ.get("SD_NVIM_SOCKET")
+    if forced:
+        return {"server": forced, "cwd": "?"}
+    found = nvims()
+    if not found:
+        raise Problem("No Neovim is open with the SD dotfiles' config (none is listed in %s). Ask the user "
+                      "to open nvim in the project, then call nvim_tour again." % registry_dir())
+    paths = files or [os.getcwd()]
+    roots = {git_root(p) for p in paths}
+    best, best_key = None, None
+    for e in found:
+        # A changed file under nvim's folder, or nvim's folder in the same
+        # repository as one.
+        score = sum(1 for p in paths if inside(p, e["cwd"])) * 2 + sum(1 for r in roots if inside(e["cwd"], r))
+        key = (score, e.get("used") or 0)
+        if score > 0 and (best_key is None or key > best_key):
+            best, best_key = e, key
+    if not best:
+        listed = "; ".join(sorted("%s (pid %s)" % (e["cwd"], e.get("pid")) for e in found))
+        raise Problem("No Neovim is open on this project (%s). Open: %s. Ask the user to open nvim in the "
+                      "project, then call nvim_tour again." % (", ".join(sorted(roots)), listed))
+    return best
+
+
+def nvim_bin():
+    found = shutil.which("nvim")
+    if found:
+        return found
+    for d in ("/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin"), "/usr/bin"):
+        p = os.path.join(d, "nvim")
+        if os.access(p, os.X_OK):
+            return p
+    raise Problem("nvim is not on PATH for this server.")
+
+
+def call(target, request):
+    arg = json.dumps(request, ensure_ascii=True).replace("'", "''")
+    expr = "luaeval('require(\"somya.core.tour\").rpc(_A)', '%s')" % arg
+    try:
+        r = subprocess.run([nvim_bin(), "--server", target["server"], "--remote-expr", expr], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        raise Problem("nvim (%s) did not answer in 15 s: a prompt may be open there." % target["cwd"])
+    text = (r.stdout or "").strip()
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        err = ((r.stderr or "") + " " + text).strip()
+        if "somya.core.tour" in err:
+            raise Problem("That nvim's config has no change tour yet: the user should pull the dotfiles "
+                          "(getdotfiles) and restart nvim.")
+        raise Problem("nvim did not answer: %s" % (err[:300] or "no output"))
+    if isinstance(answer, dict) and answer.get("error"):
+        e = answer["error"]
+        raise Problem("; ".join(e) if isinstance(e, list) else str(e))
+    return answer
+
+
+# ── the tools ──────────────────────────────────────────────────────────────
+
+def here(path):
+    if not isinstance(path, str) or not path:
+        return path
+    return os.path.realpath(os.path.join(os.getcwd(), os.path.expanduser(path)))
+
+
+def short(path, cwd):
+    if cwd and inside(path, cwd) and path != cwd:
+        return os.path.relpath(path, cwd)
+    home = os.path.expanduser("~")
+    return "~" + path[len(home):] if inside(path, home) else path
+
+
+def tour(args):
+    changes = args.get("changes")
+    if not isinstance(changes, list) or not changes:
+        raise Problem("`changes` must be a list with at least one change.")
+    clean = []
+    for c in changes:
+        if not isinstance(c, dict):
+            raise Problem("each change is an object with file, text or line, and note.")
+        c = {k: v for k, v in c.items() if k in ("file", "text", "line", "note") and v is not None}
+        c["file"] = here(c.get("file"))
+        clean.append(c)
+    request = {"op": "tour", "changes": clean}
+    if isinstance(args.get("title"), str):
+        request["title"] = args["title"]
+    if args.get("marks") in ("global", "local", "none"):
+        request["marks"] = args["marks"]
+    if args.get("open") is False:
+        request["open"] = False
+    target = pick([c["file"] for c in clean if isinstance(c.get("file"), str)])
+    a = call(target, request)
+    cwd = os.path.realpath(a.get("cwd") or target["cwd"])
+    got = a.get("changes") or []
+    lines = ["Tour '%s' is in the user's nvim (%s): %d change%s." % (
+        request.get("title", "changes"), short(cwd, None), len(got), "" if len(got) == 1 else "s")]
+    for i, c in enumerate(got, 1):
+        mark = " (mark %s)" % c["mark"] if c.get("mark") else ""
+        lines.append("  %d. %s:%s%s" % (i, short(c.get("file", "?"), cwd), c.get("line", "?"), mark))
+    problems = a.get("problems") or []
+    if problems:
+        lines.append("Left out: " + "; ".join(problems))
+    if not a.get("moved"):
+        lines.append("nvim was busy (typing, or in a terminal), so it did not jump; the tour starts with ]a.")
+    lines.append("The user reads it with ]a / [a (next / previous, with the note), <leader>il (the list in "
+                 "Trouble), <leader>in (this change's note) and <leader>ic (clear).")
+    return "\n".join(lines)
+
+
+def clear(_args):
+    target = pick([])
+    a = call(target, {"op": "clear"})
+    return "Tour cleared; the user's marks are back." if a.get("cleared") else "There was no tour to clear."
+
+
+HANDLERS = {"nvim_tour": tour, "nvim_tour_clear": clear}
+
+
+# ── MCP over stdio: one JSON-RPC message a line ─────────────────────────────
+
+def respond(mid, result=None, error=None):
+    msg = {"jsonrpc": "2.0", "id": mid}
+    if error is not None:
+        msg["error"] = error
+    else:
+        msg["result"] = result
+    sys.stdout.write(json.dumps(msg) + "\n")
+    sys.stdout.flush()
+
+
+def handle(msg):
+    if not isinstance(msg, dict):
+        return
+    method, mid = msg.get("method"), msg.get("id")
+    if mid is None:
+        return  # a notification (initialized, cancelled): nothing to answer
+    params = msg.get("params") or {}
+    if method == "initialize":
+        asked = params.get("protocolVersion")
+        respond(mid, {
+            "protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": {"name": NAME, "version": VERSION},
+            "instructions": INSTRUCTIONS,
+        })
+    elif method == "ping":
+        respond(mid, {})
+    elif method == "tools/list":
+        respond(mid, {"tools": TOOLS})
+    elif method == "tools/call":
+        name = params.get("name")
+        fn = HANDLERS.get(name)
+        if not fn:
+            respond(mid, error={"code": -32602, "message": "unknown tool: %s" % name})
+            return
+        try:
+            text, is_error = fn(params.get("arguments") or {}), False
+        except Problem as e:
+            text, is_error = str(e), True
+        except Exception as e:  # a bug here must not take the server down
+            log("error in", name, repr(e))
+            text, is_error = "sd-nvim-mcp failed: %r" % e, True
+        respond(mid, {"content": [{"type": "text", "text": text}], "isError": is_error})
+    else:
+        respond(mid, error={"code": -32601, "message": "method not found: %s" % method})
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            respond(None, error={"code": -32700, "message": "parse error"})
+            continue
+        for m in msg if isinstance(msg, list) else [msg]:
+            handle(m)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        print("sd-nvim-mcp: an MCP server (stdio) for showing an agent's changes in Neovim.\n"
+              "Registered with Claude Code, Codex and OpenCode by ai/nvim-mcp/install.")
+        sys.exit(0)
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

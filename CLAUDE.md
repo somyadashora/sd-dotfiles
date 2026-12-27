@@ -50,9 +50,11 @@ font where it has none, `layouts/sd.json` is written once from the app's
 own main layout, and its `AGENTS.local.md` gets a marked block pointing the
 app's agents at `herdr-app/agent-notes.md` (see `## Herdr app`); and
 `~/.claude/skills/` gets herdr / herdr-app / herdr-core skills written from
-each installed program's own `--skill` (see `## AI coding skills`).
+each installed program's own `--skill` (see `## AI coding skills`); and the
+change-tour MCP server is registered with Claude Code, Codex and OpenCode,
+whichever are installed (see `## The change tour in Neovim`).
 `--no-shell-rc` / `--no-gitconfig` / `--no-claude-settings` /
-`--no-herdr-skills` skip those. A second run changes nothing
+`--no-herdr-skills` / `--no-mcp` skip those. A second run changes nothing
 (`tests/shell-smoke.sh` checks).
 
 ## Installation
@@ -330,7 +332,12 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # yt-dlp, a killed player cleaned up; the player (`ui`) in
                                 # a tmux pane, and the app's radio-data.js under node;
                                 # sd-side's machine tiles under node, with stand-ins for
-                                # the app's modules (tests/herdr-app, node 20.6+).
+                                # the app's modules (tests/herdr-app, node 20.6+); the
+                                # nvim tour: the MCP server registered with stand-in
+                                # claude / codex / opencode (theirs kept, a moved checkout
+                                # re-registered, --remove), and the server over stdio
+                                # against headless nvims (the project's nvim picked;
+                                # quickfix, marks put back on clear, jumplist, notes).
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -928,6 +935,95 @@ it was written here. Nothing is copied into the repo. Rules:
   again with `-q` (only what changed) after every pull where
   `~/.claude/statusline.sh` links into the checkout, which is what follows a
   Herdr update. It never fails either of them.
+
+## The change tour in Neovim (`ai/nvim-mcp/`)
+
+An agent that has just changed files can lay them out in the person's open
+nvim **in the order to read them, each with a one-line note**: the quickfix
+list `Agent: <title>`, the jumplist, a mark per change and a numbered sign
+plus the note at the end of each line. That is the whole feature; it was
+asked for alone, and the other things an nvim MCP could do (LSP, buffers,
+exec) were left out on purpose. Two halves:
+
+- **`ai/nvim-mcp/sd-nvim-mcp`** — an MCP server (stdio, python3 3.6+,
+  standard library only: newline-delimited JSON-RPC, protocolVersion echoed
+  when known) with two tools, `nvim_tour` (`changes[{file, text, line,
+  note}]`, `title`, `marks` global / local / none, `open`) and
+  `nvim_tour_clear`, and `instructions` telling the model when to use them
+  (when the person asks to be shown the changes in nvim). It reaches nvim
+  with `nvim --server SOCK --remote-expr "luaeval(…)"`, so there is no
+  pynvim; JSON goes in as `_A`, single quotes doubled. Our own and not one
+  of the existing servers (linw1995/nvim-mcp, bigcodegen/mcp-neovim-server,
+  murphysean/agent-nvim): none sets marks, quickfix and jumplist together
+  with notes in order, and the socket-based ones need one fixed
+  `NVIM_SOCKET_PATH` per machine.
+- **`nvim/lua/somya/core/tour.lua`** — the nvim half (`setup()` from
+  `core/init.lua`): `]a` / `[a` (a count works; the echo is navmsg's `Step 3
+  of 9  <note>`), `<leader>il` the list in Trouble (else `copen`),
+  `<leader>in` the note in a float, `<leader>ic` / `:AgentTourClear` clear,
+  `:AgentTour` restart; which-key group `<leader>i`, cheatsheet AGENT TOUR.
+  `]a` / `[a` take nvim 0.11's own (the argument list), as `]t` / `[t` took
+  the tag ones; with no tour and more than one argument they are still
+  `:next` / `:previous`.
+
+Facts it rests on:
+
+- **Which nvim.** Each nvim with a UI writes
+  `${XDG_CACHE_HOME:-~/.cache}/sd-nvim/<pid>.json` (`v:servername`, its
+  global cwd, last use) on `UIEnter`, again on FocusGained / DirChanged /
+  BufEnter (2 s throttle) and removes it on VimLeavePre; a headless nvim has
+  no `UIEnter`, so it never registers (the tests force it). The server drops
+  entries whose pid is dead or socket gone, and scores the rest: 2 per
+  changed file under the nvim's cwd, 1 when the cwd is inside a changed
+  file's git root; ties go to the most recently used. No nvim on the
+  project is an error naming the ones open. `SD_NVIM_SOCKET` forces one.
+- **Positions survive edits**: each change is an extmark (sign
+  `SdTourSign` peach, eol note `SdTourNote`), so later edits move it; every
+  jump, the list and the marks read the extmark's row. A change is found by
+  `text` (a plain find; the hit nearest the `line` hint, else the first
+  after the previous change in that file), else by `line`, clamped — so the
+  model is told to send a line of the new text, since its line numbers go
+  stale as it edits.
+- **Marks are the person's, so they are lent, not taken.** Global marks
+  `A`, `B`, … (local `a`, `b`, … per file, 26 at most each; `none`), the
+  ones replaced saved in `stdpath("state")/sd-tour.json`. Clearing puts
+  each back only where the tour's mark is still there or gone (one the
+  person set since is theirs), and works after a restart from that file.
+  `vim.g.sd_tour_marks` picks the default kind.
+- **The jumplist**: `m'` where the person is, then `m'` at each change in
+  order, then `<C-o>` back to the first (`normal! {N-1}\15`), so `<C-i>`
+  walks the tour forward and `<C-o>` from the first returns to where they
+  were. It jumps only in normal mode with a window holding a file (not a
+  float or the tree); otherwise it notifies "Agent tour ready" and `]a`
+  starts it. Each tour is a new quickfix list (`" "`), so the person's own
+  stays one `:colder` away; `<leader>il` refreshes the same tour's list in
+  place (`"r"`, matched by `context.sd_tour`).
+- nvim 0.9 is the floor (`vim.uv or vim.loop`); the container's 0.9.5 runs
+  the tests. An nvim whose config predates the tour gets "pull the dotfiles
+  and restart nvim" from the server, not a Lua error.
+
+**Registration** (`ai/nvim-mcp/install`, POSIX sh + python3 for JSON; run
+by `install.sh` under "Coding agents", `--no-mcp` skips it; `--remove`
+takes it out). It registers the server at its place in the checkout, so a
+pull updates it, and is checked against the real CLIs in temp homes
+(Claude Code 2.1.358, Codex 0.180.0, OpenCode 1.19.6):
+
+- **Claude Code**: `claude mcp add -s user sd-nvim -- PATH` (into
+  `${CLAUDE_CONFIG_DIR:-~}/.claude.json`'s `mcpServers`). Adding a name
+  that exists **changes nothing** ("already exists"), so a moved checkout
+  is `remove` then `add`; what is registered now is read from that file,
+  since `claude mcp get` starts the server to report on it.
+- **Codex**: `codex mcp add` replaces an entry of the same name
+  (`[mcp_servers.sd-nvim]` in `${CODEX_HOME:-~/.codex}/config.toml`);
+  `codex mcp get NAME --json` reads it (exit 1 when absent).
+- **OpenCode**: `opencode mcp add` is interactive and there is no remove,
+  so the script edits the `mcp` block of
+  `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.json` (`{"type":
+  "local", "command": [PATH], "enabled": true}`; other keys kept, written in
+  place so a linked file stays a link). An `opencode.jsonc`, or a file that
+  is not plain JSON, is left alone with the line to add printed.
+- A CLI that is not installed is skipped, and the script never fails
+  install.sh. The smoke test drives it against stand-in CLIs.
 
 ## tmux architecture
 

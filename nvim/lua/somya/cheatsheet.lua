@@ -159,6 +159,17 @@ local sections = {
     },
   },
   {
+    title = "AGENT TOUR  (an agent's changes in order, with notes — ai/nvim-mcp)",
+    entries = {
+      { "]a  /  [a",         "next / prev change, with its note (a count works)" },
+      { "<C-i>  /  <C-o>",   "the same changes through the jumplist" },
+      { "'A  'B  'C …",      "each change's mark, in order (marks put back on clear)" },
+      { "<leader>il",        "the whole tour in Trouble (quickfix)" },
+      { "<leader>in",        "this change's note in a popup" },
+      { "<leader>ic",        "clear the tour: numbers, notes, your marks back" },
+    },
+  },
+  {
     title = "SNEAK  (vim-sneak — motions cross lines)",
     entries = {
       { "f{c}  /  F{c}",  "to char, forward / back — multi-line" },

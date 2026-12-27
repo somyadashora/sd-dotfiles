@@ -1,0 +1,159 @@
+#!/bin/sh
+# ai/nvim-mcp/install — register sd-nvim-mcp (the change tour in Neovim) with
+# every coding agent installed here:
+#
+#   Claude Code  `claude mcp add -s user` (in ${CLAUDE_CONFIG_DIR:-~}/.claude.json)
+#   Codex        `codex mcp add`          (in ${CODEX_HOME:-~/.codex}/config.toml)
+#   OpenCode     the "mcp" block of ${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.json
+#                (OpenCode has no command that adds a local server)
+#
+# Each gets the server at its place in this checkout, so a pull updates it
+# with nothing to run. A second run changes nothing; a checkout that moved
+# is registered again at its new place. Other servers are never touched.
+#
+#   ai/nvim-mcp/install           register
+#   ai/nvim-mcp/install --remove  take it out of all three
+#
+# What it prints is read by install.sh (show_output): "Wrote …", "Updated …",
+# "…: up to date", "…: no X installed", "… add by hand …". Never fails.
+NAME=sd-nvim
+here=$(cd "$(dirname "$0")" && pwd -P)
+SERVER="$here/sd-nvim-mcp"
+REMOVE=0
+case ${1:-} in
+  --remove) REMOVE=1 ;;
+  -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  "") ;;
+  *) echo "usage: ai/nvim-mcp/install [--remove]" >&2; exit 2 ;;
+esac
+
+have() { command -v "$1" >/dev/null 2>&1; }
+say() { printf '%s\n' "$*"; }
+
+if ! have python3; then
+  say "MCP server $NAME: no python3 installed (the server needs it), nothing registered"
+  exit 0
+fi
+
+# ── Claude Code ──────────────────────────────────────────────────────────────
+claude_json() {
+  if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then printf '%s/.claude.json' "$CLAUDE_CONFIG_DIR"
+  else printf '%s/.claude.json' "$HOME"; fi
+}
+# The command registered now (user scope), or nothing.
+claude_now() {
+  f=$(claude_json)
+  [ -f "$f" ] || return 0
+  python3 -I - "$f" "$NAME" <<'EOF' 2>/dev/null
+import json, sys
+try:
+    s = json.load(open(sys.argv[1])).get("mcpServers", {}).get(sys.argv[2]) or {}
+    print(s.get("command", ""))
+except Exception:
+    pass
+EOF
+}
+do_claude() {
+  if ! have claude; then say "MCP server $NAME for Claude Code: no claude installed"; return; fi
+  now=$(claude_now)
+  if [ "$REMOVE" = 1 ]; then
+    [ -n "$now" ] || { say "MCP server $NAME for Claude Code: not there"; return; }
+    claude mcp remove -s user "$NAME" >/dev/null 2>&1 && say "Removed MCP server $NAME from Claude Code" \
+      || say "MCP server $NAME for Claude Code: could not remove it (claude mcp remove -s user $NAME)"
+    return
+  fi
+  if [ "$now" = "$SERVER" ]; then say "MCP server $NAME for Claude Code: up to date"; return; fi
+  [ -n "$now" ] && claude mcp remove -s user "$NAME" >/dev/null 2>&1
+  if claude mcp add -s user "$NAME" -- "$SERVER" >/dev/null 2>&1; then
+    if [ -n "$now" ]; then say "Updated MCP server $NAME for Claude Code (was $now)"
+    else say "Wrote MCP server $NAME for Claude Code"; fi
+  else
+    say "MCP server $NAME for Claude Code: claude mcp add failed; add by hand: claude mcp add -s user $NAME -- $SERVER"
+  fi
+}
+
+# ── Codex ────────────────────────────────────────────────────────────────────
+codex_now() {
+  codex mcp get "$NAME" --json 2>/dev/null | python3 -I -c '
+import json, sys
+try:
+    print(json.load(sys.stdin)["transport"].get("command", ""))
+except Exception:
+    pass'
+}
+do_codex() {
+  if ! have codex; then say "MCP server $NAME for Codex: no codex installed"; return; fi
+  now=$(codex_now)
+  if [ "$REMOVE" = 1 ]; then
+    [ -n "$now" ] || { say "MCP server $NAME for Codex: not there"; return; }
+    codex mcp remove "$NAME" >/dev/null 2>&1 && say "Removed MCP server $NAME from Codex" \
+      || say "MCP server $NAME for Codex: could not remove it (codex mcp remove $NAME)"
+    return
+  fi
+  if [ "$now" = "$SERVER" ]; then say "MCP server $NAME for Codex: up to date"; return; fi
+  # codex mcp add replaces an entry of the same name.
+  if codex mcp add "$NAME" -- "$SERVER" >/dev/null 2>&1; then
+    if [ -n "$now" ]; then say "Updated MCP server $NAME for Codex (was $now)"
+    else say "Wrote MCP server $NAME for Codex"; fi
+  else
+    say "MCP server $NAME for Codex: codex mcp add failed; add by hand: codex mcp add $NAME -- $SERVER"
+  fi
+}
+
+# ── OpenCode ─────────────────────────────────────────────────────────────────
+do_opencode() {
+  if ! have opencode; then say "MCP server $NAME for OpenCode: no opencode installed"; return; fi
+  dir="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+  python3 -I - "$dir" "$NAME" "$SERVER" "$REMOVE" <<'EOF'
+import json, os, sys
+d, name, server, remove = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == "1"
+f = os.path.join(d, "opencode.json")
+entry = {"type": "local", "command": [server], "enabled": True}
+shown = f.replace(os.path.expanduser("~"), "~", 1)
+hand = 'add by hand to %s: "mcp": {"%s": %s}' % (shown, name, json.dumps(entry))
+if not os.path.exists(f) and os.path.exists(os.path.join(d, "opencode.jsonc")):
+    # JSON with comments: rewriting it would drop them.
+    if not remove:
+        print("MCP server %s for OpenCode: your config is opencode.jsonc; %s" % (name, hand.replace(shown, shown + "c")))
+    sys.exit(0)
+data = {}
+if os.path.exists(f):
+    try:
+        with open(f) as fh:
+            data = json.load(fh)
+    except ValueError:
+        print("MCP server %s for OpenCode: %s is not plain JSON; %s" % (name, shown, hand))
+        sys.exit(0)
+    if not isinstance(data, dict):
+        print("MCP server %s for OpenCode: %s is not a JSON object; %s" % (name, shown, hand))
+        sys.exit(0)
+mcp = data.get("mcp") if isinstance(data.get("mcp"), dict) else {}
+now = mcp.get(name)
+if remove:
+    if now is None:
+        print("MCP server %s for OpenCode: not there" % name)
+        sys.exit(0)
+    del mcp[name]
+    msg = "Removed MCP server %s from OpenCode" % name
+elif now == entry:
+    print("MCP server %s for OpenCode: up to date" % name)
+    sys.exit(0)
+else:
+    mcp[name] = entry
+    msg = ("Updated" if now else "Wrote") + " MCP server %s for OpenCode (%s)" % (name, shown)
+if not os.path.exists(f):
+    data["$schema"] = "https://opencode.ai/config.json"
+data["mcp"] = mcp
+os.makedirs(d, exist_ok=True)
+text = json.dumps(data, indent=2) + "\n"
+# Written in place (not renamed over), so a linked opencode.json stays a link.
+with open(f, "w") as fh:
+    fh.write(text)
+print(msg)
+EOF
+}
+
+do_claude
+do_codex
+do_opencode
+exit 0

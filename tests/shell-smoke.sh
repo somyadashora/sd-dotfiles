@@ -41,6 +41,12 @@
 #      link without yt-dlp, a killed player cleaned up; the player (sd-radio
 #      ui) in a tmux pane, and the Herdr app's radio-data.js reading what
 #      status and list print (when tmux and node are installed)
+#  12. the nvim tour (ai/nvim-mcp): install.sh registers the MCP server with
+#      stand-in claude / codex / opencode (OpenCode's own server kept), a
+#      moved checkout is registered again, --remove takes it out; the server
+#      over stdio against headless nvims picks the project's one and gives it
+#      the quickfix list, marks (the person's own put back), the jumplist
+#      and the notes (when nvim 0.9+ is installed)
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -136,6 +142,59 @@ fake() { # NAME VERSION SKILL-TEXT
 fake herdr "herdr 0.9.5" "$(printf -- '---\nname: herdr\ndescription: "Control Herdr."\n---\n\n# Herdr\n\nRun herdr.')"
 fake herdr-app "herdr-app 0.1.21" "$(printf '# herdr-app: drive the window\n\nRun herdr-app ls.')"
 fake hc "hc 0.1.11" "$(printf '# hc\n\nRun hc ls.')"
+# Stand-ins for the coding agents' CLIs, as ai/nvim-mcp/install drives
+# them: claude keeps its servers in ~/.claude.json as the real one does (the
+# script reads that file); codex answers `mcp get NAME --json` from a JSON
+# file of its own; opencode only has to exist. An OpenCode config that
+# already has a server of its own, which must stay.
+cat > "$fakebin/claude" <<'EOF_CLAUDE'
+#!/bin/sh
+[ "$1" = mcp ] || exit 2
+exec python3 -I -c '
+import json, os, sys
+a = sys.argv[1:]
+f = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.environ["HOME"], ".claude.json")
+d = json.load(open(f)) if os.path.exists(f) else {}
+m = d.setdefault("mcpServers", {})
+if a[1] == "add":
+    name = a[a.index("--") - 1]
+    if name in m:
+        sys.exit("MCP server %s already exists in user config" % name)
+    m[name] = {"type": "stdio", "command": a[a.index("--") + 1], "args": [], "env": {}}
+elif a[1] == "remove":
+    if m.pop(a[-1], None) is None:
+        sys.exit(1)
+else:
+    sys.exit(2)
+json.dump(d, open(f, "w"))
+' "$@"
+EOF_CLAUDE
+cat > "$fakebin/codex" <<'EOF_CODEX'
+#!/bin/sh
+[ "$1" = mcp ] || exit 2
+exec python3 -I -c '
+import json, os, sys
+a = sys.argv[1:]
+f = os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "stand-in.json")
+d = json.load(open(f)) if os.path.exists(f) else {}
+if a[1] == "get":
+    if a[2] not in d:
+        sys.exit(1)
+    print(json.dumps({"name": a[2], "transport": {"type": "stdio", "command": d[a[2]], "args": []}}))
+    sys.exit(0)
+if a[1] == "add":
+    d[a[2]] = a[a.index("--") + 1]
+elif a[1] == "remove":
+    if d.pop(a[2], None) is None:
+        sys.exit(1)
+os.makedirs(os.path.dirname(f), exist_ok=True)
+json.dump(d, open(f, "w"))
+' "$@"
+EOF_CODEX
+printf '#!/bin/sh\nexit 0\n' > "$fakebin/opencode"
+chmod +x "$fakebin/claude" "$fakebin/codex" "$fakebin/opencode"
+mkdir -p "$HOME/.config/opencode"
+printf '{\n  "mcp": {\n    "mine": {"type": "local", "command": ["/opt/mine"]}\n  }\n}\n' > "$HOME/.config/opencode/opencode.json"
 
 echo "== install.sh ($("$SMOKE_BASH" -c 'echo "bash $BASH_VERSION"'), $os)"
 if PATH="$fakebin:$PATH" "$SMOKE_BASH" "$repo/install.sh" >"$work/install1.log" 2>&1; then
@@ -1277,6 +1336,117 @@ elif grep -q '^    claude/mods/sd-b$' "$gd/cc.log" && ! grep -q 'claude/mods/sd-
   fi
 else
   fail "getdotfiles: unloaded Claude Code mod not named"; sed 's/^/      | /' "$gd/cc.log"
+fi
+
+echo "== nvim tour"
+# ai/nvim-mcp: install.sh registered the server with the three stand-in
+# agents (and kept OpenCode's own server); --remove takes it out of all
+# three; a checkout that moved is registered again.
+mcp="$repo/ai/nvim-mcp/sd-nvim-mcp"
+nt_ok=1
+for a in "Claude Code" Codex OpenCode; do
+  grep -q "^  + Wrote MCP server sd-nvim for $a" "$work/install1.log" || nt_ok=0
+done
+python3 -I -c '
+import json, sys
+home, mcp = sys.argv[1], sys.argv[2]
+assert json.load(open(home + "/.claude.json"))["mcpServers"]["sd-nvim"]["command"] == mcp
+assert json.load(open(home + "/.codex/stand-in.json"))["sd-nvim"] == mcp
+oc = json.load(open(home + "/.config/opencode/opencode.json"))["mcp"]
+assert oc["sd-nvim"] == {"type": "local", "command": [mcp], "enabled": True}, oc
+assert oc["mine"]["command"] == ["/opt/mine"]
+' "$HOME" "$mcp" || nt_ok=0
+if [ "$nt_ok" = 1 ]; then
+  pass "nvim tour: install.sh registered the MCP server with Claude Code, Codex and OpenCode (theirs kept)"
+else
+  fail "nvim tour: MCP server not registered as expected"; grep -i 'mcp' "$work/install1.log" | sed 's/^/      | /'
+fi
+python3 -I -c '
+import json, sys
+f = sys.argv[1]
+d = json.load(open(f))
+d["mcpServers"]["sd-nvim"]["command"] = "/old/sd-nvim-mcp"
+json.dump(d, open(f, "w"))
+' "$HOME/.claude.json"
+PATH="$fakebin:$PATH" "$repo/ai/nvim-mcp/install" >"$work/mcp-moved.log" 2>&1
+PATH="$fakebin:$PATH" "$repo/ai/nvim-mcp/install" --remove >"$work/mcp-rm.log" 2>&1
+if grep -q '^Updated MCP server sd-nvim for Claude Code (was /old/sd-nvim-mcp)' "$work/mcp-moved.log" \
+    && grep -q 'for Codex: up to date' "$work/mcp-moved.log" \
+    && [ "$(grep -c '^Removed MCP server sd-nvim from' "$work/mcp-rm.log")" = 3 ] \
+    && python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1]))["mcp"]; sys.exit(0 if list(d) == ["mine"] else 1)' \
+      "$HOME/.config/opencode/opencode.json"; then
+  pass "nvim tour: a moved checkout is registered again; --remove takes it out of all three"
+else
+  fail "nvim tour: re-register / remove"; cat "$work/mcp-moved.log" "$work/mcp-rm.log" | sed 's/^/      | /'
+fi
+
+# The server, over stdio, against headless nvims with the repo's tour.lua:
+# it picks the one open on the changed files' project, which gets the
+# quickfix list, marks A and B (the person's own B kept and put back on
+# clear), the jumplist laid out with the cursor on change 1, and a note
+# per change; a project with no nvim is refused, with the reason.
+nv=$(nvim --version 2>/dev/null | sed -n 's/^NVIM v\([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
+nv_major=${nv% *} nv_minor=${nv#* }
+if [ -z "$nv" ] || { [ "$nv_major" = 0 ] && [ "$nv_minor" -lt 9 ]; }; then
+  echo "   no nvim 0.9+: the tour server not checked against nvim"
+else
+  nt="$work/tour"
+  mkdir -p "$nt/proj/rtl" "$nt/other" "$nt/cache"
+  printf 'module a;\n  logic x;\n  assign x = 1;\nendmodule\n' > "$nt/proj/rtl/a.sv"
+  printf 'module b;\n  logic y;\n  // end\nendmodule\n' > "$nt/proj/rtl/b.sv"
+  git -C "$nt/proj" init -q
+  nt_nvim() { # DIR SOCKET [EX-COMMAND]
+    (cd "$1" && XDG_CACHE_HOME="$nt/cache" XDG_STATE_HOME="$nt/state" nvim --headless --clean --listen "$2" \
+      -c "set rtp^=$repo/nvim" -c 'lua require("somya.core.tour").setup(); require("somya.core.tour").register(true)' \
+      ${3:+-c "$3"} </dev/null >/dev/null 2>&1 &)
+  }
+  nt_nvim "$nt/other" "$nt/o.sock"
+  nt_nvim "$nt/proj" "$nt/p.sock" "edit $nt/proj/rtl/b.sv | 4 | mark B"
+  i=0
+  while [ "$i" -lt 50 ] && [ "$(ls "$nt/cache/sd-nvim" 2>/dev/null | wc -l)" -lt 2 ]; do sleep 0.1; i=$((i + 1)); done
+  q() { nvim --server "$nt/$1.sock" --remote-expr "$2" 2>/dev/null; }
+  (cd "$nt/proj/rtl" && printf '%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+    '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nvim_tour","arguments":{"title":"drive x","changes":[{"file":"a.sv","text":"assign x = 1;","note":"x is driven"},{"file":"b.sv","text":"logic y","line":9,"note":"new y"}]}}}' \
+    | XDG_CACHE_HOME="$nt/cache" "$mcp" >"$nt/out.json" 2>"$nt/err.log")
+  sleep 0.5
+  st=$(q p 'json_encode([getqflist({"title":1}).title, map(getqflist(), {_,v -> v.lnum . " " . v.text}), getpos("'"'"'A")[1], getpos("'"'"'B")[1], fnamemodify(bufname(), ":t"), line("."), getjumplist()[1] + 1 < len(getjumplist()[0])])')
+  (cd "$nt/proj" && printf '%s\n' '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nvim_tour_clear","arguments":{}}}' \
+    | XDG_CACHE_HOME="$nt/cache" "$mcp" >"$nt/clear.json" 2>>"$nt/err.log")
+  back=$(q p 'json_encode([getpos("'"'"'A")[1], getpos("'"'"'B")[1]])')
+  (cd "$nt" && printf '%s\n' '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nvim_tour","arguments":{"changes":[{"file":"/etc/hosts","line":1,"note":"x"}]}}}' \
+    | XDG_CACHE_HOME="$nt/cache" "$mcp" >"$nt/refused.json" 2>>"$nt/err.log")
+  other=$(q o 'getqflist({"title":1}).title')
+  for s in o p; do nvim --server "$nt/$s.sock" --remote-send '<Esc>:qa!<CR>' >/dev/null 2>&1; done
+  if python3 -I -c '
+import json, sys
+by = {}
+for l in open(sys.argv[1]):
+    m = json.loads(l)
+    by[m["id"]] = m
+assert by[1]["result"]["serverInfo"]["name"] == "sd-nvim" and "nvim_tour" in by[1]["result"]["instructions"]
+assert [t["name"] for t in by[2]["result"]["tools"]] == ["nvim_tour", "nvim_tour_clear"]
+r = by[3]["result"]
+text = r["content"][0]["text"]
+assert not r["isError"] and "2 changes" in text and "rtl/a.sv:3 (mark A)" in text, r
+title, qf, mark_a, mark_b, buf, line, more = json.loads(sys.argv[2])
+assert title == "Agent: drive x", title
+assert qf == ["3 1/2  \x27A x is driven", "2 2/2  \x27B new y"], qf
+assert (mark_a, mark_b) == (3, 2), (mark_a, mark_b)
+assert (buf, line, more) == ("a.sv", 3, True), (buf, line, more)
+assert json.loads(sys.argv[3]) == [0, 4], "marks after clear: " + sys.argv[3]
+c = json.loads(open(sys.argv[4]).read())["result"]
+assert "marks are back" in c["content"][0]["text"], c
+f = json.loads(open(sys.argv[5]).read())["result"]
+assert f["isError"] and "No Neovim is open on this project" in f["content"][0]["text"], f
+assert sys.argv[6] == "", "the other nvim got a list: " + sys.argv[6]
+' "$nt/out.json" "$st" "$back" "$nt/clear.json" "$nt/refused.json" "$other" >"$nt/check.log" 2>&1; then
+    pass "nvim tour: the server picks the project's nvim; quickfix, marks (yours back on clear), jumplist, notes"
+  else
+    fail "nvim tour: the server against nvim"; cat "$nt/check.log" "$nt/err.log" | sed 's/^/      | /'
+  fi
 fi
 
 echo

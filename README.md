@@ -48,7 +48,7 @@ onboarding cheat-card, and there's a full keymap cheatsheet a `<leader>fH` away.
 | `claude/`         | Claude Code status line, themes and sidebar mod → `~/.claude`        |
 | `git/`            | git aliases + [delta](https://github.com/dandavison/delta) pager      |
 | `ghostty/`        | [Ghostty](https://ghostty.org) terminal config (macOS and Linux)      |
-| `ai/skills/`      | portable AI-agent skills (RTL coding/style contracts, code review)    |
+| `ai/`             | AI-agent skills (RTL coding/style, code review) + the nvim tour MCP  |
 | `bin/`            | `getdotfiles`, `ghostty-theme`, `sd-radio`, `watch-ps` (on PATH)      |
 | `installers/`     | tool installers for Linux, macOS (Homebrew), Termux & Windows         |
 | `tests/`          | bash/zsh prompt parity, install smoke test, macOS install check       |
@@ -208,6 +208,26 @@ local schemes = {
   { name = "gold",     bg = "#262214", accent = "#f9e2af" }, -- Yellow
 }
 ```
+
+### An agent's changes, as a tour
+
+Ask Claude Code, Codex or OpenCode to make a change "and show it to me in
+nvim" (or to mark the changes, or put them in the quickfix list), and it
+lists them in your open nvim in the order to read them, each with a
+one-line note:
+
+- `]a` / `[a`: the next / previous change, with `Step 3 of 9  <note>`
+- `<C-i>` / `<C-o>`: the same changes through the jumplist (`<C-o>` from the
+  first goes back to where you were)
+- `'A` `'B` `'C`…: a mark per change, in order (your own marks come back
+  when the tour is cleared; `marks = "local"` for a, b, c in each file)
+- `<leader>il`: the whole tour in Trouble · `<leader>in`: this change's
+  note · `<leader>ic`: clear it
+
+The agent's half is an MCP server in this repo (`ai/nvim-mcp/sd-nvim-mcp`,
+python3, nothing to install); `./install.sh` registers it with each of the
+three that is installed (`ai/nvim-mcp/install`, `--remove` to undo,
+`--no-mcp` to skip). It finds the nvim open on the changed files' project.
 
 ### Per-project tooling
 

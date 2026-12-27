@@ -16,6 +16,17 @@ is installed globally into `~/.claude`.
 The split is deliberate: coding correctness is universal, but naming style
 varies per project, so they are separate skills.
 
+## The change tour in Neovim (`nvim-mcp/`)
+
+`nvim-mcp/sd-nvim-mcp` is an MCP server (stdio, python3, standard library
+only) with two tools: `nvim_tour`, which puts the changes an agent just made
+into your open nvim — quickfix list, jumplist, marks, a numbered note beside
+each — and `nvim_tour_clear`. The nvim half is
+`nvim/lua/somya/core/tour.lua` (`]a` / `[a`, `<leader>il` / `in` / `ic`).
+Unlike the skills it is installed **globally**, once per machine:
+`nvim-mcp/install` (run by `./install.sh`) registers it with Claude Code,
+Codex and OpenCode, whichever are installed; `--remove` takes it out.
+
 ## Install into a project
 
 Run at the project root:
