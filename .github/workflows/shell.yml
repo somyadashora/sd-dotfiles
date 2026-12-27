@@ -94,7 +94,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install zsh, tmux, fzf
-        run: sudo apt-get update -q && sudo apt-get install -y -q zsh tmux fzf
+        run: sudo apt-get update -q && sudo apt-get install -y -q zsh tmux fzf neovim  # neovim: the nvim tour check
       - name: Prompt parity (bash vs zsh, byte for byte)
         run: tests/prompt-parity.sh
       - name: Smoke test
