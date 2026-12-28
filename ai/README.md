@@ -20,8 +20,8 @@ varies per project, so they are separate skills.
 
 `nvim-mcp/sd-nvim-mcp` is an MCP server (stdio, python3, standard library
 only) with two tools: `nvim_tour`, which puts the changes an agent just made
-into your open nvim — quickfix list, jumplist, marks, a numbered note beside
-each — and `nvim_tour_clear`. The nvim half is
+into your open nvim — quickfix list, jumplist, a numbered note beside each
+— and `nvim_tour_clear`. The nvim half is
 `nvim/lua/somya/core/tour.lua` (`]a` / `[a`, `<leader>il` / `in` / `ic`).
 Unlike the skills it is installed **globally**, once per machine:
 `nvim-mcp/install` (run by `./install.sh`) registers it with Claude Code,

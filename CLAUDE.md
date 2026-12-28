@@ -337,7 +337,7 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # claude / codex / opencode (theirs kept, a moved checkout
                                 # re-registered, --remove), and the server over stdio
                                 # against headless nvims (the project's nvim picked;
-                                # quickfix, marks put back on clear, jumplist, notes).
+                                # quickfix, jumplist, notes; an old tour's marks put back).
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -940,22 +940,23 @@ it was written here. Nothing is copied into the repo. Rules:
 
 An agent that has just changed files can lay them out in the person's open
 nvim **in the order to read them, each with a one-line note**: the quickfix
-list `Agent: <title>`, the jumplist, a mark per change and a numbered sign
-plus the note at the end of each line. That is the whole feature; it was
-asked for alone, and the other things an nvim MCP could do (LSP, buffers,
-exec) were left out on purpose. Two halves:
+list `Agent: <title>`, the jumplist and a numbered sign plus the note at
+the end of each line. That is the whole feature; it was asked for alone,
+and the other things an nvim MCP could do (LSP, buffers, exec) were left
+out on purpose. It set marks too (`A`, `B`, … lent and put back on clear)
+until the person found the jumplist enough and asked for them gone. Two halves:
 
 - **`ai/nvim-mcp/sd-nvim-mcp`** — an MCP server (stdio, python3 3.6+,
   standard library only: newline-delimited JSON-RPC, protocolVersion echoed
   when known) with two tools, `nvim_tour` (`changes[{file, text, line,
-  note}]`, `title`, `marks` global / local / none, `open`) and
+  note}]`, `title`, `open`) and
   `nvim_tour_clear`, and `instructions` telling the model when to use them
   (when the person asks to be shown the changes in nvim). It reaches nvim
   with `nvim --server SOCK --remote-expr "luaeval(…)"`, so there is no
   pynvim; JSON goes in as `_A`, single quotes doubled. Our own and not one
   of the existing servers (linw1995/nvim-mcp, bigcodegen/mcp-neovim-server,
-  murphysean/agent-nvim): none sets marks, quickfix and jumplist together
-  with notes in order, and the socket-based ones need one fixed
+  murphysean/agent-nvim): none sets quickfix and jumplist together with
+  notes in order, and the socket-based ones need one fixed
   `NVIM_SOCKET_PATH` per machine.
 - **`nvim/lua/somya/core/tour.lua`** — the nvim half (`setup()` from
   `core/init.lua`): `]a` / `[a` (a count works; the echo is navmsg's `Step 3
@@ -979,17 +980,21 @@ Facts it rests on:
   project is an error naming the ones open. `SD_NVIM_SOCKET` forces one.
 - **Positions survive edits**: each change is an extmark (sign
   `SdTourSign` peach, eol note `SdTourNote`), so later edits move it; every
-  jump, the list and the marks read the extmark's row. A change is found by
+  jump and the list read the extmark's row. A change is found by
   `text` (a plain find; the hit nearest the `line` hint, else the first
   after the previous change in that file), else by `line`, clamped — so the
   model is told to send a line of the new text, since its line numbers go
   stale as it edits.
-- **Marks are the person's, so they are lent, not taken.** Global marks
-  `A`, `B`, … (local `a`, `b`, … per file, 26 at most each; `none`), the
-  ones replaced saved in `stdpath("state")/sd-tour.json`. Clearing puts
-  each back only where the tour's mark is still there or gone (one the
-  person set since is theirs), and works after a restart from that file.
-  `vim.g.sd_tour_marks` picks the default kind.
+- **No marks.** A tour that set them left the person's own `A`, `B`, …
+  in `stdpath("state")/sd-tour.json` until cleared, so `restore_old_marks`
+  puts back what such a file holds once, on `VimEnter` (after shada, where
+  global marks live), in the first nvim to start, and deletes it. Each
+  mark returns only where the tour's is still in the tour's file or gone.
+  A file not open is loaded with `noautocmd` and unloaded again (no
+  filetype, LSP or plugins): a mark past line 1 cannot be set in an
+  unloaded buffer, which has no lines, while one set and then unloaded
+  stays and reaches shada. Remove that once no machine can still have
+  the file.
 - **The jumplist**: `m'` where the person is, then `m'` at each change in
   order, then `<C-o>` back to the first (`normal! {N-1}\15`), so `<C-i>`
   walks the tour forward and `<C-o>` from the first returns to where they

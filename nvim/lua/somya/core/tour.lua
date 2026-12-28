@@ -7,9 +7,6 @@
 --   the jumplist       one entry per change, in order: you land on the first,
 --                      <C-i> / <C-o> walk forward / back, and <C-o> from the
 --                      first goes back to where you were
---   marks              A, B, C… across files (default), or a, b, c… in each
---                      file; the marks they replace are kept and put back by
---                      <leader>ic, even after a restart
 --   the gutter         the change's number, and its note at the end of the
 --                      line; both move with the text as you edit
 --
@@ -28,7 +25,6 @@ local M = {}
 
 local uv = vim.uv or vim.loop
 local NS = vim.api.nvim_create_namespace("sd_tour")
-local LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 -- ── registry ───────────────────────────────────────────────────────────────
 
@@ -78,33 +74,8 @@ end
 
 -- ── state ──────────────────────────────────────────────────────────────────
 
--- M.tour = { id, title, items = { { buf, file, ext, note } }, idx, marks }
+-- M.tour = { id, title, items = { { buf, file, ext, note } }, idx }
 M.tour = nil
-
-local function state_file()
-  return vim.fn.stdpath("state") .. "/sd-tour.json"
-end
-
--- The marks a tour replaced, on disk, so <leader>ic can put them back after
--- a restart too.
-local function read_saved()
-  local f = io.open(state_file(), "r")
-  if not f then
-    return nil
-  end
-  local ok, data = pcall(vim.json.decode, f:read("*a"))
-  f:close()
-  return ok and type(data) == "table" and data or nil
-end
-
-local function write_saved(saved)
-  vim.fn.mkdir(vim.fn.fnamemodify(state_file(), ":h"), "p")
-  local f = io.open(state_file(), "w")
-  if f then
-    f:write(vim.json.encode(saved))
-    f:close()
-  end
-end
 
 local function file_buf(file)
   local buf = vim.fn.bufadd(file)
@@ -128,95 +99,50 @@ local function pos(it)
   return p[1] + 1, (line:find("%S") or 1) - 1
 end
 
--- ── marks ──────────────────────────────────────────────────────────────────
-
-local function mark_at(name, buf)
-  if name:match("%u") then
-    local m = vim.api.nvim_get_mark(name, {})
-    if m[1] == 0 then
-      return false
-    end
-    local file = m[4] ~= "" and vim.fn.fnamemodify(m[4], ":p") or nil
-    return file and { file = file, row = m[1], col = m[2] } or false
+-- Tours used to set marks A, B, C… and keep the person's own in this file
+-- until the tour was cleared. One left by a tour never cleared is put back
+-- once, at start: each global mark returns where the tour's mark is still
+-- in the tour's file, or gone (one set since is theirs). A file not open
+-- is loaded without autocommands (no filetype, LSP or plugins) for the
+-- moment it takes, since a mark past line 1 needs the lines. Remove once
+-- no machine can have the file (2027).
+local function restore_old_marks()
+  local path = vim.fn.stdpath("state") .. "/sd-tour.json"
+  local f = io.open(path, "r")
+  if not f then
+    return
   end
-  local m = vim.api.nvim_buf_get_mark(buf, name)
-  return m[1] ~= 0 and { row = m[1], col = m[2] } or false
-end
-
-local function set_marks(t)
-  -- ours: the file each tour mark went into, to tell it from one you set
-  -- yourself later.
-  local saved = { id = t.id, global = {}, ["local"] = {}, ours = {} }
-  if t.marks == "global" then
-    for i, it in ipairs(t.items) do
-      if i > #LETTERS then
-        break
-      end
-      local name = LETTERS:sub(i, i)
-      saved.global[name] = mark_at(name)
-      local row, col = pos(it)
-      if row then
-        pcall(vim.api.nvim_buf_set_mark, it.buf, name, row, col, {})
-        it.mark = name
-        saved.ours[name] = it.file
-      end
-    end
-  elseif t.marks == "local" then
-    local next_letter = {}
-    for _, it in ipairs(t.items) do
-      local n = (next_letter[it.buf] or 0) + 1
-      if n <= 26 then
-        next_letter[it.buf] = n
-        local name = LETTERS:sub(n, n):lower()
-        saved["local"][it.file] = saved["local"][it.file] or {}
-        saved["local"][it.file][name] = mark_at(name, it.buf)
-        local row, col = pos(it)
-        if row then
-          pcall(vim.api.nvim_buf_set_mark, it.buf, name, row, col, {})
-          it.mark = name
-        end
-      end
-    end
-  end
-  if next(saved.global) or next(saved["local"]) then
-    write_saved(saved)
-  end
-end
-
--- Put back what the tour replaced. A mark you set yourself since then (it no
--- longer points into the tour's file) is left as it is.
-local function restore_marks()
-  local saved = read_saved()
-  if not saved then
+  local ok, saved = pcall(vim.json.decode, f:read("*a"))
+  f:close()
+  pcall(os.remove, path)
+  if not ok or type(saved) ~= "table" or type(saved.global) ~= "table" then
     return
   end
   local ours = type(saved.ours) == "table" and saved.ours or {}
-  for name, old in pairs(saved.global or {}) do
-    local cur = mark_at(name)
-    if cur == false or (cur and cur.file == ours[name]) then
-      if old then
-        local ok, buf = pcall(file_buf, old.file)
-        if ok then
-          pcall(vim.api.nvim_buf_set_mark, buf, name, old.row, old.col, {})
+  for name, old in pairs(saved.global) do
+    if type(name) == "string" and name:match("^%u$") then
+      local cur = vim.api.nvim_get_mark(name, {})
+      local cur_file = cur[1] ~= 0 and cur[4] ~= "" and vim.fn.fnamemodify(cur[4], ":p") or nil
+      if cur[1] == 0 or cur_file == ours[name] then
+        local back = false
+        if type(old) == "table" and type(old.file) == "string" and tonumber(old.row)
+          and vim.fn.filereadable(old.file) == 1 then
+          local buf = vim.fn.bufadd(old.file)
+          local loaded = vim.api.nvim_buf_is_loaded(buf)
+          if not loaded then
+            pcall(vim.cmd, "noautocmd call bufload(" .. buf .. ")")
+          end
+          back = pcall(vim.api.nvim_buf_set_mark, buf, name, tonumber(old.row), tonumber(old.col) or 0, {})
+          if not loaded then
+            pcall(vim.cmd, "noautocmd " .. buf .. "bunload")
+          end
         end
-      else
-        pcall(vim.api.nvim_del_mark, name)
+        if not back then
+          pcall(vim.api.nvim_del_mark, name) -- the tour's, with nothing of theirs to return
+        end
       end
     end
   end
-  for file, marks in pairs(saved["local"] or {}) do
-    if vim.fn.filereadable(file) == 1 then
-      local buf = file_buf(file)
-      for name, old in pairs(marks) do
-        if old then
-          pcall(vim.api.nvim_buf_set_mark, buf, name, old.row, old.col, {})
-        else
-          pcall(vim.api.nvim_buf_del_mark, buf, name)
-        end
-      end
-    end
-  end
-  pcall(os.remove, state_file())
 end
 
 -- ── quickfix ───────────────────────────────────────────────────────────────
@@ -226,9 +152,8 @@ local function qf_items(t)
   for i, it in ipairs(t.items) do
     local row, col = pos(it)
     if row then
-      local tag = it.mark and ("'" .. it.mark .. " ") or ""
       items[#items + 1] = { bufnr = it.buf, lnum = row, col = col + 1,
-        text = ("%d/%d  %s%s"):format(i, #t.items, tag, it.note) }
+        text = ("%d/%d  %s"):format(i, #t.items, it.note) }
     end
   end
   return items
@@ -377,8 +302,7 @@ function M.note()
   end
   local it = t.items[i]
   local r = pos(it) or 0
-  local lines = { ("**Step %d of %d** · `%s:%d`%s"):format(i, #t.items, vim.fn.fnamemodify(it.file, ":~:."), r,
-    it.mark and ("  · mark `" .. it.mark .. "`") or ""), "", it.note }
+  local lines = { ("**Step %d of %d** · `%s:%d`"):format(i, #t.items, vim.fn.fnamemodify(it.file, ":~:."), r), "", it.note }
   vim.lsp.util.open_floating_preview(lines, "markdown", { border = "rounded", focus_id = "sd_tour_note", max_width = 80 })
 end
 
@@ -394,7 +318,6 @@ function M.list()
 end
 
 function M.clear(quiet)
-  restore_marks()
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_valid(buf) then
       vim.api.nvim_buf_clear_namespace(buf, NS, 0, -1)
@@ -403,7 +326,7 @@ function M.clear(quiet)
   local had = M.tour ~= nil
   M.tour = nil
   if not quiet then
-    vim.notify(had and "Agent tour cleared; your marks are back" or "No agent tour", vim.log.levels.INFO)
+    vim.notify(had and "Agent tour cleared" or "No agent tour", vim.log.levels.INFO)
   end
 end
 
@@ -451,12 +374,8 @@ local function make_tour(args)
     return nil, "no changes given"
   end
   M.clear(true)
-  local marks = type(args.marks) == "string" and args.marks or vim.g.sd_tour_marks or "global"
-  if marks ~= "global" and marks ~= "local" and marks ~= "none" then
-    marks = "global"
-  end
   local title = type(args.title) == "string" and args.title ~= "" and args.title or "changes"
-  local t = { id = tostring(now_ms()), title = title, items = {}, idx = 0, marks = marks }
+  local t = { id = tostring(now_ms()), title = title, items = {}, idx = 0 }
   local problems, last = {}, {}
   for i, c in ipairs(changes) do
     local file = type(c.file) == "string" and c.file or ""
@@ -487,13 +406,12 @@ local function make_tour(args)
     return nil, table.concat(problems, "; ")
   end
   M.tour = t
-  set_marks(t)
   set_qf(t)
   return t, problems
 end
 
 -- Called through --remote-expr with a JSON string; answers a JSON string.
---   {op = "tour", title, changes = {{file, line?, text?, note}}, marks?, open?}
+--   {op = "tour", title, changes = {{file, line?, text?, note}}, open?}
 --   {op = "clear"}
 function M.rpc(json)
   local ok, args = pcall(vim.json.decode, json or "")
@@ -517,7 +435,7 @@ function M.rpc(json)
   end
   local out = {}
   for i, it in ipairs(t.items) do
-    out[i] = { file = it.file, line = (pos(it)), mark = it.mark }
+    out[i] = { file = it.file, line = (pos(it)) }
   end
   -- Out of the RPC call. Only from normal mode: in the middle of typing, or
   -- in a terminal, nothing moves; ]a starts the tour.
@@ -531,7 +449,7 @@ function M.rpc(json)
       vim.notify(("Agent tour ready: %d changes. ]a to start, <leader>il for the list"):format(#t.items), vim.log.levels.INFO)
     end)
   end
-  return vim.json.encode({ changes = out, problems = problems, marks = t.marks, moved = moved, cwd = vim.fn.getcwd(-1, -1) })
+  return vim.json.encode({ changes = out, problems = problems, moved = moved, cwd = vim.fn.getcwd(-1, -1) })
 end
 
 -- ── setup ──────────────────────────────────────────────────────────────────
@@ -544,6 +462,12 @@ end
 function M.setup()
   colors()
   local g = vim.api.nvim_create_augroup("SdTour", { clear = true })
+  -- After the shada file is read, which is where global marks come from.
+  if vim.v.vim_did_enter == 1 then
+    vim.schedule(restore_old_marks)
+  else
+    vim.api.nvim_create_autocmd("VimEnter", { group = g, once = true, callback = restore_old_marks })
+  end
   vim.api.nvim_create_autocmd("ColorScheme", { group = g, callback = colors })
   vim.api.nvim_create_autocmd("UIEnter", { group = g, callback = function() M.register(true) end })
   vim.api.nvim_create_autocmd({ "FocusGained", "DirChanged", "BufEnter" }, { group = g, callback = function(ev)
@@ -558,7 +482,7 @@ function M.setup()
   map("n", "[a", function() M.next(-1) end, { desc = "Agent tour: previous change" })
   map("n", "<leader>il", M.list, { desc = "Agent tour: list (Trouble)" })
   map("n", "<leader>in", M.note, { desc = "Agent tour: this change's note" })
-  map("n", "<leader>ic", function() M.clear() end, { desc = "Agent tour: clear (marks put back)" })
+  map("n", "<leader>ic", function() M.clear() end, { desc = "Agent tour: clear" })
   vim.api.nvim_create_user_command("AgentTour", M.list, { desc = "The agent's change tour in Trouble" })
   vim.api.nvim_create_user_command("AgentTourClear", function() M.clear() end, { desc = "Clear the agent's change tour" })
 end

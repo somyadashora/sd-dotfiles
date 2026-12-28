@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # sd-nvim-mcp: an MCP server (stdio) that lets a coding agent — Claude Code,
 # Codex, OpenCode — show the changes it just made in your Neovim, as a tour:
-# a quickfix list (Trouble), jumplist entries, marks, and a numbered note
-# beside each change. The nvim half is nvim/lua/somya/core/tour.lua; keys
+# a quickfix list (Trouble), jumplist entries and a numbered note beside
+# each change. The nvim half is nvim/lua/somya/core/tour.lua; keys
 # there: ]a / [a step, <leader>il list, <leader>in note, <leader>ic clear.
 #
 # Which nvim: every nvim started with this config (and a UI) lists itself in
@@ -26,8 +26,8 @@ PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 INSTRUCTIONS = """\
 sd-nvim shows changes you have made in the user's Neovim as a tour they \
 read step by step. When the user asks to see, mark, review or read your \
-changes in nvim / vim, or to put them in marks, the quickfix list, the \
-jumplist or Trouble: first make the edits with your normal tools, then call \
+changes in nvim / vim, or to put them in the quickfix list, the jumplist \
+or Trouble: first make the edits with your normal tools, then call \
 nvim_tour ONCE with every change, in the order that explains the change best \
 (not file order), one entry per logical change (not per line), each with a \
 `text` line copied from the file as it is now and a one-line `note` saying \
@@ -40,9 +40,9 @@ TOOLS = [
         "title": "Show changes in Neovim",
         "description": (
             "Show the changes you just made in the user's Neovim as a guided tour: a quickfix list "
-            "(shown in Trouble), jumplist entries, marks, and a numbered note at the end of each "
-            "changed line. Use after making edits, when the user asks to see, mark, review or read "
-            "them in nvim/vim, or asks for marks, the quickfix list, the jumplist or Trouble. Call "
+            "(shown in Trouble), jumplist entries and a numbered note at the end of each changed "
+            "line. Use after making edits, when the user asks to see, mark, review or read them in "
+            "nvim/vim, or asks for the quickfix list, the jumplist or Trouble. Call "
             "once with every change, in reading order (the order that explains the change, not file "
             "order), one entry per logical change. A new tour replaces the previous one."
         ),
@@ -70,13 +70,6 @@ TOOLS = [
                         "required": ["file", "note"],
                     },
                 },
-                "marks": {
-                    "type": "string",
-                    "enum": ["global", "local", "none"],
-                    "description": "Leave out unless the user asked: their nvim's default applies. global: A, B, C... "
-                    "across files (the user's own marks come back when the tour is cleared); local: a, b, c... in "
-                    "each file; none.",
-                },
                 "open": {
                     "type": "boolean",
                     "description": "Jump to the first change (default true). nvim only moves when the user is not typing.",
@@ -88,7 +81,7 @@ TOOLS = [
     {
         "name": "nvim_tour_clear",
         "title": "Clear the Neovim change tour",
-        "description": "Remove the tour from the user's Neovim (notes, numbers, the marks put back). Only when the user asks.",
+        "description": "Remove the tour from the user's Neovim (the numbers and notes beside the changes). Only when the user asks.",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -252,8 +245,6 @@ def tour(args):
     request = {"op": "tour", "changes": clean}
     if isinstance(args.get("title"), str):
         request["title"] = args["title"]
-    if args.get("marks") in ("global", "local", "none"):
-        request["marks"] = args["marks"]
     if args.get("open") is False:
         request["open"] = False
     target = pick([c["file"] for c in clean if isinstance(c.get("file"), str)])
@@ -263,8 +254,7 @@ def tour(args):
     lines = ["Tour '%s' is in the user's nvim (%s): %d change%s." % (
         request.get("title", "changes"), short(cwd, None), len(got), "" if len(got) == 1 else "s")]
     for i, c in enumerate(got, 1):
-        mark = " (mark %s)" % c["mark"] if c.get("mark") else ""
-        lines.append("  %d. %s:%s%s" % (i, short(c.get("file", "?"), cwd), c.get("line", "?"), mark))
+        lines.append("  %d. %s:%s" % (i, short(c.get("file", "?"), cwd), c.get("line", "?")))
     problems = a.get("problems") or []
     if problems:
         lines.append("Left out: " + "; ".join(problems))
@@ -278,7 +268,7 @@ def tour(args):
 def clear(_args):
     target = pick([])
     a = call(target, {"op": "clear"})
-    return "Tour cleared; the user's marks are back." if a.get("cleared") else "There was no tour to clear."
+    return "Tour cleared." if a.get("cleared") else "There was no tour to clear."
 
 
 HANDLERS = {"nvim_tour": tour, "nvim_tour_clear": clear}

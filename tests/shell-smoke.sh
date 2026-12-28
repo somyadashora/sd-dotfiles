@@ -45,8 +45,8 @@
 #      stand-in claude / codex / opencode (OpenCode's own server kept), a
 #      moved checkout is registered again, --remove takes it out; the server
 #      over stdio against headless nvims picks the project's one and gives it
-#      the quickfix list, marks (the person's own put back), the jumplist
-#      and the notes (when nvim 0.9+ is installed)
+#      the quickfix list, the jumplist and the notes, and no marks (an
+#      older tour's state file put back once) (when nvim 0.9+ is installed)
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -1382,9 +1382,12 @@ fi
 
 # The server, over stdio, against headless nvims with the repo's tour.lua:
 # it picks the one open on the changed files' project, which gets the
-# quickfix list, marks A and B (the person's own B kept and put back on
-# clear), the jumplist laid out with the cursor on change 1, and a note
-# per change; a project with no nvim is refused, with the reason.
+# quickfix list, the jumplist laid out with the cursor on change 1 and a
+# note per change, and no marks (the person's A / B / C as they were); a
+# project with no nvim is refused, with the reason. Before that, the state
+# file an older tour left (it set marks and kept the person's) is used up
+# once at start: B put back, the tour's A taken away, C (set since, in
+# another file) kept.
 nv=$(nvim --version 2>/dev/null | sed -n 's/^NVIM v\([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
 nv_major=${nv% *} nv_minor=${nv#* }
 if [ -z "$nv" ] || { [ "$nv_major" = 0 ] && [ "$nv_minor" -lt 9 ]; }; then
@@ -1395,13 +1398,16 @@ else
   printf 'module a;\n  logic x;\n  assign x = 1;\nendmodule\n' > "$nt/proj/rtl/a.sv"
   printf 'module b;\n  logic y;\n  // end\nendmodule\n' > "$nt/proj/rtl/b.sv"
   git -C "$nt/proj" init -q
+  mkdir -p "$nt/state/proj/nvim"
+  printf '{"id":"1","global":{"A":false,"B":{"file":"%s","row":4,"col":0},"C":{"file":"%s","row":1,"col":0}},"local":{},"ours":{"A":"%s","B":"%s","C":"%s"}}\n' \
+    "$nt/proj/rtl/b.sv" "$nt/proj/rtl/b.sv" "$nt/proj/rtl/a.sv" "$nt/proj/rtl/a.sv" "$nt/proj/rtl/a.sv" > "$nt/state/proj/nvim/sd-tour.json"
   nt_nvim() { # DIR SOCKET [EX-COMMAND]
-    (cd "$1" && XDG_CACHE_HOME="$nt/cache" XDG_STATE_HOME="$nt/state" nvim --headless --clean --listen "$2" \
+    (cd "$1" && XDG_CACHE_HOME="$nt/cache" XDG_STATE_HOME="$nt/state/${1##*/}" nvim --headless --clean --listen "$2" \
       -c "set rtp^=$repo/nvim" -c 'lua require("somya.core.tour").setup(); require("somya.core.tour").register(true)' \
       ${3:+-c "$3"} </dev/null >/dev/null 2>&1 &)
   }
   nt_nvim "$nt/other" "$nt/o.sock"
-  nt_nvim "$nt/proj" "$nt/p.sock" "edit $nt/proj/rtl/b.sv | 4 | mark B"
+  nt_nvim "$nt/proj" "$nt/p.sock" "edit $nt/proj/rtl/a.sv | 2 | mark A | edit $nt/proj/rtl/b.sv | 3 | mark C | 4"
   i=0
   while [ "$i" -lt 50 ] && [ "$(ls "$nt/cache/sd-nvim" 2>/dev/null | wc -l)" -lt 2 ]; do sleep 0.1; i=$((i + 1)); done
   q() { nvim --server "$nt/$1.sock" --remote-expr "$2" 2>/dev/null; }
@@ -1412,10 +1418,11 @@ else
     '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nvim_tour","arguments":{"title":"drive x","changes":[{"file":"a.sv","text":"assign x = 1;","note":"x is driven"},{"file":"b.sv","text":"logic y","line":9,"note":"new y"}]}}}' \
     | XDG_CACHE_HOME="$nt/cache" "$mcp" >"$nt/out.json" 2>"$nt/err.log")
   sleep 0.5
-  st=$(q p 'json_encode([getqflist({"title":1}).title, map(getqflist(), {_,v -> v.lnum . " " . v.text}), getpos("'"'"'A")[1], getpos("'"'"'B")[1], fnamemodify(bufname(), ":t"), line("."), getjumplist()[1] + 1 < len(getjumplist()[0])])')
+  st=$(q p 'json_encode([getqflist({"title":1}).title, map(getqflist(), {_,v -> v.lnum . " " . v.text}), getpos("'"'"'A")[1], getpos("'"'"'B")[1], getpos("'"'"'C")[1], fnamemodify(bufname(), ":t"), line("."), getjumplist()[1] + 1 < len(getjumplist()[0])])')
   (cd "$nt/proj" && printf '%s\n' '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nvim_tour_clear","arguments":{}}}' \
     | XDG_CACHE_HOME="$nt/cache" "$mcp" >"$nt/clear.json" 2>>"$nt/err.log")
-  back=$(q p 'json_encode([getpos("'"'"'A")[1], getpos("'"'"'B")[1]])')
+  back=$(q p 'json_encode([getpos("'"'"'A")[1], getpos("'"'"'B")[1], getpos("'"'"'C")[1]])')
+  [ -e "$nt/state/proj/nvim/sd-tour.json" ] && back="state file left: $back"
   (cd "$nt" && printf '%s\n' '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nvim_tour","arguments":{"changes":[{"file":"/etc/hosts","line":1,"note":"x"}]}}}' \
     | XDG_CACHE_HOME="$nt/cache" "$mcp" >"$nt/refused.json" 2>>"$nt/err.log")
   other=$(q o 'getqflist({"title":1}).title')
@@ -1430,20 +1437,20 @@ assert by[1]["result"]["serverInfo"]["name"] == "sd-nvim" and "nvim_tour" in by[
 assert [t["name"] for t in by[2]["result"]["tools"]] == ["nvim_tour", "nvim_tour_clear"]
 r = by[3]["result"]
 text = r["content"][0]["text"]
-assert not r["isError"] and "2 changes" in text and "rtl/a.sv:3 (mark A)" in text, r
-title, qf, mark_a, mark_b, buf, line, more = json.loads(sys.argv[2])
+assert not r["isError"] and "2 changes" in text and "1. rtl/a.sv:3\n" in text and "mark" not in text, r
+title, qf, mark_a, mark_b, mark_c, buf, line, more = json.loads(sys.argv[2])
 assert title == "Agent: drive x", title
-assert qf == ["3 1/2  \x27A x is driven", "2 2/2  \x27B new y"], qf
-assert (mark_a, mark_b) == (3, 2), (mark_a, mark_b)
+assert qf == ["3 1/2  x is driven", "2 2/2  new y"], qf
+assert (mark_a, mark_b, mark_c) == (0, 4, 3), "marks during the tour: %r" % ((mark_a, mark_b, mark_c),)
 assert (buf, line, more) == ("a.sv", 3, True), (buf, line, more)
-assert json.loads(sys.argv[3]) == [0, 4], "marks after clear: " + sys.argv[3]
+assert sys.argv[3][:1] == "[" and json.loads(sys.argv[3]) == [0, 4, 3], "marks after clear: " + sys.argv[3]
 c = json.loads(open(sys.argv[4]).read())["result"]
-assert "marks are back" in c["content"][0]["text"], c
+assert c["content"][0]["text"] == "Tour cleared.", c
 f = json.loads(open(sys.argv[5]).read())["result"]
 assert f["isError"] and "No Neovim is open on this project" in f["content"][0]["text"], f
 assert sys.argv[6] == "", "the other nvim got a list: " + sys.argv[6]
 ' "$nt/out.json" "$st" "$back" "$nt/clear.json" "$nt/refused.json" "$other" >"$nt/check.log" 2>&1; then
-    pass "nvim tour: the server picks the project's nvim; quickfix, marks (yours back on clear), jumplist, notes"
+    pass "nvim tour: the server picks the project's nvim; quickfix, jumplist, notes, no marks (an old tour's put back)"
   else
     fail "nvim tour: the server against nvim"; cat "$nt/check.log" "$nt/err.log" | sed 's/^/      | /'
   fi

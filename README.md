@@ -212,15 +212,13 @@ local schemes = {
 ### An agent's changes, as a tour
 
 Ask Claude Code, Codex or OpenCode to make a change "and show it to me in
-nvim" (or to mark the changes, or put them in the quickfix list), and it
+nvim" (or to put them in the quickfix list), and it
 lists them in your open nvim in the order to read them, each with a
 one-line note:
 
 - `]a` / `[a`: the next / previous change, with `Step 3 of 9  <note>`
 - `<C-i>` / `<C-o>`: the same changes through the jumplist (`<C-o>` from the
   first goes back to where you were)
-- `'A` `'B` `'C`…: a mark per change, in order (your own marks come back
-  when the tour is cleared; `marks = "local"` for a, b, c in each file)
 - `<leader>il`: the whole tour in Trouble · `<leader>in`: this change's
   note · `<leader>ic`: clear it
 
