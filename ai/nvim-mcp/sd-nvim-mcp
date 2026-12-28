@@ -21,6 +21,9 @@ import sys
 
 NAME = "sd-nvim"
 VERSION = "1.0.0"
+# The tour.lua this server goes with (its M.version). An nvim answering with
+# less was started before the dotfiles were pulled and runs the older code.
+TOUR_VERSION = 2
 PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 
 INSTRUCTIONS = """\
@@ -260,6 +263,10 @@ def tour(args):
         lines.append("Left out: " + "; ".join(problems))
     if not a.get("moved"):
         lines.append("nvim was busy (typing, or in a terminal), so it did not jump; the tour starts with ]a.")
+    have = a.get("version")
+    if not isinstance(have, int) or have < TOUR_VERSION:
+        lines.append("That nvim was started before the dotfiles were last pulled and runs older tour code: "
+                     "tell the user to restart nvim (then send the tour again) to get the current behaviour.")
     lines.append("The user reads it with ]a / [a (next / previous, with the note), <leader>il (the list in "
                  "Trouble), <leader>in (this change's note) and <leader>ic (clear).")
     return "\n".join(lines)

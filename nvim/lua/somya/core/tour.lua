@@ -24,6 +24,11 @@
 -- sidebar) has no UI and is not listed.
 local M = {}
 
+-- What sd-nvim-mcp checks: a tour answered by a lower number (or none) came
+-- from an nvim started before the dotfiles were pulled, which keeps running
+-- the code it loaded. 2: <leader>il in step order.
+M.version = 2
+
 local uv = vim.uv or vim.loop
 local NS = vim.api.nvim_create_namespace("sd_tour")
 
@@ -314,10 +319,26 @@ function M.list()
   end
   set_qf(t)
   -- agent_tour (plugins/trouble.lua): the quickfix list in step order, not
-  -- grouped by file as Trouble's own qflist mode has it.
-  if not pcall(vim.cmd, "Trouble agent_tour open") then
-    vim.cmd("copen")
+  -- grouped by file as Trouble's own qflist mode (and `quickfix`, the same
+  -- mode under a second name: <leader>xq) has it. Those show the CURRENT
+  -- quickfix list, which is now the tour, so one left open is this tour
+  -- grouped by file beside the step list: close it.
+  local ok, trouble = pcall(require, "trouble")
+  if ok then
+    for _, mode in ipairs({ "qflist", "quickfix" }) do
+      for _ = 1, 10 do
+        if not trouble.close(mode) then
+          break
+        end
+      end
+    end
+    if vim.tbl_contains(require("trouble.config").modes(), "agent_tour") then
+      trouble.open("agent_tour")
+      return
+    end
+    vim.notify("Trouble has no agent_tour mode (plugins/trouble.lua): the tour is in quickfix", vim.log.levels.WARN)
   end
+  vim.cmd("copen")
 end
 
 function M.clear(quiet)
@@ -452,7 +473,7 @@ function M.rpc(json)
       vim.notify(("Agent tour ready: %d changes. ]a to start, <leader>il for the list"):format(#t.items), vim.log.levels.INFO)
     end)
   end
-  return vim.json.encode({ changes = out, problems = problems, moved = moved, cwd = vim.fn.getcwd(-1, -1) })
+  return vim.json.encode({ changes = out, problems = problems, moved = moved, cwd = vim.fn.getcwd(-1, -1), version = M.version })
 end
 
 -- ── setup ──────────────────────────────────────────────────────────────────

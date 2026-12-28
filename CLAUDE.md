@@ -338,7 +338,8 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # re-registered, --remove), and the server over stdio
                                 # against headless nvims (the project's nvim picked;
                                 # quickfix, and Trouble's agent_tour mode keeping its step
-                                # order; jumplist, notes; an old tour's marks put back).
+                                # order; jumplist, notes; an old tour's marks put back; an
+                                # nvim running older tour code named).
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -966,7 +967,9 @@ until the person found the jumplist enough and asked for them gone. Two halves:
   source as one flat list sorted by the `N/M` the rows start with, the
   step in `SdTourSign` and the file on the row, since Trouble's own qflist
   mode groups by file and sorts by position (`groups = false`, as an
-  empty `{}` may merge into the inherited list instead of replacing it),
+  empty `{}` may merge into the inherited list instead of replacing it);
+  it first closes any open `qflist` / `quickfix` view (`<leader>xq`),
+  which shows the current quickfix list, i.e. this tour grouped by file,
   `<leader>in` the note in a float, `<leader>ic` / `:AgentTourClear` clear,
   `:AgentTour` restart; which-key group `<leader>i`, cheatsheet AGENT TOUR.
   `]a` / `[a` take nvim 0.11's own (the argument list), as `]t` / `[t` took
@@ -1011,7 +1014,11 @@ Facts it rests on:
   place (`"r"`, matched by `context.sd_tour`).
 - nvim 0.9 is the floor (`vim.uv or vim.loop`); the container's 0.9.5 runs
   the tests. An nvim whose config predates the tour gets "pull the dotfiles
-  and restart nvim" from the server, not a Lua error.
+  and restart nvim" from the server, not a Lua error. An nvim started
+  before a pull keeps running the tour code it loaded, so `tour.lua` sends
+  its `M.version` and the server, from the pulled checkout, adds "tell the
+  user to restart nvim" when that is below its `TOUR_VERSION`: **bump
+  both together** when a change to tour.lua should be seen.
 
 **Registration** (`ai/nvim-mcp/install`, POSIX sh + python3 for JSON; run
 by `install.sh` under "Coding agents", `--no-mcp` skips it; `--remove`

@@ -1409,7 +1409,8 @@ else
   nt_nvim "$nt/other" "$nt/o.sock"
   nt_nvim "$nt/proj" "$nt/p.sock" "edit $nt/proj/rtl/a.sv | 2 | mark A | edit $nt/proj/rtl/b.sv | 3 | mark C | 4"
   i=0
-  while [ "$i" -lt 50 ] && [ "$(ls "$nt/cache/sd-nvim" 2>/dev/null | wc -l)" -lt 2 ]; do sleep 0.1; i=$((i + 1)); done
+  # Up to 10 s: on a loaded machine one nvim once took over 5.
+  while [ "$i" -lt 100 ] && [ "$(ls "$nt/cache/sd-nvim" 2>/dev/null | wc -l)" -lt 2 ]; do sleep 0.1; i=$((i + 1)); done
   q() { nvim --server "$nt/$1.sock" --remote-expr "$2" 2>/dev/null; }
   (cd "$nt/proj/rtl" && printf '%s\n' \
     '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}' \
@@ -1426,6 +1427,11 @@ else
     | XDG_CACHE_HOME="$nt/cache" "$mcp" >"$nt/clear.json" 2>>"$nt/err.log")
   back=$(q p 'json_encode([getpos("'"'"'A")[1], getpos("'"'"'B")[1], getpos("'"'"'C")[1]])')
   [ -e "$nt/state/proj/nvim/sd-tour.json" ] && back="state file left: $back"
+  # An nvim running older tour code (started before a pull) answers with a
+  # lower version: the agent is told to have the user restart it.
+  q p 'execute("lua require(\"somya.core.tour\").version = 1")' >/dev/null
+  (cd "$nt/proj" && printf '%s\n' '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nvim_tour","arguments":{"open":false,"changes":[{"file":"rtl/a.sv","line":1,"note":"x"}]}}}' \
+    | XDG_CACHE_HOME="$nt/cache" "$mcp" >"$nt/stale.json" 2>>"$nt/err.log")
   (cd "$nt" && printf '%s\n' '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nvim_tour","arguments":{"changes":[{"file":"/etc/hosts","line":1,"note":"x"}]}}}' \
     | XDG_CACHE_HOME="$nt/cache" "$mcp" >"$nt/refused.json" 2>>"$nt/err.log")
   other=$(q o 'getqflist({"title":1}).title')
@@ -1441,6 +1447,9 @@ assert [t["name"] for t in by[2]["result"]["tools"]] == ["nvim_tour", "nvim_tour
 r = by[3]["result"]
 text = r["content"][0]["text"]
 assert not r["isError"] and "2 changes" in text and "1. rtl/a.sv:3\n" in text and "mark" not in text, r
+assert "restart" not in text, "a current nvim was called outdated: " + text
+o = json.loads(open(sys.argv[8]).read())["result"]
+assert not o["isError"] and "tell the user to restart nvim" in o["content"][0]["text"], o
 title, qf, mark_a, mark_b, mark_c, buf, line, more = json.loads(sys.argv[2])
 assert title == "Agent: drive x", title
 assert qf == ["3 1/2  x is driven", "2 2/2  new y"], qf
@@ -1453,8 +1462,8 @@ f = json.loads(open(sys.argv[5]).read())["result"]
 assert f["isError"] and "No Neovim is open on this project" in f["content"][0]["text"], f
 assert sys.argv[6] == "", "the other nvim got a list: " + sys.argv[6]
 assert sys.argv[7] == "false;1|1/2|x is driven;2|2/2|new y", "the agent_tour Trouble mode: " + sys.argv[7]
-' "$nt/out.json" "$st" "$back" "$nt/clear.json" "$nt/refused.json" "$other" "$steps" >"$nt/check.log" 2>&1; then
-    pass "nvim tour: the server picks the project's nvim; quickfix (in step order in Trouble), jumplist, notes, no marks (an old tour's put back)"
+' "$nt/out.json" "$st" "$back" "$nt/clear.json" "$nt/refused.json" "$other" "$steps" "$nt/stale.json" >"$nt/check.log" 2>&1; then
+    pass "nvim tour: the server picks the project's nvim; quickfix (in step order in Trouble), jumplist, notes, no marks (an old tour's put back); an outdated nvim named"
   else
     fail "nvim tour: the server against nvim"; cat "$nt/check.log" "$nt/err.log" | sed 's/^/      | /'
   fi
