@@ -337,7 +337,8 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # claude / codex / opencode (theirs kept, a moved checkout
                                 # re-registered, --remove), and the server over stdio
                                 # against headless nvims (the project's nvim picked;
-                                # quickfix, jumplist, notes; an old tour's marks put back).
+                                # quickfix, and Trouble's agent_tour mode keeping its step
+                                # order; jumplist, notes; an old tour's marks put back).
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -961,6 +962,11 @@ until the person found the jumplist enough and asked for them gone. Two halves:
 - **`nvim/lua/somya/core/tour.lua`** — the nvim half (`setup()` from
   `core/init.lua`): `]a` / `[a` (a count works; the echo is navmsg's `Step 3
   of 9  <note>`), `<leader>il` the list in Trouble (else `copen`),
+  through the `agent_tour` mode in `plugins/trouble.lua`: the qflist
+  source as one flat list sorted by the `N/M` the rows start with, the
+  step in `SdTourSign` and the file on the row, since Trouble's own qflist
+  mode groups by file and sorts by position (`groups = false`, as an
+  empty `{}` may merge into the inherited list instead of replacing it),
   `<leader>in` the note in a float, `<leader>ic` / `:AgentTourClear` clear,
   `:AgentTour` restart; which-key group `<leader>i`, cheatsheet AGENT TOUR.
   `]a` / `[a` take nvim 0.11's own (the argument list), as `]t` / `[t` took

@@ -163,7 +163,7 @@ local sections = {
     entries = {
       { "]a  /  [a",         "next / prev change, with its note (a count works)" },
       { "<C-i>  /  <C-o>",   "the same changes through the jumplist" },
-      { "<leader>il",        "the whole tour in Trouble (quickfix)" },
+      { "<leader>il",        "the whole tour in Trouble, in step order" },
       { "<leader>in",        "this change's note in a popup" },
       { "<leader>ic",        "clear the tour: numbers and notes" },
     },

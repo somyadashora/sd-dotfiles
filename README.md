@@ -219,8 +219,9 @@ one-line note:
 - `]a` / `[a`: the next / previous change, with `Step 3 of 9  <note>`
 - `<C-i>` / `<C-o>`: the same changes through the jumplist (`<C-o>` from the
   first goes back to where you were)
-- `<leader>il`: the whole tour in Trouble · `<leader>in`: this change's
-  note · `<leader>ic`: clear it
+- `<leader>il`: the whole tour in Trouble, in step order (1/20, 2/20, …,
+  not grouped by file) · `<leader>in`: this change's note ·
+  `<leader>ic`: clear it
 
 The agent's half is an MCP server in this repo (`ai/nvim-mcp/sd-nvim-mcp`,
 python3, nothing to install); `./install.sh` registers it with each of the

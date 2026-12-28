@@ -1419,6 +1419,9 @@ else
     | XDG_CACHE_HOME="$nt/cache" "$mcp" >"$nt/out.json" 2>"$nt/err.log")
   sleep 0.5
   st=$(q p 'json_encode([getqflist({"title":1}).title, map(getqflist(), {_,v -> v.lnum . " " . v.text}), getpos("'"'"'A")[1], getpos("'"'"'B")[1], getpos("'"'"'C")[1], fnamemodify(bufname(), ":t"), line("."), getjumplist()[1] + 1 < len(getjumplist()[0])])')
+  # <leader>il's Trouble mode (plugins/trouble.lua) on the rows the tour wrote:
+  # sort key, step and note for each, and no file groups.
+  steps=$(q p 'luaeval('"'"'(function(m) local o = {tostring(m.groups)} for _, it in ipairs(vim.fn.getqflist()) do local c = {item = {text = it.text}} o[#o + 1] = m.sort[1]({text = it.text}) .. "|" .. m.formatters.sd_step(c).text .. "|" .. m.formatters.sd_note(c).text end return table.concat(o, ";") end)(dofile(_A).opts.modes.agent_tour)'"'"', "'"$repo"'/nvim/lua/somya/plugins/trouble.lua")')
   (cd "$nt/proj" && printf '%s\n' '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nvim_tour_clear","arguments":{}}}' \
     | XDG_CACHE_HOME="$nt/cache" "$mcp" >"$nt/clear.json" 2>>"$nt/err.log")
   back=$(q p 'json_encode([getpos("'"'"'A")[1], getpos("'"'"'B")[1], getpos("'"'"'C")[1]])')
@@ -1449,8 +1452,9 @@ assert c["content"][0]["text"] == "Tour cleared.", c
 f = json.loads(open(sys.argv[5]).read())["result"]
 assert f["isError"] and "No Neovim is open on this project" in f["content"][0]["text"], f
 assert sys.argv[6] == "", "the other nvim got a list: " + sys.argv[6]
-' "$nt/out.json" "$st" "$back" "$nt/clear.json" "$nt/refused.json" "$other" >"$nt/check.log" 2>&1; then
-    pass "nvim tour: the server picks the project's nvim; quickfix, jumplist, notes, no marks (an old tour's put back)"
+assert sys.argv[7] == "false;1|1/2|x is driven;2|2/2|new y", "the agent_tour Trouble mode: " + sys.argv[7]
+' "$nt/out.json" "$st" "$back" "$nt/clear.json" "$nt/refused.json" "$other" "$steps" >"$nt/check.log" 2>&1; then
+    pass "nvim tour: the server picks the project's nvim; quickfix (in step order in Trouble), jumplist, notes, no marks (an old tour's put back)"
   else
     fail "nvim tour: the server against nvim"; cat "$nt/check.log" "$nt/err.log" | sed 's/^/      | /'
   fi

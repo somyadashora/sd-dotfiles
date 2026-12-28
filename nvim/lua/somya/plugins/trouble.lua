@@ -105,6 +105,35 @@ return {
           end, items)
         end,
       },
+      -- The agent's change tour (core/tour.lua; <leader>il, :AgentTour): its
+      -- quickfix list as ONE flat list in step order, 1/20, 2/20, … The stock
+      -- qflist mode groups rows under each file and sorts by file and
+      -- position, which read a tour file by file. `groups = false`, not {}:
+      -- modes merge with tbl_deep_extend, where an empty table can merge into
+      -- the inherited list instead of replacing it. The step is the "N/M"
+      -- that starts each row's text (tour.lua writes it), so the sort is by
+      -- that number, and the file goes on the row since no heading names it.
+      agent_tour = {
+        mode = "qflist",
+        desc = "Agent change tour, in step order",
+        groups = false,
+        sort = {
+          function(item)
+            return tonumber(tostring(item.text or ""):match("^(%d+)/%d+")) or math.huge
+          end,
+        },
+        format = "{sd_step} {sd_note} {file_icon}{filename} {pos}",
+        formatters = {
+          sd_step = function(ctx)
+            local step = tostring(ctx.item.text or ""):match("^%d+/%d+")
+            return step and { text = step, hl = "SdTourSign" }
+          end,
+          sd_note = function(ctx)
+            local note = tostring(ctx.item.text or ""):gsub("^%d+/%d+", ""):gsub("%s+", " ")
+            return { text = vim.trim(note), hl = "TroubleText" }
+          end,
+        },
+      },
     },
   },
   keys = {

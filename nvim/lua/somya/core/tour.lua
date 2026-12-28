@@ -3,7 +3,8 @@
 -- with a one-line note. This nvim then holds them as
 --
 --   a quickfix list    "Agent: <title>", the note on each line; <leader>il
---                      shows it in Trouble
+--                      shows it in Trouble in step order (its agent_tour
+--                      mode, plugins/trouble.lua), not grouped by file
 --   the jumplist       one entry per change, in order: you land on the first,
 --                      <C-i> / <C-o> walk forward / back, and <C-o> from the
 --                      first goes back to where you were
@@ -312,7 +313,9 @@ function M.list()
     return M.go(1)
   end
   set_qf(t)
-  if not pcall(vim.cmd, "Trouble qflist open") then
+  -- agent_tour (plugins/trouble.lua): the quickfix list in step order, not
+  -- grouped by file as Trouble's own qflist mode has it.
+  if not pcall(vim.cmd, "Trouble agent_tour open") then
     vim.cmd("copen")
   end
 end
