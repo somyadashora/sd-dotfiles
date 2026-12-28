@@ -47,6 +47,11 @@
 #      over stdio against headless nvims picks the project's one and gives it
 #      the quickfix list, the jumplist and the notes, and no marks (an
 #      older tour's state file put back once) (when nvim 0.9+ is installed)
+#  13. the server's tree-sitter tools in an nvim of their own: nvim_outline
+#      of a Lua file (through a stand-in aerial query) and of a folder,
+#      nvim_ts_query with a match and with an invalid node type (similar
+#      names offered), nvim_ts_tree; SystemVerilog's own outline query too
+#      when SD_TEST_SV_PARSER names a parser this nvim loads
 # Any FAIL line, or stderr beyond the no-tty job-control notice, fails it.
 #
 #   tests/shell-smoke.sh                        bash + zsh from PATH
@@ -1443,7 +1448,7 @@ for l in open(sys.argv[1]):
     m = json.loads(l)
     by[m["id"]] = m
 assert by[1]["result"]["serverInfo"]["name"] == "sd-nvim" and "nvim_tour" in by[1]["result"]["instructions"]
-assert [t["name"] for t in by[2]["result"]["tools"]] == ["nvim_tour", "nvim_tour_clear"]
+assert [t["name"] for t in by[2]["result"]["tools"]] == ["nvim_tour", "nvim_tour_clear", "nvim_outline", "nvim_ts_query", "nvim_ts_tree"]
 r = by[3]["result"]
 text = r["content"][0]["text"]
 assert not r["isError"] and "2 changes" in text and "1. rtl/a.sv:3\n" in text and "mark" not in text, r
@@ -1466,6 +1471,79 @@ assert sys.argv[7] == "false;1|1/2|x is driven;2|2/2|new y", "the agent_tour Tro
     pass "nvim tour: the server picks the project's nvim; quickfix (in step order in Trouble), jumplist, notes, no marks (an old tour's put back); an outdated nvim named"
   else
     fail "nvim tour: the server against nvim"; cat "$nt/check.log" "$nt/err.log" | sed 's/^/      | /'
+  fi
+fi
+
+# The tree-sitter tools: no nvim open, an nvim of their own per call with
+# the parsers of stdpath("data") (here a temp one) and aerial's queries (a
+# stand-in for Lua, whose parser nvim ships). SystemVerilog has a query of
+# our own; it is checked where SD_TEST_SV_PARSER names a parser (.so) this
+# nvim can load (nvim-treesitter builds one; the grammar's ABI 15 needs nvim
+# 0.11+).
+if [ -n "$nv" ] && { [ "$nv_major" != 0 ] || [ "$nv_minor" -ge 9 ]; }; then
+  ts="$work/ts"
+  mkdir -p "$ts/data/nvim/lazy/aerial.nvim/queries/lua" "$ts/data/nvim/site/parser" "$ts/proj/lib" "$ts/proj/rtl"
+  printf '(function_declaration name: (_) @name (#set! "kind" "Function")) @symbol\n' \
+    > "$ts/data/nvim/lazy/aerial.nvim/queries/lua/aerial.scm"
+  printf 'local M = {}\n\nfunction M.go(x)\n  return x + 1\nend\n\nlocal function helper() end\n\nreturn M\n' > "$ts/proj/lib/m.lua"
+  printf 'plain words\n' > "$ts/proj/notes.txt"
+  printf 'module top #(parameter int W = 8) (\n  input logic clk,\n  output logic [W-1:0] q\n);\n  ram u_ram (.clk(clk));\n  always_ff @(posedge clk) begin : seq\n    q <= q + 1;\n  end\n  for (genvar i = 0; i < 2; i++) begin : g_x\n  end\nendmodule\n' > "$ts/proj/rtl/top.sv"
+  git -C "$ts/proj" init -q
+  sv=0
+  if [ -n "${SD_TEST_SV_PARSER:-}" ] && [ -f "$SD_TEST_SV_PARSER" ]; then
+    cp "$SD_TEST_SV_PARSER" "$ts/data/nvim/site/parser/systemverilog.so" && sv=1
+  fi
+  (cd "$ts/proj" && printf '%s\n' \
+    '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nvim_outline","arguments":{"paths":["lib/m.lua"]}}}' \
+    '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nvim_outline","arguments":{"paths":["."],"depth":0}}}' \
+    '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nvim_ts_query","arguments":{"query":"(function_declaration name: (_) @n) @fn","lang":"lua"}}}' \
+    '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nvim_ts_query","arguments":{"query":"(funktion_declaration) @fn","lang":"lua"}}}' \
+    '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nvim_ts_tree","arguments":{"file":"lib/m.lua","line":3}}}' \
+    '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nvim_outline","arguments":{"paths":["rtl/top.sv"]}}}' \
+    | XDG_DATA_HOME="$ts/data" XDG_CACHE_HOME="$ts/cache" "$mcp" >"$ts/out.json" 2>"$ts/err.log")
+  if python3 -I -c '
+import json, sys
+by = {}
+for l in open(sys.argv[1]):
+    m = json.loads(l)
+    by[m["id"]] = m["result"]
+def ok(i):
+    r = by[i]
+    assert not r["isError"], (i, r)
+    return r["content"][0]["text"]
+t = ok(1)
+assert t.splitlines() == ["lib/m.lua (lua, 9 lines)", "L3-5 function M.go  | function M.go(x)", "L7 function helper  | local function helper() end"], t
+t = ok(2)
+assert "lib/m.lua (lua, 9 lines)" in t and "L3-5 function M.go" in t and "notes.txt" not in t, t
+assert "Not outlined:" in t and "not source code" in t, t
+t = ok(3)
+assert t.startswith("2 matches in 1 file (1 searched, lua):\nlib/m.lua\n  L3-5 @fn function_declaration  function M.go(x)"), t
+assert "    L3 @n dot_index_expression  M.go" in t and "L7 @fn function_declaration  local function helper() end" in t, t
+r = by[4]
+t = r["content"][0]["text"]
+assert r["isError"] and "Invalid node type `funktion_declaration` for lua" in t and "function_declaration" in t.split("similar names:")[1], t
+t = ok(5)
+lines = t.splitlines()
+assert lines[0] == "lib/m.lua L3 (lua), inside chunk", lines[0]
+assert lines[1] == "function_declaration L3-5" and "  name: dot_index_expression L3" in lines and \
+    "    table: identifier L3 \"M\"" in lines and "  \"function\"" in lines, t
+r = by[6]
+t = r["content"][0]["text"]
+if sys.argv[2] == "1":
+    assert not r["isError"], t
+    want = ["rtl/top.sv (systemverilog, 11 lines)", "L1-11 module top  | module top #(parameter int W = 8) (",
+            "  L1 parameter W  | module top #(parameter int W = 8) (", "  L2 port clk  | input logic clk,",
+            "  L3 port q  | output logic [W-1:0] q", "  L5 instance u_ram  | ram u_ram (.clk(clk));",
+            "  L6-8 always_ff seq  | always_ff @(posedge clk) begin : seq",
+            "  L9-10 generate g_x  | for (genvar i = 0; i < 2; i++) begin : g_x"]
+    assert t.splitlines() == want, t
+else:
+    assert t.startswith("rtl/top.sv: No tree-sitter parser for systemverilog is installed."), t
+' "$ts/out.json" "$sv" >"$ts/check.log" 2>&1; then
+    [ "$sv" = 1 ] && what="Lua and SystemVerilog" || what="Lua (no SystemVerilog parser given)"
+    pass "nvim outline / query / tree: an nvim of their own, $what; a bad node type answered with similar names"
+  else
+    fail "nvim outline / query / tree"; cat "$ts/check.log" "$ts/err.log" | sed 's/^/      | /'
   fi
 fi
 

@@ -228,6 +228,17 @@ python3, nothing to install); `./install.sh` registers it with each of the
 three that is installed (`ai/nvim-mcp/install`, `--remove` to undo,
 `--no-mcp` to skip). It finds the nvim open on the changed files' project.
 
+The same server gives the agent three tools that read code with your nvim's
+tree-sitter parsers (no nvim needs to be open for these):
+
+- `nvim_outline`: a file's or folder's structure with line ranges. For
+  SystemVerilog: modules, parameters, ports, instances, always blocks (by
+  label), generate blocks, assertions, functions, typedefs. The agent reads
+  a big file's outline first, then only the lines it needs.
+- `nvim_ts_query`: find code by syntax, e.g. every instance of `fifo`.
+- `nvim_ts_tree`: the syntax tree of a few lines, which names the node types
+  a query is written in.
+
 ### Per-project tooling
 
 Run these once at a project root (aliased in `.bash_aliases`):

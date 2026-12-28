@@ -13,6 +13,11 @@
 # It talks to nvim with `nvim --server SOCKET --remote-expr`, so it needs
 # python3 (3.6+, standard library only) and nvim on PATH; nothing else.
 # Registered with the agents by ai/nvim-mcp/install.
+#
+# Three more tools read code structure with nvim's tree-sitter: nvim_outline,
+# nvim_ts_query and nvim_ts_tree. They start an nvim of their own for each
+# call (`nvim --clean -l sd-nvim-ts.lua`, the parsers the user's config
+# installed on its runtimepath), so no nvim needs to be open for them.
 import json
 import os
 import shutil
@@ -35,7 +40,9 @@ nvim_tour ONCE with every change, in the order that explains the change best \
 (not file order), one entry per logical change (not per line), each with a \
 `text` line copied from the file as it is now and a one-line `note` saying \
 what changed and why. Don't call it for changes you have not made yet. The \
-user steps through with ]a / [a and sees the list with <leader>il."""
+user steps through with ]a / [a and sees the list with <leader>il.
+
+It also reads code structure with the tree-sitter parsers the user's nvim has (no nvim needs to be open for this). nvim_outline lists a file's or a folder's structure with line ranges (for SystemVerilog: modules, parameters, ports, instances, always and generate blocks, assertions, functions): use it before reading a large file, then read only the lines you need. nvim_ts_query finds code by its syntax (a tree-sitter query) rather than its text; nvim_ts_tree shows the syntax tree of a few lines, which names the node types a query is written in."""
 
 TOOLS = [
     {
@@ -86,6 +93,86 @@ TOOLS = [
         "title": "Clear the Neovim change tour",
         "description": "Remove the tour from the user's Neovim (the numbers and notes beside the changes). Only when the user asks.",
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "nvim_outline",
+        "title": "Outline source files",
+        "description": (
+            "Outline source files with tree-sitter: each item with its line range and the source line it starts "
+            "on, nested. SystemVerilog: packages, modules, interfaces, classes, parameters, ports, instances, "
+            "always / initial blocks (by keyword and label), generate blocks, assertions, typedefs, functions "
+            "and tasks. Other languages: what aerial.nvim outlines (functions, classes, methods, ...). Reads the "
+            "files from disk in an nvim of its own, so no nvim needs to be open. Use it to see a large file's "
+            "structure before reading it, then read only the lines you need; for a folder, depth 0 or 1 keeps "
+            "it short."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "minItems": 1,
+                    "description": "Files or folders (a folder: the files git lists there), absolute or relative to the project.",
+                },
+                "depth": {
+                    "type": "integer",
+                    "description": "Deepest nesting shown: 0 = top-level items only (modules, classes), 1 = also "
+                    "their members (ports, instances, blocks). Default: all.",
+                },
+                "max_lines": {"type": "integer", "description": "At most this many lines of outline (default 400)."},
+            },
+            "required": ["paths"],
+        },
+    },
+    {
+        "name": "nvim_ts_query",
+        "title": "Find code by syntax (tree-sitter query)",
+        "description": (
+            "Run a tree-sitter query over files and list the matches: each capture with its node type, line "
+            "range and first line of text. Finds code by its structure, which text search cannot, e.g. every "
+            "instance of a module, every always_ff, every function that takes a given argument. The query is "
+            "S-expressions as in nvim's queries/*.scm, with predicates such as #eq? and #match?: "
+            "(module_instantiation instance_type: (simple_identifier) @type (#eq? @type \"fifo\")) @inst. "
+            "Node types are the grammar's: see them with nvim_ts_tree on a few lines. An invalid node type is "
+            "answered with similar names from the grammar."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "The tree-sitter query. Captures named @_x are matched but not listed."},
+                "paths": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Files or folders to search (default: the project folder).",
+                },
+                "lang": {
+                    "type": "string",
+                    "description": "Only files of this language (systemverilog, python, lua, ...). Without it, every "
+                    "language the query is valid for is searched.",
+                },
+                "max": {"type": "integer", "description": "At most this many matches (default 200)."},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "nvim_ts_tree",
+        "title": "Show the syntax tree of some lines",
+        "description": (
+            "Show the tree-sitter syntax tree of some lines of a file: named nodes with their field names and "
+            "lines, keyword tokens in quotes, the text of each leaf. What to read before writing a query for "
+            "nvim_ts_query: it names the node types and fields the grammar uses there."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file": {"type": "string", "description": "The file: absolute, or relative to the project."},
+                "line": {"type": "integer", "description": "First line (1-based)."},
+                "end_line": {"type": "integer", "description": "Last line (default: line). Keep it to a few lines: trees are deep."},
+            },
+            "required": ["file", "line"],
+        },
     },
 ]
 
@@ -278,7 +365,225 @@ def clear(_args):
     return "Tour cleared." if a.get("cleared") else "There was no tour to clear."
 
 
-HANDLERS = {"nvim_tour": tour, "nvim_tour_clear": clear}
+# ── code structure: a headless nvim of our own ─────────────────────────────
+
+TS_SCRIPT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "sd-nvim-ts.lua")
+MAX_FILES = 5000
+SKIP_DIRS = {"node_modules", "__pycache__"}
+
+
+def folder_files(d):
+    """The files git lists in a folder (tracked, and new ones it does not ignore), else every file there
+    outside hidden folders."""
+    try:
+        r = subprocess.run(["git", "-C", d, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+        if r.returncode == 0:
+            names = sorted(set(n for n in r.stdout.decode("utf-8", "replace").split("\0") if n))
+            return [os.path.join(d, n) for n in names]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    out = []
+    for root, dirs, files in os.walk(d):
+        dirs[:] = sorted(x for x in dirs if not x.startswith(".") and x not in SKIP_DIRS)
+        out.extend(os.path.join(root, f) for f in sorted(files))
+        if len(out) > MAX_FILES:
+            break
+    return out
+
+
+def expand(paths):
+    if isinstance(paths, str):
+        paths = [paths]
+    if not isinstance(paths, list) or not paths:
+        raise Problem("`paths` must list at least one file or folder.")
+    files, named, seen = [], set(), set()
+    for p in paths:
+        if not isinstance(p, str) or not p:
+            continue
+        ap = here(p)
+        if os.path.isfile(ap):
+            found = [ap]
+            named.add(ap)
+        elif os.path.isdir(ap):
+            found = folder_files(ap)
+        else:
+            raise Problem("%s: no such file or folder." % p)
+        for f in found:
+            if f not in seen and os.path.isfile(f):
+                seen.add(f)
+                files.append(f)
+    more = len(files) > MAX_FILES
+    return files[:MAX_FILES], named, more
+
+
+def run_ts(request, timeout):
+    try:
+        r = subprocess.run([nvim_bin(), "--clean", "-l", TS_SCRIPT], input=json.dumps(request).encode("utf-8"),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise Problem("nvim took over %d s: ask about fewer files." % timeout)
+    out = r.stdout.decode("utf-8", "replace").strip()
+    try:
+        a = json.loads(out)
+    except ValueError:
+        err = r.stderr.decode("utf-8", "replace").strip()
+        if "-l" in err and ("nknown option" in err or "rror" in err):
+            raise Problem("These tools need nvim 0.9 or newer (`nvim -l`).")
+        raise Problem("nvim did not answer: %s" % ((err or out)[:300] or "no output"))
+    if not isinstance(a, dict):
+        raise Problem("nvim answered oddly: %s" % out[:200])
+    if a.get("error"):
+        raise Problem(str(a["error"]))
+    return a
+
+
+def span(it):
+    return "L%d" % it["l"] if it["l"] == it["e"] else "L%d-%d" % (it["l"], it["e"])
+
+
+SKIP_WHY = {
+    "nolang": "not a language nvim knows",
+    "noquery": "no outline for this language (only systemverilog and what aerial.nvim has queries for): use nvim_ts_query",
+}
+
+
+def skipped_summary(counts):
+    """{reason: {lang: n}} -> one line."""
+    parts = []
+    names = {"noparser": "no tree-sitter parser", "noquery": "no outline query", "nolang": "not source code"}
+    for reason, langs in sorted(counts.items()):
+        n = sum(langs.values())
+        by = ", ".join("%s %d" % (k, v) for k, v in sorted(langs.items(), key=lambda kv: -kv[1]) if k)
+        parts.append("%d with %s%s" % (n, names.get(reason, reason), " (%s)" % by if by else ""))
+    return "Not outlined: " + "; ".join(parts) + "."
+
+
+def outline(args):
+    files, named, more = expand(args.get("paths") or args.get("files") or args.get("file"))
+    if not files:
+        raise Problem("No files there.")
+    depth = args.get("depth")
+    depth = depth if isinstance(depth, int) and depth >= 0 else None
+    budget = args.get("max_lines")
+    budget = min(max(budget, 20), 5000) if isinstance(budget, int) else 400
+    a = run_ts({"op": "outline", "files": files, "depth": depth}, 120)
+    cwd = os.path.realpath(os.getcwd())
+    out, skipped, hidden, empty = [], {}, 0, 0
+    for f in a.get("files") or []:
+        name = short(f.get("file", "?"), cwd)
+        skip = f.get("skip")
+        if skip:
+            if f.get("file") in named:
+                out.append("%s: %s" % (name, f.get("why") or SKIP_WHY.get(skip) or skip))
+            else:
+                key = skip if skip in ("noparser", "noquery", "nolang") else "nolang"
+                skipped.setdefault(key, {})
+                lang = f.get("lang") or ""
+                skipped[key][lang] = skipped[key].get(lang, 0) + 1
+            continue
+        items = f.get("items") or []
+        if not items and f.get("file") not in named:
+            empty += 1
+            continue
+        if len(out) >= budget:
+            hidden += len(items) + 1
+            continue
+        if out:
+            out.append("")
+        notes = ["%s, %d lines" % (f.get("lang"), f.get("lines", 0))]
+        if f.get("errors"):
+            notes.append("has syntax errors")
+        if f.get("bad"):
+            notes.append("%d outline pattern%s invalid for this grammar" % (f["bad"], "" if f["bad"] == 1 else "s"))
+        out.append("%s (%s)%s" % (name, ", ".join(notes), "" if items else ": nothing to outline"))
+        for it in items:
+            if len(out) >= budget:
+                hidden += 1
+                continue
+            line = "  " * it.get("d", 0) + span(it) + " " + it.get("k", "?")
+            if it.get("n"):
+                line += " " + it["n"]
+            if it.get("t"):
+                line += "  | " + it["t"]
+            out.append(line)
+    if hidden:
+        out.append("... %d more lines not shown: pass depth (0 = top level only), a larger max_lines or fewer paths."
+                   % hidden)
+    if empty:
+        out.append("%d file%s with nothing to outline." % (empty, "" if empty == 1 else "s"))
+    if skipped:
+        out.append(skipped_summary(skipped))
+    if more:
+        out.append("Only the first %d files were read." % MAX_FILES)
+    return "\n".join(out) if out else "Nothing to outline."
+
+
+def ts_query(args):
+    query = args.get("query")
+    if not isinstance(query, str) or not query.strip():
+        raise Problem("`query`: a tree-sitter query, e.g. (module_instantiation) @inst.")
+    files, _named, more = expand(args.get("paths") or ["."])
+    lang = args.get("lang") if isinstance(args.get("lang"), str) else None
+    limit = args.get("max")
+    limit = min(max(limit, 1), 5000) if isinstance(limit, int) else 200
+    a = run_ts({"op": "query", "query": query, "files": files, "lang": lang, "max": limit}, 180)
+    cwd = os.path.realpath(os.getcwd())
+    errors = a.get("errors") or {}
+    found = a.get("files") or []
+    if not a.get("scanned"):
+        if errors:
+            raise Problem("\n".join("%s: %s" % kv for kv in sorted(errors.items())))
+        noparser = a.get("noparser") or {}
+        if noparser:
+            raise Problem("\n".join(sorted(noparser.values())))
+        raise Problem("No %sfiles to search there." % ("%s " % lang if lang else ""))
+    count = a.get("count", 0)
+    langs = sorted(set(a.get("langs") or []))
+    head = "%d match%s in %d file%s (%d searched%s)" % (
+        count, "" if count == 1 else "es", len(found), "" if len(found) == 1 else "s", a.get("scanned", 0),
+        ", " + ", ".join(langs) if langs else "")
+    out = [head + (":" if count else ".")]
+    for f in found:
+        out.append(short(f.get("file", "?"), cwd))
+        for m in f.get("matches") or []:
+            for i, c in enumerate(m):
+                out.append("%s%s @%s %s  %s" % ("  " if i == 0 else "    ", span(c), c.get("c"), c.get("t"), c.get("x", "")))
+    if a.get("truncated"):
+        out.append("Stopped at %d matches: pass max, a narrower query or fewer paths." % limit)
+    if errors and not count:
+        out.append("Invalid for other languages here (pass `lang` to search one): " +
+                   "; ".join("%s: %s" % kv for kv in sorted(errors.items())))
+    if more:
+        out.append("Only the first %d files were searched." % MAX_FILES)
+    return "\n".join(out)
+
+
+def ts_tree(args):
+    path = here(args.get("file"))
+    if not isinstance(path, str) or not os.path.isfile(path):
+        raise Problem("`file`: %s is not a file." % args.get("file"))
+    line = args.get("line")
+    if not isinstance(line, int) or line < 1:
+        raise Problem("`line`: a 1-based line number.")
+    end = args.get("end_line")
+    request = {"op": "tree", "file": path, "line": line, "end_line": end if isinstance(end, int) else line, "max": 250}
+    a = run_ts(request, 30)
+    cwd = os.path.realpath(os.getcwd())
+    where = "L%d" % a["line"] if a.get("line") == a.get("end_line") else "L%d-%d" % (a.get("line"), a.get("end_line"))
+    head = "%s %s (%s)" % (short(path, cwd), where, a.get("lang"))
+    if a.get("path"):
+        head += ", inside " + " > ".join(a["path"])
+    if a.get("errors"):
+        head += "; the file has syntax errors (ERROR nodes)"
+    out = [head] + (a.get("tree") or [])
+    if a.get("cut"):
+        out.append("... cut at 250 lines: ask for fewer lines.")
+    return "\n".join(out)
+
+
+HANDLERS = {"nvim_tour": tour, "nvim_tour_clear": clear, "nvim_outline": outline, "nvim_ts_query": ts_query,
+            "nvim_ts_tree": ts_tree}
 
 
 # ── MCP over stdio: one JSON-RPC message a line ─────────────────────────────
@@ -346,7 +651,8 @@ def main():
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
-        print("sd-nvim-mcp: an MCP server (stdio) for showing an agent's changes in Neovim.\n"
+        print("sd-nvim-mcp: an MCP server (stdio) for showing an agent's changes in Neovim, and for\n"
+              "outlining and querying code with nvim's tree-sitter.\n"
               "Registered with Claude Code, Codex and OpenCode by ai/nvim-mcp/install.")
         sys.exit(0)
     try:

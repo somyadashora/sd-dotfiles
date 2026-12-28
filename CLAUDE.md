@@ -339,7 +339,9 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # against headless nvims (the project's nvim picked;
                                 # quickfix, and Trouble's agent_tour mode keeping its step
                                 # order; jumplist, notes; an old tour's marks put back; an
-                                # nvim running older tour code named).
+                                # nvim running older tour code named), and its tree-sitter
+                                # tools (outline, query, tree) in an nvim of their own
+                                # (SystemVerilog's with SD_TEST_SV_PARSER=parser.so).
                                 # SMOKE_BASH=/bin/bash for 3.2
 tests/check-macos-install.sh    # after the macOS installer: commands, casks, plugins, terminfo,
                                 # zsh really loading its plugins, both bashes, tmux, --nvim sqlite
@@ -943,16 +945,18 @@ it was written here. Nothing is copied into the repo. Rules:
 An agent that has just changed files can lay them out in the person's open
 nvim **in the order to read them, each with a one-line note**: the quickfix
 list `Agent: <title>`, the jumplist and a numbered sign plus the note at
-the end of each line. That is the whole feature; it was asked for alone,
-and the other things an nvim MCP could do (LSP, buffers, exec) were left
-out on purpose. It set marks too (`A`, `B`, … lent and put back on clear)
+the end of each line. The tour was asked for alone, and the other things
+an nvim MCP could do (LSP, buffers, exec) were left out on purpose; the
+person later asked for an outline and tree-sitter queries too (see **Code
+structure** below). It set marks too (`A`, `B`, … lent and put back on clear)
 until the person found the jumplist enough and asked for them gone. Two halves:
 
 - **`ai/nvim-mcp/sd-nvim-mcp`** — an MCP server (stdio, python3 3.6+,
   standard library only: newline-delimited JSON-RPC, protocolVersion echoed
-  when known) with two tools, `nvim_tour` (`changes[{file, text, line,
+  when known) with two tour tools, `nvim_tour` (`changes[{file, text, line,
   note}]`, `title`, `open`) and
-  `nvim_tour_clear`, and `instructions` telling the model when to use them
+  `nvim_tour_clear` (and the three of **Code structure** below), and
+  `instructions` telling the model when to use them
   (when the person asks to be shown the changes in nvim). It reaches nvim
   with `nvim --server SOCK --remote-expr "luaeval(…)"`, so there is no
   pynvim; JSON goes in as `_A`, single quotes doubled. Our own and not one
@@ -1019,6 +1023,59 @@ Facts it rests on:
   its `M.version` and the server, from the pulled checkout, adds "tell the
   user to restart nvim" when that is below its `TOUR_VERSION`: **bump
   both together** when a change to tour.lua should be seen.
+
+**Code structure** (`nvim_outline`, `nvim_ts_query`, `nvim_ts_tree`): the
+same server reads code with tree-sitter for the agent. `nvim_outline` lists
+items (kind, name, line range, the source line it starts on, nested by byte
+range) so an agent reads a big file's outline and then only the lines it
+needs; `nvim_ts_query` runs a query over files or folders; `nvim_ts_tree`
+prints the named nodes, fields and keyword tokens of a few lines, which is
+what the agent reads to write a query. Facts:
+
+- **An nvim of their own**, not the person's: each call is `nvim --clean -l
+  ai/nvim-mcp/sd-nvim-ts.lua`, JSON on stdin and stdout, reading the files
+  from disk. So no nvim needs to be open, nothing in the person's buffers
+  is touched, and a pull takes effect at once (no restart, unlike the
+  tour). About 0.2 s a file, 1 s for a 46-file RTL tree.
+- **What is on its runtimepath**: `stdpath("data")/site` (the install_dir
+  `plugins/treesitter.lua` gives nvim-treesitter's main branch),
+  `lazy/nvim-treesitter` (the master branch's parser dir), `lazy/aerial.nvim`
+  (its `queries/<lang>/aerial.scm`, 60+ languages) and `ai/nvim-mcp`. The
+  filetype map is nvim-treesitter's `plugin/filetypes.lua` (verilog and sh
+  have no parser of their own) plus `core/filetypes.lua`, and `.v` is
+  Verilog (nvim weighs it against V and Coq). A `.txt` is not source.
+- **SystemVerilog has its own outline query**,
+  `ai/nvim-mcp/queries/systemverilog/sd_outline.scm`: aerial's has no ports
+  or parameters, which are most of what an agent needs to know about a
+  module. Node names are the pinned grammar's (gmlarumbe b9b112a, as for
+  hlchunk). An invalid node type fails a whole query, so when the file does
+  not compile, each blank-line-separated block is compiled alone and the
+  rest still outline ("1 outline pattern invalid for this grammar").
+  always / initial / final are named by keyword and `begin : label`; one
+  declaration with two names (`output logic full, empty`) is two siblings.
+  Other languages take aerial's query as it is (its markdown headings,
+  kind Interface, are shown as headings).
+- **Folders** are what `git ls-files --cached --others --exclude-standard`
+  lists there, else every file outside hidden folders; 5000 files at most.
+  For a folder, files with nothing to outline and those with no parser or
+  query are counted on one line, not listed.
+- **Query errors an agent can act on**: an invalid node type is answered
+  with the grammar's node types of similar names, an invalid field with its
+  fields (`vim.treesitter.language.inspect`, a list of `{name, named}` on
+  0.9 and a name → named map from 0.10). Where the error is: 0.10+ says
+  `at ROW:COL` (1-based), 0.9 `at position N` (0-based), the same character.
+  Without `lang`, a query is run on every language it compiles for, and the
+  others' errors are shown only when nothing matched.
+- **nvim 0.9 is the floor** (`-l`). 0.10 returns one node per capture unless
+  `iter_matches` is given `all = true`; 0.9 and 0.11+ take no such option.
+  `language.add` raises on 0.9 for a missing parser and returns nil, message
+  from 0.10. The SystemVerilog grammar is ABI 15, which only nvim 0.11+
+  loads: on an older one the tools say the installed parser does not load,
+  and why.
+- The smoke test drives all three through a stand-in aerial query for Lua
+  (whose parser nvim ships, `/usr/lib/nvim/parser` on Ubuntu) and checks
+  the SystemVerilog outline where `SD_TEST_SV_PARSER` names a parser that
+  nvim loads.
 
 **Registration** (`ai/nvim-mcp/install`, POSIX sh + python3 for JSON; run
 by `install.sh` under "Coding agents", `--no-mcp` skips it; `--remove`
