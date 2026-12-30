@@ -1,9 +1,10 @@
 # sd-radio's public stations. This file is in the dotfiles repo, so every
 # machine has it, and so is ANYONE: the repo is public on GitHub. Nothing
-# personal: radio streams and public playlists, with no share token (YouTube's
-# &si=… links the share to whoever shared it). Your own (private playlists,
-# anything for one machine) go in ~/.config/sd-radio/stations, which is per
-# machine and never in git. A YouTube one needs yt-dlp (--with-radio).
+# personal: radio streams, public playlists and songs, with no share token
+# (YouTube's &si=… links the share to whoever shared it). Your own (private
+# playlists, anything for one machine) go in ~/.config/sd-radio/stations,
+# which is per machine and never in git. A YouTube one needs yt-dlp
+# (--with-radio).
 #
 # One a line: NAME, then spaces or a tab, then URL; # starts a comment. A
 # name has no spaces. The first one is what `sd-radio play` and an idle
@@ -13,3 +14,11 @@ soma-sonic         https://ice1.somafm.com/sonicuniverse-128-mp3
 soma-groove        https://ice1.somafm.com/groovesalad-128-mp3
 smooth-jazz-gwj    https://www.youtube.com/playlist?list=PLRcVhl4cKJmrhBalvEzlJ9tvhmrh9Gahq
 lonnie-smith-jazz  https://www.youtube.com/playlist?list=PLRcVhl4cKJmq-RmF40O9CPX_njUzw7YJP
+# From the GitHub profile: the playlist, then songs in it (each plays alone).
+clocked-by-jazz    https://www.youtube.com/playlist?list=PLRcVhl4cKJmoUtjUgZybn4lVMOTZ21TPg
+grover-washington  https://www.youtube.com/watch?v=RTEuTJU01QA
+john-coltrane      https://www.youtube.com/watch?v=UlFNy9iWrpE
+giant-steps        https://www.youtube.com/watch?v=xy_fxxj1mMY
+blue-train         https://www.youtube.com/watch?v=fEqrnR7_yT8
+coltrane-12h       https://www.youtube.com/watch?v=TuogFx7ADRs
+miles-davis        https://www.youtube.com/watch?v=lKoybkBF9Ik

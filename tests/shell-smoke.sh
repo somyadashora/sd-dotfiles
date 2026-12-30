@@ -730,9 +730,9 @@ mkdir -p "$rd/cfg2/sd-radio"
 printf '%s\n' 'my-mix  https://music.youtube.com/playlist?list=PLx' 'soma-sonic https://example.org/other' \
   'swiss-jazz https://stream.srg-ssr.ch/srgssr/rsj/mp3/128' '-soma-groove  # not here' > "$rd/cfg2/sd-radio/stations"
 out=$(RD_CFG="$rd/cfg2" rd_run list 2>&1)
-want='  swiss-jazz       https://stream.srg-ssr.ch/srgssr/rsj/mp3/128
-  soma-sonic       https://example.org/other  private
-  my-mix           https://music.youtube.com/playlist?list=PLx  private'
+want='  swiss-jazz         https://stream.srg-ssr.ch/srgssr/rsj/mp3/128
+  soma-sonic         https://example.org/other  private
+  my-mix             https://music.youtube.com/playlist?list=PLx  private'
 [ "$out" = "$want" ] || rd_bad "public + private: $(printf '%s' "$out" | tr '\n' '|')"
 RD_CFG="$rd/cfg2" rd_run play soma-groove >/dev/null 2>&1 && rd_bad "a hidden station played"
 # What an older sd-radio wrote, untouched, is written again the new way.

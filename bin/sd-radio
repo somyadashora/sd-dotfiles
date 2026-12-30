@@ -535,7 +535,7 @@ play() {
 # station of the private file.
 list_lines() {
   awk -v cur="$current" '{
-    printf "%s %-16s %s%s\n", ($1 == cur ? "*" : " "), $1, $2, ($3 == "private" ? "  private" : "")
+    printf "%s %-18s %s%s\n", ($1 == cur ? "*" : " "), $1, $2, ($3 == "private" ? "  private" : "")
   }'
 }
 
@@ -716,9 +716,9 @@ ui_draw() {
         [ "$st_state" = paused ] && cc=$warn
       fi
       if [ "$i" -eq "$sel" ]; then
-        printf ' %s›%s %s %s%s%s %s%-16.16s%s %s%s%s%s[K\n' "$acc" "$off" "$num" "$cc" "$cur" "$off" "$bold" "$name" "$off" "$dim" "$where" "$off" "$ESC"
+        printf ' %s›%s %s %s%s%s %s%-18.18s%s %s%s%s%s[K\n' "$acc" "$off" "$num" "$cc" "$cur" "$off" "$bold" "$name" "$off" "$dim" "$where" "$off" "$ESC"
       else
-        printf '   %s %s%s%s %-16.16s %s%s%s%s[K\n' "$num" "$cc" "$cur" "$off" "$name" "$dim" "$where" "$off" "$ESC"
+        printf '   %s %s%s%s %-18.18s %s%s%s%s[K\n' "$num" "$cc" "$cur" "$off" "$name" "$dim" "$where" "$off" "$ESC"
       fi
       i=$((i + 1))
     done
