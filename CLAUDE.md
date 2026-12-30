@@ -329,8 +329,12 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # station, the public stations and a machine's private
                                 # ones (added, replacing, hiding; an old generated file
                                 # rewritten), cookies only when set, a YouTube link without
-                                # yt-dlp, a killed player cleaned up; the player (`ui`) in
-                                # a tmux pane, and the app's radio-data.js under node;
+                                # yt-dlp, a killed player cleaned up; its headings (and a
+                                # misspelled one), the songs as one queue, a playlist's songs
+                                # read once a day by a stand-in yt-dlp, search, shuffle (the
+                                # order in a real mpv where there is one, silent); the
+                                # player (`ui`) in a tmux pane, the app's radio-data.js and
+                                # its player under node (tests/herdr-app/sd-side-radio.mjs);
                                 # sd-side's machine tiles under node, with stand-ins for
                                 # the app's modules (tests/herdr-app, node 20.6+); the
                                 # nvim tour: the MCP server registered with stand-in
@@ -2581,8 +2585,9 @@ Facts it rests on, each checked against a scratch `CLAUDE_CONFIG_DIR`:
 ## sd-radio (`bin/sd-radio`)
 
 Music in the background while you work: `sd-radio play [NAME|URL]`,
-`toggle`, `next` / `prev`, `stop`, `volume [+N|-N|N]`, `now [--tmux]`,
-`status`, `list` (an fzf picker on a terminal), `ui` (the player), `-h`.
+`play PLAYLIST TRACK`, `toggle`, `next` / `prev`, `shuffle [on|off]`,
+`stop`, `volume [+N|-N|N]`, `now [--tmux]`, `status`, `list` (an fzf picker
+on a terminal), `search WORDS`, `tracks`, `items`, `ui` (the player), `-h`.
 POSIX sh (dash, macOS `/bin/sh`), on PATH through
 `shell/env.sh`'s `bin/`. It starts **mpv** detached and talks to it over
 mpv's JSON IPC socket, so the music keeps playing when the terminal, the
@@ -2590,39 +2595,80 @@ tmux popup or herdr's command shell that started it is gone. mpv and yt-dlp
 come from the tool installers' `--with-radio` (see `## Installation`);
 without mpv it prints the platform's install line and exits 1.
 
-**Stations** come from two files, one `NAME URL` a line, `#` comments.
+**Stations** come from two files, one `NAME URL` a line, `#` comments, under
+three headings that say what a link is: **`[radio]`** (a stream),
+**`[playlists]`**, **`[songs]`** (one song). The heading decides, not the
+link, so a service whose links look like nothing we know needs no code; a
+line above any heading is sorted by its link (`guess` in `AWK_LIB`), which is
+what keeps an older private file working, and a heading that is not one of
+the three is named on stderr with its file and line (`list` and the players
+show it) and its links are guessed.
 **Public**: `radio/stations` in the repo — every machine has it, and so
 does anyone, since the repo is public on GitHub, so nothing personal:
 radio streams (Radio Swiss Jazz, SomaFM's Sonic Universe and Groove Salad)
 and public YouTube playlists and songs, without YouTube's `&si=` share
-token, which ties a link to whoever shared it. A song's link also loses its
-`&list=` / `&index=`, so it plays alone and the player stops after it; the
-playlist is a station of its own. sd-radio
+token, which ties a link to whoever shared it (the smoke test checks). A
+song's link also loses its `&list=` / `&index=`, so it is that song alone;
+the playlist is a line of its own. sd-radio
 finds it from its own place, `../radio/stations` (following a link to the
 script; `cd … && pwd -P` resolves the tmux and herdr config links it is
 called through), so a pull reaches it and nothing is linked;
 `SD_RADIO_PUBLIC` names another file, empty for none. **Private**:
 `${XDG_CONFIG_HOME:-~/.config}/sd-radio/stations`, per machine and never in
 git — personal YouTube Music playlists, a work-only list. The first use
-writes it with comments saying so (and the three stations only when there
-is no public list). Merged by one awk (`station_lines`, `NAME URL SOURCE`):
-the public ones in their order, then the private ones; a private name the
-public list has plays its own URL in that place (the same URL stays
-public), and `-NAME` alone hides that public station on this machine.
-`list` puts `  private` after a private one, which the terminal player and
-the Herdr app's show as a tag. A private file exactly as an older sd-radio
-wrote it (its `cksum`, `OLD_STATIONS`: the same three stations) is written
-again the new way, or it would pin the public ones as they were. `play
+writes it with comments and the empty headings (and the three streams only
+when there is no public list). Merged by one awk (`station_lines`, `NAME URL
+SOURCE KIND`): by kind, then the public ones in their order, then the private
+ones; a private name the public list has plays its own URL in that place (the
+same URL stays public), and `-NAME` alone hides that public one on this
+machine. `list` puts `  private` after a private one, which the terminal
+player and the Herdr app's show as a tag. A private file exactly as an older
+sd-radio wrote it (its `cksum`, `OLD_STATIONS`: the one with the three
+streams, and the one without headings) is written again the new way. `play
 NAME` takes the exact name, else the one station whose name contains it
 (two matches is an error, not a guess); `play` alone, and `toggle` with
-nothing playing, start the first station; a URL or a file path plays as
-given. `next` / `prev` step through a playlist;
-on a single stream (mpv answers that there is no next entry) they play
-the next / previous station in the file, round at the ends, and at a
-playlist's end they say so. `volume` takes 0-100, `+N` / `-N` from where
+nothing playing, start the first station, a `[radio]` one; a URL or a file
+path plays as given. `volume` takes 0-100, `+N` / `-N` from where
 it is, and alone prints it; the player writes it to `volume` in the
 runtime dir, and the next player starts at it (`--volume`), so a station
 change keeps it.
+
+**What follows a song.** All of `[songs]` is one queue: starting one writes
+them to `queue.m3u` (and `queue.names`, NAME URL, for the status script) in
+the runtime dir and mpv plays that from the one asked for (`--playlist=`,
+`--playlist-start=`), round and round (`--loop-playlist=inf`), so the state's
+`station` follows from song to song; `coltrane-12h` is last there for that
+reason. A playlist goes round too: by its link, which yt-dlp expands
+(`yes-playlist` has to be set: mpv's hook passes `--no-playlist` otherwise),
+or, from one of its songs (`play NAME TRACK`, a number or a URL), as the same
+kind of queue from the songs read before. `next` / `prev` step through
+either; on a stream, where mpv answers that there is no next entry, they go to
+the next / previous `[radio]` station only. mpv 0.37 skips an entry that does
+not play, and stops when none does, so a dead list cannot spin.
+
+**Shuffle** (`shuffle`, `z` in the players) is on or off for all lists, kept
+in `shuffle` in the runtime dir for the next player like the volume; a
+running one hears it as a script-message and the Lua script does it:
+`playlist-shuffle`, then the current song moved to the front, so it goes on
+and every other one follows, and `playlist-unshuffle` for the order back. A
+playlist's link is one entry until yt-dlp has read it, so the script mixes at
+the first `start-file` with more than one, and one started from its top (not
+from a song) then starts anywhere.
+
+**The songs in the playlists** (`tracks`): `yt-dlp --flat-playlist` lists
+each playlist's titles and URLs into `${XDG_CACHE_HOME:-~/.cache}/sd-radio/
+<url>.tracks`, `TITLE<TAB>URL` a line, private and deleted videos left out.
+Only a player that opens runs it, for the playlists last read over a day ago
+(`--all`: every one), one run at a time (`lock/`, a folder with fixed file
+names, taken over when its pid is gone or after an hour), and a playlist that
+cannot be read keeps the songs it had. **`items`** is all there is to play for
+the players, tab separated, `KIND NAME URL SOURCE TITLE N`: the stations (N
+the number in the list, for a playlist how many songs), then a `track` line
+per song of a playlist; an own song that is in a playlist too has its title
+from there. **`item_filter`** is the search over it: every word must match,
+the ones in the name or title first, then the songs of a playlist whose name
+has them. radio-data.js's `filterItems` is the same rule for the app, and the
+smoke test compares the two; change both.
 
 **YouTube** goes through mpv's ytdl hook, so it needs yt-dlp (checked
 before anything is stopped: a link it cannot play leaves the music that is
@@ -2652,21 +2698,30 @@ a Nerd Font music / pause glyph and the title: the stream's `icy-title`
 (its first ` - ` an en dash), else mpv's media title, else the station
 name, cut to `SD_RADIO_WIDTH` (40) columns with `…`, CJK and emoji counted
 as two. The same script writes `state` (`state=playing|paused`, `title`,
-`station`, `volume`, `track`, `tracks`), only when its text changes, which
-`status` prints after a `dir=` line (the runtime dir) — or `state=stopped`.
+`station`, `kind`, `url`, `volume`, `track`, `tracks`, `shuffle`), only when
+its text changes, which `status` prints after a `dir=` line (the runtime dir)
+— or `state=stopped` and `shuffle`.
 `status` changes nothing in the dir (no chmod): the Herdr app watches it,
 and a write would wake it again.
 
-**The player** (`sd-radio ui`) is a terminal popup: what plays, the
-station, paused, volume, track; then the stations (`›` the selection, 1-9,
-`●` the one playing). Space play / pause (plays the selection when
-stopped), n / p next / previous, s stop, + / - volume by 5, 1-9 or j / k
-(↓ / ↑, Ctrl+n / Ctrl+p) and Enter a station, q / Esc closes; the music
-goes on. Plain sh: `stty -icanon min 0 time 10` and one `dd` byte at a
-time, so it redraws every second with no key; an ESC reads two more bytes
-at `time 1` (arrows), and an EXIT trap gives the terminal back. Every
-action runs the script again, so an error is a line in the player, never
-its end. Without a terminal it says so and exits 1.
+**The player** (`sd-radio ui`) is a terminal popup: what plays, the station,
+paused, volume, n/total, shuffle; then three tabs, **Radio**, **Playlists**
+and **Songs** (your own, then every song inside the playlists), each with its
+count (`›` the selection, 1-9, `●` the one playing). It opens on the tab of
+what plays. Tab / Shift+Tab, h / l or ← / → change tab; `/` searches all three
+as you type (Enter plays and shows it in its tab, Esc back); j / k (↓ / ↑,
+Ctrl+n / Ctrl+p), Ctrl+d / Ctrl+u, PgDn / PgUp and g / G move; Enter or 1-9
+(of the tab) play. Space play / pause (plays the selection when stopped), n /
+p next / previous, z shuffle, s stop, + / - volume by 5, q / Esc closes; the
+music goes on. The playlists are read in the background as it opens
+("reading the playlists…"), their songs appearing as they come. Plain sh:
+`stty -icanon min 0 time 10` and one `dd` byte at a time, so it redraws every
+second with no key; an ESC reads two more bytes at `time 1` (arrows), and an
+EXIT trap gives the terminal back. The lists are `items` in a variable and
+one awk draws a screen, so 1,500 songs type and scroll without a lag; that
+awk counts columns itself, for awks that see bytes (mawk) and characters
+(gawk, macOS). Every action runs the script again, so an error is a line in
+the player, never its end. Without a terminal it says so and exits 1.
 
 - **Runtime dir** `${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/sd-radio-$USER`,
   made mode 700 and refused if it is a link or not ours (it may be in
@@ -2701,16 +2756,21 @@ for an attached client, at `status-interval`); herdr `prefix+alt+m` and a
 getdotfiles does; the Herdr app `prefix+alt+m` (sd-prefix's `radio`, a
 toast with what it said); Rex `prefix+alt+m` (`sd_radio`, "SD: Radio play
 / pause"). **`prefix Alt+p` is the player** in all four: tmux
-`display-popup -E` (64x22; it takes M-p from tmux's default "previous
-window with an alert"), herdr a `popup` command at 60% (percentages, which
+`display-popup -E` (76x26, or 95% of a smaller client: tmux opens nothing,
+and says nothing, for a popup larger than the terminal; it takes M-p from
+tmux's default "previous window with an alert"), herdr a `popup` command at 60% (percentages, which
 every herdr takes), Rex `sd_radio_player` ("SD: Radio player", a layer),
 the Herdr app its own (below). Each cheatsheet has a RADIO block.
 
 **In the Herdr app** the player is sd-side a fourth time, `props {role:
-"radio"}`, a popup from sd-prefix's `player` (500x480): a card with what
-plays and the station, ⏮ ⏯ ⏭ ■ and a volume bar with − / + buttons, then
-the stations (a private one tagged), a click plays one; the terminal
-player's keys. At the bottom
+"radio"}`, a popup from sd-prefix's `player` (580x580): a card with what
+plays and the station, ⏮ ⏯ ⏭ ■, shuffle (tinted when on) and a volume bar
+with − / + buttons, then the tabs, a search field and the lines (a private
+one tagged), a click plays one; the terminal player's keys, all in `key()`,
+which leaves letters to the search field while it has the keyboard. It draws
+200 rows and more as the selection gets there. On opening it reads `items`,
+then runs `tracks` (5 min at most) and reads `items` again every 2 s until it
+ends, the selection staying on its line. At the bottom
 of the sidebar, under the Tasks panel, a line `♪ Artist – Title` while
 music is on (nothing when stopped): ⏯ on it, ⏮ ⏭ on hover, a click opens
 the player. Both run the `bin/sd-radio` of the checkout sd-side is linked
@@ -2718,13 +2778,16 @@ from (`readlink` of the mod in the app home), on this computer. **Nothing
 polls**: they read `status` once, then `watchFolder` the runtime dir it
 names and read again only when `state` or `pid` changes (150 ms after, as
 the file is renamed into place); the result is `shared("sd-radio.state")`.
-`radio-data.js` is the pure part (`parseStatus`, `parseStations`, `where`,
-`titleOf`), which the smoke test runs under node against what the script
-prints. The icons are Lucide strokes in `mods/sd-side/`.
+`radio-data.js` is the pure part (`parseStatus`, `parseItems`,
+`filterItems`, `isPlaying`, `where`, `titleOf`), which the smoke test runs
+under node against what the script prints, and
+`tests/herdr-app/sd-side-radio.mjs` drives the player itself with stand-ins
+for the app's modules. The icons are Lucide strokes in `mods/sd-side/`.
 
 **Not done, on purpose**: Spotify and Apple Music (their streams are
 copy-protected; possible later through spotify_player's Spotify Connect,
-or AppleScript to Music.app), and remote control from a phone.
+or AppleScript to Music.app), searching all of YouTube, and remote control
+from a phone.
 
 ## Critical tmux format rule
 
@@ -3286,7 +3349,7 @@ prismantis on|off  # Claude Code's prismantis mod, for new sessions (an open
               # one: /reload-plugins); status, update; claude/prismantis -h
 ghostty-theme NAME  # Ghostty's theme on this machine: crust / midnight /
               # deep-ocean / dragon / mocha (no arg lists them); then Cmd+Shift+,
-sd-radio play|toggle|next|prev|stop|volume|now|status|list|ui  # music in
+sd-radio play|toggle|next|prev|shuffle|stop|volume|now|list|search|ui  # music in
               # the background (mpv); prefix + Alt+m toggles it, prefix +
               # Alt+p the player, in tmux, herdr, the Herdr app and Rex
 ```

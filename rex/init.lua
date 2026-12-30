@@ -80,11 +80,13 @@
 --
 -- RADIO (bin/sd-radio: mpv in the background, on the Mac):
 --   Ctrl+b + Alt+m          - Play / pause (nothing playing: the first station)
---   Ctrl+b + Alt+p          - The player: what plays and the stations. Space
---                             play/pause, n/p next/prev (the next station on a
---                             stream), s stop, +/- volume, 1-9 or j/k Enter a
---                             station, q/Esc close
---   sd-radio play NAME|URL, next, prev, stop, volume, list - in a shell
+--   Ctrl+b + Alt+p          - The player. Tab: Radio / Playlists / Songs;
+--                             / searches all three, the songs inside the
+--                             playlists too; j/k Enter or 1-9 play; Space
+--                             play/pause, n/p next/prev, z shuffle, s stop,
+--                             +/- volume, q/Esc close
+--   sd-radio play NAME|URL, next, prev, shuffle, stop, volume, list,
+--   search WORDS - in a shell. Your own links: ~/.config/sd-radio/stations
 --
 -- HELP / CONFIG:
 --   Ctrl+b + ?              - This cheatsheet (same as Ctrl+b + Alt+c); the
@@ -411,7 +413,7 @@ exec "${d%/*}/../bin/sd-radio" toggle]], "sh", config_file() })
 })
 
 -- The radio player (sd-radio ui), tmux's, herdr's and the Herdr app's
--- prefix+alt+p: what plays, the stations, a key per action. A popup on the
+-- prefix+alt+p: what plays, the lists, a key per action. A popup on the
 -- Mac, where the music plays.
 rex.action({
   name = "sd_radio_player",
@@ -419,7 +421,7 @@ rex.action({
   category = "SD dotfiles",
   run = function(ctx, args)
     sh_popup([[d=$(readlink "$1") || d=$1
-exec "${d%/*}/../bin/sd-radio" ui]], config_file(), 0.5, 0.55)
+exec "${d%/*}/../bin/sd-radio" ui]], config_file(), 0.5, 0.6)
   end,
 })
 

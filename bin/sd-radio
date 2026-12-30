@@ -1,26 +1,44 @@
 #!/bin/sh
 # sd-radio — background music from any shell, tmux or herdr, played by mpv.
 #
-#   sd-radio play [NAME|URL]  play a station (the first one with no
-#                             argument) or any URL mpv can open; replaces
-#                             whatever is playing
+#   sd-radio play [NAME|URL]  play a station, a playlist or a song (the first
+#                             station with no argument), or any URL mpv can
+#                             open; replaces whatever is playing. A song is
+#                             followed by the songs after it in the list,
+#                             round and round; a playlist by itself again
+#   sd-radio play NAME TRACK  a playlist from one of its songs: its number,
+#                             or its URL
 #   sd-radio toggle           pause / resume; starts the first station if
 #                             nothing is playing
-#   sd-radio next | prev      next / previous entry of a playlist; on a
-#                             single stream, the next / previous station
+#   sd-radio next | prev      next / previous song of the playlist or of the
+#                             songs list; on a radio stream, the next /
+#                             previous radio station
+#   sd-radio shuffle [on|off] mix the playlist or the songs list (the song
+#                             that plays goes on); with no argument, the
+#                             other way round. Kept for the next player
 #   sd-radio stop             stop the player
 #   sd-radio volume [+N|-N|N] the volume (0-100), changed by N or set to N
 #   sd-radio now [--tmux]     one short line, "Artist – Title", for a status
 #                             bar; prints nothing and exits 1 when idle.
 #                             --tmux: '#' doubled, a space after it
 #   sd-radio status           the player's state as KEY=VALUE lines (dir,
-#                             state, title, station, volume, track, tracks)
-#                             for the Herdr app's player and sidebar
-#   sd-radio list             the stations, "private" after your own; on a
-#                             terminal with fzf, a picker that plays the pick
-#   sd-radio ui               the player: what plays, the stations, and keys
-#                             (Space, n/p, s, +/-, 1-9, j/k Enter, q); what
-#                             prefix + Alt+p opens in tmux, herdr and Rex
+#                             state, title, station, kind, url, volume,
+#                             track, tracks, shuffle) for the Herdr app's
+#                             player and sidebar
+#   sd-radio list             the stations under their headings, "private"
+#                             after your own; on a terminal with fzf, a
+#                             picker over them and the songs in the playlists
+#   sd-radio search WORDS     what matches every word: stations, playlists,
+#                             songs, and the songs inside the playlists
+#   sd-radio tracks [--all]   read the songs in the playlists (yt-dlp), those
+#                             last read over a day ago (--all: every one).
+#                             The players run it when they open
+#   sd-radio items            everything there is to play, tab separated, for
+#                             the players: KIND NAME URL SOURCE TITLE N
+#   sd-radio ui               the player: what plays, the tabs (Radio,
+#                             Playlists, Songs), / to search, and keys
+#                             (Space, n/p, z, s, +/-, 1-9, j/k Enter, q);
+#                             what prefix + Alt+p opens in tmux, herdr, Rex
 #
 # It plays nothing itself: `play` starts mpv detached (--no-video --idle=no)
 # with a JSON IPC socket, and the other commands talk to that socket. A small
@@ -31,16 +49,24 @@
 # watches that dir rather than polling.
 #
 # Stations come from two files, one a line (NAME, spaces or a tab, URL; #
-# starts a comment):
+# starts a comment) under the heading that says what the link is:
+#   [radio]      a stream, which never ends
+#   [playlists]  a playlist: its songs in order, then again; the players list
+#                them too, so they can be searched and started one by one
+#   [songs]      one song. All of them together play as one list
+# A line above any heading is sorted by what its link looks like.
 #   public   radio/stations in the dotfiles checkout this script is in: every
-#            machine has it, and so does anyone, as the repo is public. Radio
-#            streams only.
+#            machine has it, and so does anyone, as the repo is public.
 #   private  ${XDG_CONFIG_HOME:-~/.config}/sd-radio/stations: this machine's
-#            own, never in git (YouTube Music playlists go here). Written on
-#            first use with comments saying so.
-# The public ones come first, in their order, then the private ones. A
-# private NAME the public list has too plays its own URL in that place, and
-# a line "-NAME" alone hides that public station on this machine.
+#            own, never in git (your YouTube Music playlists go here). Written
+#            on first use with comments saying so.
+# Under each heading the public ones come first, in their order, then the
+# private ones. A private NAME the public list has too plays its own URL in
+# that place, and a line "-NAME" alone hides that public one on this machine.
+#
+# The songs in the playlists are kept in ${XDG_CACHE_HOME:-~/.cache}/sd-radio,
+# a file per playlist, TITLE and URL a line. Nothing reads them again but a
+# player that opens (or `sd-radio tracks`).
 #
 # Environment:
 #   SD_RADIO_COOKIES_BROWSER  e.g. chrome, safari, firefox: yt-dlp reads that
@@ -84,7 +110,8 @@ alive() {
 # Everything a player leaves behind. mpv keeps its socket file after it quits.
 cleanup() {
   rm -f "$sock" "$pidfile" "$dir/now" "$dir/now.tmux" "$dir/now.tmp" \
-    "$dir/now.tmux.tmp" "$dir/pid.tmp" "$dir/station" "$dir/state" "$dir/state.tmp"
+    "$dir/now.tmux.tmp" "$dir/pid.tmp" "$dir/station" "$dir/state" "$dir/state.tmp" \
+    "$dir/queue.m3u" "$dir/queue.names"
 }
 
 # `now` comes first and touches nothing it does not have to: it runs from the
@@ -107,6 +134,7 @@ fi
 me=sd-radio
 config=${XDG_CONFIG_HOME:-$HOME/.config}/sd-radio
 private=$config/stations
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/sd-radio
 
 # The public list is in the checkout this script lives in: follow a link to
 # the script, then ../radio/stations from its folder (tmux and herdr call it
@@ -134,18 +162,24 @@ err() { printf '%s: %s\n' "$me" "$*" >&2; }
 usage() {
   cat <<EOF
 Usage: sd-radio COMMAND
-  play [NAME|URL]  play a station (the first with no argument) or a URL
+  play [NAME|URL]  play a station (the first with no argument), a playlist, a
+                   song (the rest of your songs follow) or a URL
+  play NAME TRACK  a playlist from one of its songs (its number or URL)
   toggle           pause / resume; starts the first station when idle
-  next | prev      next / previous playlist entry, else the next station
+  next | prev      next / previous song; on a stream, the next radio station
+  shuffle [on|off] mix the playlist or the songs, or put them back in order
   stop             stop the player
   volume [+N|-N|N] the volume (0-100): print it, change it by N, set it
   now [--tmux]     "Artist – Title" for a status bar; nothing when idle
   status           the player's state, KEY=VALUE lines
-  list             the stations (a picker on a terminal with fzf)
-  ui               the player (Space, n/p, s, +/-, 1-9, j/k Enter, q)
+  list             what there is to play (a picker on a terminal with fzf)
+  search WORDS     what matches, the songs inside the playlists too
+  tracks [--all]   read the songs in the playlists again (yt-dlp)
+  ui               the player (Tab, /, Space, n/p, z, s, +/-, j/k Enter, q)
 
 Stations: public  $(tilde "${public:-(none)}") (every machine; the repo is public)
           private $(tilde "$private") (this machine; never in git)
+          under [radio], [playlists] or [songs], one NAME URL a line
 Keys: prefix + Alt+m play / pause, prefix + Alt+p the player (tmux, herdr,
 the Herdr app, Rex)
 Environment: SD_RADIO_COOKIES_BROWSER (chrome, safari, firefox) lets yt-dlp
@@ -182,28 +216,34 @@ need_mpv() {
 }
 
 # The private file, written the first time: comments saying what goes
-# there, and three stations too when there is no public list (this script
-# away from its checkout). One that an older sd-radio wrote and nobody
-# changed since (its cksum; those three stations are the public list now)
-# is written again the new way, or it would keep the public ones as they
-# were then.
-OLD_STATIONS='2984230246 500'
+# there under empty headings, and three stations too when there is no public
+# list (this script away from its checkout). One that an older sd-radio wrote
+# and nobody changed since (its cksum: the first had those three stations,
+# which would keep the public ones as they were then; the second had no
+# headings) is written again the new way.
+OLD_STATIONS='2984230246 500|1896580870 485'
 ensure_stations() {
   if [ -f "$private" ]; then
-    [ "$(cksum < "$private" 2>/dev/null | awk '{ print $1, $2 }')" = "$OLD_STATIONS" ] || return 0
+    case "|$OLD_STATIONS|" in
+      *"|$(cksum < "$private" 2>/dev/null | awk '{ print $1, $2 }')|"*) ;;
+      *) return 0 ;;
+    esac
     [ -n "$public" ] && [ -r "$public" ] || return 0
   fi
   mkdir -p "$config" || return 1
   {
     cat <<'EOF'
 # sd-radio: this machine's own stations. Never in the dotfiles repo, so
-# personal YouTube Music playlists go here, e.g.
+# personal YouTube Music playlists go here. One a line, NAME then URL, under
+# the heading that says what the link is; # starts a comment. For example,
+# under [playlists]:
 #   my-mix  https://music.youtube.com/playlist?list=...
-# One a line: NAME, then spaces or a tab, then URL; # starts a comment.
-# They come after the public list (radio/stations in the dotfiles, on every
+# They come after the public ones (radio/stations in the dotfiles, on every
 # machine). A NAME the public list has too plays this URL instead, and a
-# line "-NAME" alone hides that public station here. `sd-radio list` shows
-# them all.
+# line "-NAME" alone hides that public one here. `sd-radio list` shows them
+# all.
+
+[radio]
 EOF
     if [ -z "$public" ] || [ ! -r "$public" ]; then
       cat <<'EOF'
@@ -213,38 +253,126 @@ soma-groove  https://ice1.somafm.com/groovesalad-128-mp3
 EOF
       err "no public list: wrote 3 stations to $(tilde "$private")"
     fi
+    printf '\n[playlists]\n\n[songs]\n'
   } > "$private"
 }
 
-# Every station, "NAME URL SOURCE" (public or private): the public list in
-# its order, a private station with a public name in that place (unless its
-# URL is the same), then the other private ones; "-NAME" hides one.
+# awk, shared by the programs below. heading(LINE): "radio", "playlists" or
+# "songs" for such a heading, "?" and the text for any other [heading], else
+# nothing. guess(URL): what a link with no heading above it looks like.
+# file(URL): the cache file of a playlist's songs.
+AWK_LIB='
+  function heading(l) {
+    if (l !~ /^[ \t]*\[[^]]*\][ \t\r]*(#.*)?$/) return ""
+    sub(/^[ \t]*\[[ \t]*/, "", l); sub(/[ \t]*\].*$/, "", l)
+    return tolower(l) ~ /^(radio|playlists|songs)$/ ? tolower(l) : "?" l
+  }
+  function guess(u) {
+    if (u ~ /[?&]v=/ || u ~ /youtu\.be\// || u ~ /\/track\//) return "songs"
+    if (u ~ /[?&]list=/ || u ~ /\/(sets|album|playlist)\// || u ~ /\.(m3u|pls)$/) return "playlists"
+    return u ~ /:\/\// ? "radio" : "songs"
+  }
+  function file(u) {
+    gsub(/[^A-Za-z0-9_-]/, "_", u)
+    if (length(u) > 150) u = substr(u, length(u) - 149)
+    return u ".tracks"
+  }'
+
+# Every station, "NAME URL SOURCE KIND" (public or private; radio, playlists
+# or songs), by kind: the public ones in their order, a private one with a
+# public name in that place (unless its URL is the same), then the other
+# private ones; "-NAME" hides one.
 station_lines() {
   set --
   [ -n "$public" ] && [ -r "$public" ] && set -- src=public "$public"
   [ -r "$private" ] && set -- "$@" src=private "$private"
   [ $# -gt 0 ] || return 0
-  awk '
+  awk "$AWK_LIB"'
+    FNR == 1 { kind = "" }
+    { h = heading($0) }
+    h != "" { kind = h ~ /^\?/ ? "" : h; next }
     $1 == "" || $1 ~ /^#/ { next }
     src == "private" && $1 ~ /^-./ && ($2 == "" || $2 ~ /^#/) { hide[substr($1, 2)] = 1; next }
     $2 == "" || $2 ~ /^#/ { next }
     {
       if (!($1 in url)) nm[++n] = $1
-      else if (url[$1] == $2) next
-      url[$1] = $2; from[$1] = src
+      else if (url[$1] == $2) { if (kind != "") is[$1] = kind; next }
+      url[$1] = $2; from[$1] = src; is[$1] = kind != "" ? kind : guess($2)
     }
-    END { for (i = 1; i <= n; i++) if (!(nm[i] in hide)) print nm[i], url[nm[i]], from[nm[i]] }
+    END {
+      split("radio playlists songs", k, " ")
+      for (j = 1; j <= 3; j++) for (i = 1; i <= n; i++)
+        if (is[nm[i]] == k[j] && !(nm[i] in hide)) print nm[i], url[nm[i]], from[nm[i]], k[j]
+    }
   ' "$@"
 }
 
-# Resolve a name to "NAME URL": the exact name, else the one station whose
-# name contains it.
+# A line for each heading that is not one of the three (a typo would
+# otherwise only show as links in another tab than meant).
+heading_warnings() {
+  for f in "$public" "$private"; do
+    [ -n "$f" ] && [ -r "$f" ] || continue
+    awk -v f="$(tilde "$f")" "$AWK_LIB"'
+      { h = heading($0) }
+      h ~ /^\?/ { printf "[%s] in %s line %d: use [radio], [playlists] or [songs]\n", substr(h, 2), f, FNR }
+    ' "$f"
+  done
+}
+
+# Everything there is to play, a line each, tab separated: KIND NAME URL
+# SOURCE TITLE N. A station (radio, playlists, songs) has its number in its
+# list as N, except a playlist, whose N is how many songs it has (empty until
+# they were read). Then every song of every playlist: KIND is track, NAME the
+# playlist, N its number there. A song of [songs] that is in a playlist too
+# has its title from there.
+items() {
+  station_lines | awk -v cache="$cache" "$AWK_LIB"'
+    {
+      n++; name[n] = $1; url[n] = $2; src[n] = $3; kind[n] = $4; num[n] = ++at[$4]
+      if ($4 != "playlists") next
+      f = cache "/" file($2); c = 0
+      while ((r = (getline l < f)) > 0) {
+        u = l; t = l; sub(/^.*\t/, "", u); sub(/\t[^\t]*$/, "", t)
+        c++; tt[n, c] = t; tu[n, c] = u
+        if (!(u in title)) title[u] = t
+      }
+      if (r == 0) close(f)
+      num[n] = r == 0 ? c : ""; songs[n] = c
+    }
+    END {
+      OFS = "\t"
+      for (i = 1; i <= n; i++)
+        print kind[i], name[i], url[i], src[i], (kind[i] == "songs" && (url[i] in title) ? title[url[i]] : ""), num[i]
+      for (i = 1; i <= n; i++) for (j = 1; j <= songs[i]; j++)
+        print "track", name[i], tu[i, j], src[i], tt[i, j], j
+    }'
+}
+
+# Of `items`: those of TAB (radio, playlists, or songs, which has the songs
+# inside the playlists too), or with WORDS, whatever tab, those that have
+# every word: in the name or the title first, then the songs of a playlist
+# whose name has them.
+item_filter() { # TAB WORDS
+  q=$2 awk -F '\t' -v tab="$1" '
+    BEGIN {
+      n = split(tolower(ENVIRON["q"]), w, /[ \t]+/)
+      for (i = 1; i <= n; i++) if (w[i] != "") word[++m] = w[i]
+    }
+    function has(s,   i) { for (i = 1; i <= m; i++) if (!index(s, word[i])) return 0; return 1 }
+    !m { if ($1 == tab || (tab == "songs" && $1 == "track")) print; next }
+    has(tolower($1 == "track" ? $5 : $2 " " $5)) { print; next }
+    has(tolower($2 " " $5)) { later[++k] = $0 }
+    END { for (i = 1; i <= k; i++) print later[i] }'
+}
+
+# Resolve a name to "NAME URL KIND": the exact name, else the one station
+# whose name contains it.
 find_station() {
   want=$1 hit='' count=0
-  while read -r name url _; do
+  while read -r name url _ kind; do
     [ -n "$name" ] || continue
-    if [ "$name" = "$want" ]; then printf '%s %s\n' "$name" "$url"; return 0; fi
-    case $name in *"$want"*) hit="$name $url" count=$((count + 1)) ;; esac
+    if [ "$name" = "$want" ]; then printf '%s %s %s\n' "$name" "$url" "$kind"; return 0; fi
+    case $name in *"$want"*) hit="$name $url $kind" count=$((count + 1)) ;; esac
   done <<EOF
 $(station_lines)
 EOF
@@ -344,6 +472,10 @@ local dir = mp.get_opt("sdradio-dir")
 if not dir or dir == "" then return end
 local width = tonumber(mp.get_opt("sdradio-width") or "") or 40
 local station = mp.get_opt("sdradio-name") or ""
+local kind = mp.get_opt("sdradio-kind") or ""
+local shuffle = mp.get_opt("sdradio-shuffle") == "on"
+-- A playlist started from its top: shuffled, it starts anywhere.
+local fromtop = mp.get_opt("sdradio-from-top") == "yes"
 -- nf-md-music, nf-md-pause (Nerd Font, one column each)
 local PLAY, PAUSE = "\243\176\157\154 ", "\243\176\143\164 "
 
@@ -381,6 +513,25 @@ local function fit(s)
   return (table.concat(out):gsub(" $", "")) .. "\226\128\166"
 end
 
+-- What plays, as the lists write it (yt-dlp's hook may have put ytdl:// in
+-- front, or a youtu.be link).
+local function url()
+  local p = clean(mp.get_property("path")):gsub("^ytdl://", "")
+  local id = p:match("^https?://youtu%.be/([%w_-]+)$")
+  return id and "https://www.youtube.com/watch?v=" .. id or p
+end
+
+-- The songs list plays as one queue: the station is the song that plays.
+local names = {}
+local h = kind == "songs" and io.open(dir .. "/queue.names", "r")
+if h then
+  for l in h:lines() do
+    local n, u = l:match("^(%S+) (%S+)$")
+    if n and not names[u] then names[u] = n end
+  end
+  h:close()
+end
+
 local function title()
   local md = mp.get_property_native("metadata") or {}
   local t = clean(md["icy-title"])
@@ -404,6 +555,8 @@ end
 -- KEY=VALUE lines, rewritten only when one of them changes.
 local last, laststate, lastvol
 local function update()
+  local u = url()
+  station = names[u] or station
   local t = title()
   local paused = mp.get_property_native("pause") == true
   if t ~= "" then
@@ -419,9 +572,12 @@ local function update()
     "state=" .. (paused and "paused" or "playing"),
     "title=" .. t,
     "station=" .. clean(station),
+    "kind=" .. kind,
+    "url=" .. u,
     "volume=" .. int(mp.get_property_number("volume")),
     "track=" .. ((pos and pos >= 0) and int(pos + 1) or ""),
     "tracks=" .. int(mp.get_property_number("playlist-count")),
+    "shuffle=" .. (shuffle and "on" or "off"),
   }, "\n")
   if state == laststate then return end
   laststate = state
@@ -434,7 +590,40 @@ local function update()
   end
 end
 
+-- Shuffle: mix the queue, with the song that plays first so that every other
+-- one follows; off puts the order back. A playlist's link becomes its songs
+-- only once yt-dlp has read it, so mixing waits for more than one entry.
+local mixed = false
+local function mix()
+  if (mp.get_property_number("playlist-count") or 0) < 2 then return end
+  mixed = true
+  mp.commandv("playlist-shuffle")
+  local pos = mp.get_property_number("playlist-pos") or 0
+  if pos < 1 then return end
+  if fromtop then
+    mp.set_property_number("playlist-pos", 0)
+  else
+    mp.commandv("playlist-move", tostring(pos), "0")
+  end
+end
+mp.register_event("start-file", function()
+  if shuffle and not mixed then mix() end
+  if (mp.get_property_number("playlist-count") or 0) > 1 then fromtop = false end
+end)
+mp.register_script_message("sd-radio-shuffle", function(v)
+  if (v == "on") == shuffle then return end
+  shuffle, fromtop = v == "on", false
+  if shuffle then
+    mix()
+  elseif mixed then
+    mixed = false
+    mp.commandv("playlist-unshuffle")
+  end
+  update()
+end)
+
 put("pid", tostring(mp.get_property("pid") or ""))
+mp.observe_property("path", "string", update)
 mp.observe_property("metadata", "native", update)
 mp.observe_property("media-title", "string", update)
 mp.observe_property("pause", "bool", update)
@@ -449,20 +638,35 @@ end)
 EOF
 }
 
-# Start mpv for URL (station NAME, may be empty), detached in its own session
-# so closing the terminal, tmux's run-shell or herdr's command shell never
-# takes it down.
+# The yt-dlp to use, as $ytdlp; fails when there is none.
+find_ytdlp() {
+  ytdlp=${SD_RADIO_YTDLP:-}
+  if [ -n "$ytdlp" ]; then
+    command -v "$ytdlp" >/dev/null 2>&1 || ytdlp=
+  else
+    ytdlp=$(command -v yt-dlp 2>/dev/null || command -v youtube-dl 2>/dev/null) || ytdlp=
+  fi
+  [ -n "$ytdlp" ]
+}
+
+# $sh_is: on or off, the shuffle the last player had.
+shuffle_state() {
+  sh_is=off
+  [ -r "$dir/shuffle" ] && IFS= read -r sh_is < "$dir/shuffle"
+  [ "$sh_is" = on ] || sh_is=off
+}
+
+# Start mpv for URL (station NAME, may be empty; KIND radio, playlists or
+# songs), detached in its own session so closing the terminal, tmux's
+# run-shell or herdr's command shell never takes it down. With $q_list set
+# (an m3u), that list plays from its entry $q_start (0 is the first), and
+# $q_names has the "NAME URL" of each. A playlist and the songs go round;
+# a stream never ends, and any other URL plays once.
 start_player() {
-  url=$1 name=$2
+  url=$1 name=$2 kind=$3
   case $url in
     *youtube.com/* | *youtu.be/*)
-      ytdlp=${SD_RADIO_YTDLP:-}
-      if [ -n "$ytdlp" ]; then
-        command -v "$ytdlp" >/dev/null 2>&1 || ytdlp=
-      else
-        ytdlp=$(command -v yt-dlp 2>/dev/null || command -v youtube-dl 2>/dev/null) || ytdlp=
-      fi
-      if [ -z "$ytdlp" ]; then
+      if ! find_ytdlp; then
         err "YouTube needs yt-dlp, which is not installed (brew install yt-dlp, or the tools installer with --with-radio)"
         exit 1
       fi ;;
@@ -474,11 +678,13 @@ start_player() {
   vol=
   [ -r "$dir/volume" ] && IFS= read -r vol < "$dir/volume"
   case $vol in '' | *[!0-9]*) vol=100 ;; esac
+  shuffle_state
   set -- "$mpv_bin" --volume="$vol" --no-video --idle=no --force-window=no --input-terminal=no \
     --msg-level=all=warn --input-ipc-server="$sock" --ytdl-format=bestaudio/best \
     --script="$dir/status.lua" --script-opts-append=sdradio-dir="$dir" \
     --script-opts-append=sdradio-width="${SD_RADIO_WIDTH:-40}" \
-    --script-opts-append=sdradio-name="$name"
+    --script-opts-append=sdradio-name="$name" --script-opts-append=sdradio-kind="$kind" \
+    --script-opts-append=sdradio-shuffle="$sh_is"
   [ -n "${SD_RADIO_YTDLP:-}" ] && set -- "$@" --script-opts-append=ytdl_hook-ytdl_path="$SD_RADIO_YTDLP"
   [ -n "${SD_RADIO_COOKIES_BROWSER:-}" ] &&
     set -- "$@" --ytdl-raw-options-append=cookies-from-browser="$SD_RADIO_COOKIES_BROWSER"
@@ -487,7 +693,17 @@ start_player() {
   if ! command -v deno >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
     set -- "$@" --ytdl-raw-options-append=js-runtimes=node
   fi
-  set -- "$@" -- "$url"
+  if [ -n "$q_list" ]; then
+    printf '%s\n' "$q_list" > "$dir/queue.m3u"
+    printf '%s\n' "$q_names" > "$dir/queue.names"
+    set -- "$@" --loop-playlist=inf --playlist="$dir/queue.m3u" --playlist-start="$q_start"
+  elif [ "$kind" = playlists ]; then
+    # yes-playlist: mpv asks yt-dlp for the one song of a link that has both.
+    set -- "$@" --loop-playlist=inf --ytdl-raw-options-append=yes-playlist= \
+      --script-opts-append=sdradio-from-top=yes -- "$url"
+  else
+    set -- "$@" -- "$url"
+  fi
   if command -v setsid >/dev/null 2>&1; then
     setsid "$@" < /dev/null > "$dir/mpv.log" 2>&1 &
   elif command -v perl >/dev/null 2>&1; then
@@ -511,53 +727,228 @@ start_player() {
     err "mpv stopped at once${why:+: $why}"
     exit 1
   fi
-  say "Playing ${name:-$url}"
+  say "Playing ${q_title:+$q_title, in }${name:-$url}"
+}
+
+# The songs of [songs] as one queue, from the song NAME.
+queue_songs() {
+  q_names=$(station_lines | awk '$4 == "songs" { print $1, $2 }')
+  q_list=$(printf '%s\n' "$q_names" | awk 'BEGIN { print "#EXTM3U" } { print "#EXTINF:-1," $1; print $2 }')
+  q_start=$(printf '%s\n' "$q_names" | awk -v name="$1" '$1 == name { print NR - 1; exit }')
+}
+
+# The songs of the playlist NAME as the queue, from TRACK (its number or its
+# URL). They were read when a player listed them, else they are read now.
+queue_playlist() { # NAME URL TRACK
+  f=$cache/$(printf '%s\n' "$2" | awk "$AWK_LIB"'{ print file($0) }')
+  if [ ! -s "$f" ]; then
+    err "reading $1…"
+    take_lock || exit 1
+    read_tracks "$f" "$2" "$1" || exit 1
+    drop_lock
+  fi
+  q_start=$(track=$3 awk -F '\t' '
+    BEGIN { t = ENVIRON["track"] }
+    $NF == t || (t ~ /^[0-9]+$/ && NR == t + 0) { print NR - 1; exit }' "$f")
+  if [ -z "$q_start" ]; then
+    err "no track '$3' in $1 ($(awk 'END { print NR }' "$f") songs)"
+    exit 1
+  fi
+  q_list=$(awk 'BEGIN { print "#EXTM3U" }
+    { u = $0; t = $0; sub(/^.*\t/, "", u); sub(/\t[^\t]*$/, "", t); print "#EXTINF:-1," t; print u }' "$f")
+  q_title=$(awk -v at="$q_start" 'NR == at + 1 { sub(/\t[^\t]*$/, ""); print; exit }' "$f")
 }
 
 play() {
   need_mpv
-  arg=${1:-}
+  arg=${1:-} q_list='' q_names='' q_start='' q_title=''
   case $arg in
-    *://* | /* | ./* | ../*) start_player "$arg" "" ;;
-    *)
-      ensure_stations
-      if [ -z "$arg" ]; then
-        hit=$(station_lines | awk 'NR == 1 { print $1, $2 }')
-        [ -n "$hit" ] || { err "no stations: add some to $(tilde "$private")"; exit 1; }
-      else
-        hit=$(find_station "$arg") || exit 1
-      fi
-      start_player "${hit#* }" "${hit%% *}" ;;
+    *://* | /* | ./* | ../*)
+      kind=$(printf '%s\n' "$arg" | awk "$AWK_LIB"'{ print guess($0) }')
+      [ "$kind" = playlists ] || kind=
+      start_player "$arg" "" "$kind"
+      return ;;
   esac
+  ensure_stations
+  if [ -z "$arg" ]; then
+    hit=$(station_lines | awk 'NR == 1 { print $1, $2, $4 }')
+    [ -n "$hit" ] || { err "no stations: add some to $(tilde "$private")"; exit 1; }
+  else
+    hit=$(find_station "$arg") || exit 1
+  fi
+  kind=${hit##* } name=${hit%% *} url=${hit#* }
+  url=${url% *}
+  if [ -n "${2:-}" ] && [ "$kind" != playlists ]; then
+    err "$name is not a playlist, so it has no track $2"
+    exit 1
+  fi
+  case $kind in
+    songs) queue_songs "$name" ;;
+    playlists) [ -n "${2:-}" ] && queue_playlist "$name" "$url" "$2" ;;
+  esac
+  start_player "$url" "$name" "$kind"
 }
 
-# "* NAME URL" for the one playing, else "  NAME URL"; "  private" after a
-# station of the private file.
-list_lines() {
-  awk -v cur="$current" '{
-    printf "%s %-18s %s%s\n", ($1 == cur ? "*" : " "), $1, $2, ($3 == "private" ? "  private" : "")
-  }'
+# ---- the songs in the playlists ----------------------------------------------
+
+# $cache/lock is a folder that one run at a time holds: its pid, and what
+# yt-dlp prints (out, err) until it is a playlist's file. A run that died, or
+# one from over an hour ago, left it.
+take_lock() {
+  (umask 077 && mkdir -p "$cache") 2>/dev/null
+  n=0
+  until mkdir "$cache/lock" 2>/dev/null; do
+    if [ ! -d "$cache/lock" ] && [ ! -w "$cache" ]; then
+      err "cannot write to $(tilde "$cache")"
+      return 1
+    fi
+    other=
+    [ -r "$cache/lock/pid" ] && IFS= read -r other < "$cache/lock/pid"
+    if [ "$n" -gt 0 ] && { [ -z "$other" ] || ! kill -0 "$other" 2>/dev/null ||
+      [ -n "$(find "$cache/lock" -prune -mmin +60 2>/dev/null)" ]; }; then
+      drop_lock
+    elif [ "$n" -ge 120 ]; then
+      err "the playlists are being read already"
+      return 1
+    fi
+    n=$((n + 1))
+    sleep 1
+  done
+  printf '%s\n' "$$" > "$cache/lock/pid"
+  trap drop_lock EXIT
+  trap 'exit 1' INT TERM HUP
 }
 
+drop_lock() {
+  rm -f "$cache/lock/pid" "$cache/lock/out" "$cache/lock/err" "$cache/lock/new"
+  rmdir "$cache/lock" 2>/dev/null
+  trap - EXIT INT TERM HUP
+}
+
+# Read the songs of the playlist URL into FILE, TITLE and URL a line (the
+# lock held). What cannot be read keeps the file it had. Videos YouTube will
+# not play (private, deleted) are left out.
+read_tracks() { # FILE URL NAME
+  if ! find_ytdlp; then
+    err "the songs in a playlist need yt-dlp, which is not installed"
+    return 1
+  fi
+  to=$1 from=$2 of=$3
+  set -- "$ytdlp" --flat-playlist --yes-playlist --ignore-errors --no-warnings --socket-timeout 15
+  [ -n "${SD_RADIO_COOKIES_BROWSER:-}" ] && set -- "$@" --cookies-from-browser "$SD_RADIO_COOKIES_BROWSER"
+  if ! "$@" --print "%(title)s$(printf '\t')%(webpage_url,url)s" -- "$from" \
+    > "$cache/lock/out" 2> "$cache/lock/err" < /dev/null && [ ! -s "$cache/lock/out" ]; then
+    why=$(grep -v '^ *$' "$cache/lock/err" | tail -n 1)
+    err "could not read $of${why:+: $why}"
+    return 1
+  fi
+  awk -F '\t' '
+    NF < 2 || $NF !~ /:\/\// { next }
+    {
+      u = $NF; t = $0; sub(/\t[^\t]*$/, "", t); gsub(/[\001-\037]/, " ", t)
+      if (t == "[Private video]" || t == "[Deleted video]") next
+      print (t == "" || t == "NA" ? u : t) "\t" u
+    }' "$cache/lock/out" > "$cache/lock/new" && mv -f "$cache/lock/new" "$to"
+}
+
+is_fresh() { [ -f "$1" ] && [ -z "$(find "$1" -mmin +1440 2>/dev/null)" ]; }
+
+# Read every playlist's songs that were last read over a day ago, or never;
+# --all: all of them. A second player that opens meanwhile waits for the
+# first, then finds nothing left to do.
+tracks() {
+  all=
+  case ${1:-} in --all | -a) all=1 ;; '') ;; *) err "tracks takes --all"; exit 2 ;; esac
+  ensure_stations
+  rc=0 locked=
+  while read -r f url name; do
+    [ -n "$f" ] || continue
+    f=$cache/$f
+    [ -z "$all" ] && is_fresh "$f" && continue
+    if [ -z "$locked" ]; then
+      take_lock || return 1
+      locked=1
+      [ -z "$all" ] && is_fresh "$f" && continue
+    fi
+    read_tracks "$f" "$url" "$name" || rc=1
+    [ -n "$ytdlp" ] || break
+  done <<EOF
+$(station_lines | awk "$AWK_LIB"'$4 == "playlists" { print file($2), $2, $1 }')
+EOF
+  [ -n "$locked" ] && drop_lock
+  return $rc
+}
+
+# The station playing: the state file follows the songs list from song to
+# song; the station file is what was started.
+playing_station() {
+  current=$(state_get station)
+  [ -n "$current" ] || { [ -r "$dir/station" ] && IFS= read -r current < "$dir/station"; }
+}
+
+warn_headings() {
+  heading_warnings | while IFS= read -r l; do err "$l"; done
+}
+
+TAB=$(printf '\t')
+
+# "* NAME URL" for the one playing, else "  NAME URL", under the headings of
+# the stations files; "  private" after a station of the private one. On a
+# terminal, fzf over the same and the songs in the playlists.
 list() {
   ensure_stations
+  warn_headings
   current=
-  alive && [ -r "$dir/station" ] && IFS= read -r current < "$dir/station"
+  alive && playing_station
   if [ -t 0 ] && [ -t 1 ] && command -v fzf >/dev/null 2>&1; then
-    pick=$(station_lines | list_lines |
-      fzf --prompt='radio> ' --height=40% --reverse --no-multi \
+    pick=$(items | awk -F '\t' -v cur="$current" '{
+      if ($1 == "track") { printf "    %s  · %s\t%s\t%s\n", $5, $2, $2, $3; next }
+      info = $1 == "playlists" && $6 != "" ? "playlist, " $6 " songs" : $5 != "" ? $5 : $3
+      printf "%s %-18s %s%s\t%s\t\n", ($2 == cur ? "*" : " "), $2, info, ($4 == "private" ? "  private" : ""), $2
+    }' | fzf --prompt='radio> ' --height=60% --reverse --no-multi --delimiter="$TAB" --with-nth=1 \
         --header="Enter plays · yours: $(tilde "$private")") || exit 0
-    pick=${pick#??}
-    play "${pick%% *}"
+    pick=${pick#*"$TAB"}
+    play "${pick%%"$TAB"*}" "${pick#*"$TAB"}"
   else
-    station_lines | list_lines
+    station_lines | awk -v cur="$current" '
+      $4 != kind { printf "%s[%s]\n", (kind == "" ? "" : "\n"), $4; kind = $4 }
+      { printf "%s %-18s %s%s\n", ($1 == cur ? "*" : " "), $1, $2, ($3 == "private" ? "  private" : "") }'
   fi
+}
+
+# search WORDS: what `play` takes, then what it is.
+search() {
+  [ -n "$*" ] || { err "search takes the words to look for"; exit 2; }
+  ensure_stations
+  items | item_filter "" "$*" | awk -F '\t' '
+    { printf "%-22s %s\n", ($1 == "track" ? $2 " " $6 : $2), ($5 != "" ? $5 : $3) }
+    END { exit NR == 0 }' && exit 0
+  err "nothing matches '$*'"
+  exit 1
+}
+
+# shuffle [on|off]: kept in the runtime dir for the next player, like the
+# volume; a player that is on hears it at once.
+shuffle() {
+  shuffle_state
+  case ${1:-} in
+    '') if [ "$sh_is" = on ]; then to=off; else to=on; fi ;;
+    on | off) to=$1 ;;
+    *) err "shuffle takes on or off"; exit 2 ;;
+  esac
+  ensure_dir
+  printf '%s\n' "$to" > "$dir/shuffle.tmp" && mv -f "$dir/shuffle.tmp" "$dir/shuffle"
+  if alive && ! send '{"command":["script-message","sd-radio-shuffle","'"$to"'"]}'; then
+    err "the player did not answer"
+    exit 1
+  fi
+  say "Shuffle $to"
 }
 
 # The player's state for the Herdr app, which watches $dir for changes, so
 # this changes nothing there unless a dead player left files behind: dir=
-# first, then the state file's lines (state, title, station, volume, track,
-# tracks), or state=stopped.
+# first, then the state file's lines (state, title, station, kind, url,
+# volume, track, tracks, shuffle), or state=stopped and shuffle.
 status() {
   [ -e "$dir" ] || (umask 077 && mkdir -p "$dir") 2>/dev/null
   printf 'dir=%s\n' "$dir"
@@ -575,7 +966,8 @@ status() {
     fi
   else
     if [ -e "$pidfile" ] || [ -e "$dir/state" ] || [ -S "$sock" ]; then cleanup; fi
-    printf 'state=stopped\n'
+    shuffle_state
+    printf 'state=stopped\nshuffle=%s\n' "$sh_is"
   fi
 }
 
@@ -607,53 +999,42 @@ volume() {
   exit 1
 }
 
-# next / prev: the playlist's entry; on a single stream (or a playlist of
-# one), the next / previous station of the stations file, wrapping round.
+# next / prev: the song after or before in the playlist or the songs list,
+# round at the ends; on a stream (mpv has no other entry), the next /
+# previous radio station, round too.
 skip() {
   alive || { cleanup; err "nothing is playing"; exit 1; }
   send '{"command":["playlist-'"$1"'"]}' && exit 0
   case $reply in *'"error"'*) ;; *) err "the player did not answer"; exit 1 ;; esac
-  tracks=$(state_get tracks)
-  case $tracks in '' | *[!0-9]*) tracks=1 ;; esac
-  if [ "$tracks" -gt 1 ]; then
-    err "no $1 entry: the playlist is at its end"
-    exit 1
-  fi
-  cur=
-  [ -r "$dir/station" ] && IFS= read -r cur < "$dir/station"
-  to=$(station_lines | awk -v cur="$cur" -v way="$1" '
-    { n[NR] = $1; if ($1 == cur) at = NR }
+  playing_station
+  to=$(station_lines | awk -v cur="$current" -v way="$1" '
+    $4 != "radio" { next }
+    { n[++k] = $1; if ($1 == cur) at = k }
     END {
-      if (!at || NR < 2) exit 1
-      print n[way == "next" ? at % NR + 1 : (at + NR - 2) % NR + 1]
-    }') || { err "not a playlist, and not one of the stations (sd-radio list)"; exit 1; }
+      if (!at || k < 2) exit 1
+      print n[way == "next" ? at % k + 1 : (at + k - 2) % k + 1]
+    }') || { err "no $1 song, and not one of several radio stations (sd-radio list)"; exit 1; }
   play "$to"
 }
 
 # ---- the player (sd-radio ui) ------------------------------------------------
 # A small full-screen view for a popup (prefix + Alt+p in tmux, herdr, Rex):
-# what plays, the stations, and one key per action. POSIX sh: the terminal is
-# put in non-canonical mode with a 1 s read timeout (stty min 0 time 10), so
-# one dd per second redraws what changed in the meantime; every action runs
-# this script again, so an error in one never ends the player.
+# what plays, three tabs (Radio, Playlists, Songs: yours, then the ones in the
+# playlists), a search over all of it, and one key per action. POSIX sh: the
+# terminal is put in non-canonical mode with a 1 s read timeout (stty min 0
+# time 10), so one dd per second redraws what changed in the meantime; every
+# action runs this script again, so an error in one never ends the player.
+# The lists are lines of `items` in a variable; one awk draws a screen.
 
 ESC=$(printf '\033')
-ui_c() { printf '%s[%sm' "$ESC" "$1"; }
-
-ui_load_stations() {
-  ns=0
-  while read -r name url src; do
-    [ -n "$name" ] || continue
-    ns=$((ns + 1))
-    eval "s_name_$ns=\$name s_url_$ns=\$url s_src_$ns=\$src"
-  done <<EOF
-$(station_lines)
-EOF
-}
 
 ui_read_state() {
-  st_state=stopped st_title='' st_station='' st_volume='' st_track='' st_tracks='' st_now=''
-  alive || return 0
+  st_state=stopped st_title='' st_station='' st_kind='' st_url='' st_volume='' st_track='' st_tracks='' st_shuffle='' st_now=''
+  if ! alive; then
+    shuffle_state
+    st_shuffle=$sh_is
+    return 0
+  fi
   st_state=playing
   if [ -r "$dir/state" ]; then
     while IFS= read -r l; do
@@ -661,9 +1042,12 @@ ui_read_state() {
         state=*) st_state=${l#*=} ;;
         title=*) st_title=${l#*=} ;;
         station=*) st_station=${l#*=} ;;
+        kind=*) st_kind=${l#*=} ;;
+        url=*) st_url=${l#*=} ;;
         volume=*) st_volume=${l#*=} ;;
         track=*) st_track=${l#*=} ;;
         tracks=*) st_tracks=${l#*=} ;;
+        shuffle=*) st_shuffle=${l#*=} ;;
       esac
     done < "$dir/state"
   fi
@@ -672,65 +1056,163 @@ ui_read_state() {
   [ -n "$st_now" ] || st_now=${st_title:-${st_station:-…}}
 }
 
+# $sel_key: "KIND NAME URL" (tabs between) of the selected line.
+ui_key() {
+  sel_key=$(printf '%s\n' "$view" | awk -F '\t' -v n="$sel" 'NR == n { print $1 FS $2 FS $3 }')
+}
+
+# The lines the tab or the search shows, as $view, $ns of them; the selection
+# stays on the line it was on (or goes to $1, a key like ui_key's).
+ui_view() {
+  key=${1:-}
+  view=$(printf '%s\n' "$all_items" | item_filter "$tab" "$q")
+  # shellcheck disable=SC2046 # two numbers, split on purpose
+  set -- $(printf '%s\n' "$view" | key=$key awk -F '\t' '
+    NF > 1 { n++; if ($1 FS $2 FS $3 == ENVIRON["key"]) at = n }
+    END { print n + 0, at + 0 }')
+  ns=$1
+  [ "$2" -gt 0 ] && sel=$2
+  [ "$sel" -gt "$ns" ] && sel=$ns
+  [ "$sel" -lt 1 ] && sel=1
+}
+
+ui_load() {
+  [ -n "$all_items" ] && ui_key
+  all_items=$(items)
+  # shellcheck disable=SC2046 # three numbers, split on purpose
+  set -- $(printf '%s\n' "$all_items" | awk -F '\t' '
+    $1 == "radio" { r++ } $1 == "playlists" { p++ } $1 == "songs" || $1 == "track" { s++ }
+    END { print r + 0, p + 0, s + 0 }')
+  n_radio=$1 n_playlists=$2 n_songs=$3
+  ui_view "$sel_key"
+}
+
 ui_draw() {
-  rows=24
+  rows=24 cols=80
   # shellcheck disable=SC2046 # "ROWS COLS", split on purpose
   set -- $(stty size 2>/dev/null)
   [ "${1:-0}" -gt 0 ] 2>/dev/null && rows=$1
-  dim=$(ui_c 2) off=$(ui_c 0) bold=$(ui_c 1) acc=$(ui_c 35) ok=$(ui_c 32) warn=$(ui_c 33)
-  {
-    printf '%s[H' "$ESC"
-    printf ' %s%s\363\260\235\232 Radio%s%s[K\n' "$acc" "$bold" "$off" "$ESC"
-    printf '%s[K\n' "$ESC"
-    case $st_state in
-      stopped) printf ' %sNothing playing%s%s[K\n' "$dim" "$off" "$ESC" ;;
-      paused) printf ' %s%s%s%s[K\n' "$warn" "$st_now" "$off" "$ESC" ;;
-      *) printf ' %s%s%s%s[K\n' "$ok" "$st_now" "$off" "$ESC" ;;
-    esac
-    info=
-    [ "$st_state" = stopped ] || {
-      info=${st_station:-stream}
-      [ "$st_state" = paused ] && info="$info · paused"
-      [ -n "$st_volume" ] && info="$info · volume $st_volume%"
-      case $st_tracks in '' | 0 | 1) ;; *) info="$info · track ${st_track:-?}/$st_tracks" ;; esac
+  [ "${2:-0}" -gt 0 ] 2>/dev/null && cols=$2
+  room=$((rows - 11))
+  [ "$room" -lt 3 ] && room=3
+  [ "$sel" -ge $((top + room)) ] && top=$((sel - room + 1))
+  [ "$top" -gt $((ns - room + 1)) ] && top=$((ns - room + 1))
+  [ "$sel" -lt "$top" ] && top=$sel
+  [ "$top" -lt 1 ] && top=1
+  note=
+  [ -n "$reading" ] && note='reading the playlists…'
+  printf '%s\n' "$view" | LC_ALL=C cols=$cols room=$room top=$top sel=$sel ns=$ns tab=$tab q=$q finding=$finding \
+    note=$note msg=$msg st_state=$st_state st_now=$st_now st_station=$st_station st_kind=$st_kind st_url=$st_url \
+    st_volume=$st_volume st_track=$st_track st_tracks=$st_tracks st_shuffle=$st_shuffle yours=$(tilde "$private") \
+    n_radio=$n_radio n_playlists=$n_playlists n_songs=$n_songs awk -F '\t' '
+    # Columns of a character: awk may see bytes (then the lead byte counts,
+    # its continuation bytes do not) or whole characters. CJK and emoji are
+    # two; the Nerd Font glyphs are one.
+    function cw(c) {
+      if (u8) return (c >= "　" && c <= "퟿") || (c >= "𐀀" && c < "󰀀") ? 2 : 1
+      return index(CONT, c) ? 0 : index(WIDE, c) ? 2 : 1
     }
-    printf ' %s%s%s%s[K\n' "$dim" "$info" "$off" "$ESC"
-    printf '%s[K\n %sStations%s%s[K\n' "$ESC" "$bold" "$off" "$ESC"
-    room=$((rows - 11))
-    [ "$room" -lt 3 ] && room=3
-    top=1
-    [ "$sel" -gt "$room" ] && top=$((sel - room + 1))
-    i=$top
-    while [ "$i" -le "$ns" ] && [ "$i" -lt $((top + room)) ]; do
-      eval "name=\$s_name_$i url=\$s_url_$i src=\$s_src_$i"
-      case $url in
-        *://*) where=${url#*://} where=${where%%/*} ;;
-        *) where=${url##*/} ;;
-      esac
-      [ "$src" = private ] && where="$where · private"
-      num=' '
-      [ "$i" -le 9 ] && num=$i
-      cur=' ' cc=
-      if [ "$st_state" != stopped ] && [ "$name" = "$st_station" ]; then
-        cur='●' cc=$ok
-        [ "$st_state" = paused ] && cc=$warn
-      fi
-      if [ "$i" -eq "$sel" ]; then
-        printf ' %s›%s %s %s%s%s %s%-18.18s%s %s%s%s%s[K\n' "$acc" "$off" "$num" "$cc" "$cur" "$off" "$bold" "$name" "$off" "$dim" "$where" "$off" "$ESC"
-      else
-        printf '   %s %s%s%s %-18.18s %s%s%s%s[K\n' "$num" "$cc" "$cur" "$off" "$name" "$dim" "$where" "$off" "$ESC"
-      fi
-      i=$((i + 1))
-    done
-    [ "$ns" -gt 0 ] || printf '   %sno stations: add some to %s%s%s[K\n' "$dim" "$(tilde "$private")" "$off" "$ESC"
-    printf '%s[K\n' "$ESC"
-    printf ' %sSpace%s play/pause  %sn%s/%sp%s next/prev  %ss%s stop%s[K\n' \
-      "$bold" "$off" "$bold" "$off" "$bold" "$off" "$bold" "$off" "$ESC"
-    printf ' %s+%s/%s-%s volume  %s1-9%s or %sj%s/%sk%s %sEnter%s station  %sq%s close%s[K\n' \
-      "$bold" "$off" "$bold" "$off" "$bold" "$off" "$bold" "$off" "$bold" "$off" "$bold" "$off" "$bold" "$off" "$ESC"
-    [ -n "$msg" ] && printf ' %s%s%s%s[K\n' "$warn" "$msg" "$off" "$ESC"
-    printf '%s[J' "$ESC"
-  }
+    # S cut to N columns with an ellipsis; W is how many it takes.
+    function cut(s, n,   i, k, c, out) {
+      W = 0
+      for (i = 1; i <= length(s); i++) W += cw(substr(s, i, 1))
+      if (W <= n) return s
+      W = 0; out = ""
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1); k = cw(c)
+        if (W + k > n - 1) break
+        out = out c; W += k
+      }
+      W++
+      return out "…"
+    }
+    function pad(s, n) { s = cut(s, n); for (; W < n; W++) s = s " "; return s }
+    function line(s) { printf " %s%s[K\n", s, E }
+    # "KEY what|KEY what" as one line, the pieces that fit.
+    function keys(l,   i, k, m, p, out, used) {
+      m = split(l, p, "|"); used = 0
+      for (i = 1; i <= m; i++) {
+        cut(p[i], 999)
+        if (used + W + (i > 1 ? 2 : 0) > w) break
+        used += W + (i > 1 ? 2 : 0)
+        k = p[i]; sub(/ .*$/, "", k)
+        out = out (i > 1 ? "  " : "") bold k off substr(p[i], length(k) + 1)
+      }
+      line(out)
+    }
+    function tabname(id, name, n) {
+      name = " " name " " (w < 40 ? "" : n " ")
+      return id == e["tab"] ? E "[1;7;35m" name off : dim name off
+    }
+    function host(u) { if (u ~ /:\/\//) { sub(/^[^:]*:\/\//, "", u); sub(/\/.*$/, "", u) } else sub(/^.*\//, "", u); return u }
+    BEGIN {
+      for (k in ENVIRON) e[k] = ENVIRON[k]
+      u8 = length("é") == 1
+      if (!u8) {
+        for (i = 128; i < 192; i++) CONT = CONT sprintf("%c", i)
+        for (i = 227; i < 238; i++) WIDE = WIDE sprintf("%c", i)
+        WIDE = WIDE sprintf("%c", 240)
+      }
+      E = "\033"; off = E "[0m"; bold = E "[1m"; dim = E "[2m"; acc = E "[35m"; ok = E "[32m"; warn = E "[33m"
+      w = e["cols"] - 2; on = e["st_state"] != "stopped"; paused = e["st_state"] == "paused"
+      printf "%s[H", E
+      line(acc bold "󰝚 " pad("Radio", w < 40 ? 5 : w - 26) off dim (w < 40 ? "" : e["note"]) off)
+      line("")
+      line(on ? (paused ? warn : ok) cut(e["st_now"], w) off : dim "Nothing playing" off)
+      info = ""
+      if (on) {
+        info = e["st_station"] != "" ? e["st_station"] : "stream"
+        if (paused) info = info " · paused"
+        if (e["st_tracks"] > 1) info = info " · " (e["st_track"] != "" ? e["st_track"] : "?") "/" e["st_tracks"]
+        if (e["st_volume"] != "") info = info " · volume " e["st_volume"] "%"
+      }
+      if (e["st_shuffle"] == "on" && (!on || e["st_tracks"] > 1)) info = info (info == "" ? "" : " · ") "shuffle"
+      line(dim cut(info, w) off)
+      line("")
+      if (e["finding"] != "") {
+        n = e["q"] == "" ? "" : e["ns"] + 0 " found"
+        line(acc bold "/ " off pad(e["q"] "▏", w - 14) " " dim n off)
+      } else line(tabname("radio", "Radio", e["n_radio"]) " " tabname("playlists", "Playlists", e["n_playlists"]) " " tabname("songs", "Songs", e["n_songs"]))
+      top = e["top"] + 0; last = top + e["room"] - 1; sel = e["sel"] + 0
+    }
+    NF < 2 || NR < top || NR > last { next }
+    {
+      track = $1 == "track"
+      if (track) cur = e["st_kind"] == "playlists" && $2 == e["st_station"] && $3 == e["st_url"]
+      else cur = $2 == e["st_station"] && (e["st_kind"] == "" || $1 == e["st_kind"])
+      cur = cur && on
+      num = e["finding"] == "" && NR <= 9 ? NR : " "
+      s = (NR == sel ? acc "›" off : " ") " " num " " (cur ? (paused ? warn : ok) "●" off : " ") " "
+      n = w - 6
+      if (track) {
+        of = cut($2, 18); ofw = W
+        s = s (NR == sel ? bold : "") pad($5, n - ofw - 2) off "  " dim of off
+      } else {
+        if ($1 == "playlists") info = $6 != "" ? $6 " songs" : host($3)
+        else info = $5 != "" ? $5 : host($3)
+        if (e["q"] != "" && $1 != "songs") info = ($1 == "radio" ? "radio" : "playlist") " · " info
+        if ($4 == "private") info = "private · " info
+        s = s (NR == sel ? bold : "") pad($2, 18) off " " dim cut(info, n - 19) off
+      }
+      line(s); drawn++
+    }
+    END {
+      if (!drawn) {
+        if (e["q"] != "") line("    " dim "nothing matches" off)
+        else line("    " dim cut("none yet: add some to " e["yours"], w - 4) off)
+        drawn = 1
+      }
+      for (; drawn < e["room"]; drawn++) line("")
+      line("")
+      if (e["finding"] != "") {
+        line(dim cut("type to search the stations, playlists and songs", w) off)
+        keys("Enter play|Esc back|↑/↓ move")
+      } else {
+        keys("Space play|n/p next/prev|z shuffle|s stop|+/- volume")
+        keys("Tab tabs|/ search|j/k move|Enter play|q close|1-9 play")
+      }
+      printf " %s%s%s%s[J", warn, cut(e["msg"], w), off, E
+    }'
 }
 
 # Run this script again with ARGS; its last line, if any, is the message.
@@ -743,11 +1225,61 @@ ui_do() {
 }
 
 ui_play_sel() {
-  eval "pick=\$s_name_$sel"
-  [ -n "$pick" ] || return 0
+  ui_key
+  [ -n "$sel_key" ] || return 0
+  kind=${sel_key%%"$TAB"*} pick=${sel_key#*"$TAB"}
+  url=${pick#*"$TAB"} pick=${pick%%"$TAB"*}
+  # What a search found plays, and its tab shows it.
+  if [ -n "$finding" ]; then
+    finding='' q=''
+    case $kind in track) tab=songs ;; *) tab=$kind ;; esac
+    ui_view "$sel_key"
+  fi
   msg="Starting $pick…"
   ui_draw
-  ui_do play "$pick"
+  if [ "$kind" = track ]; then ui_do play "$pick" "$url"; else ui_do play "$pick"; fi
+}
+
+ui_tab() { # 1 or -1
+  case $tab$1 in
+    radio1 | songs-1) tab=playlists ;;
+    playlists1 | radio-1) tab=songs ;;
+    *) tab=radio ;;
+  esac
+  sel=1 top=1
+  ui_view
+  # On what plays, where it is in this tab.
+  [ "$st_state" = stopped ] || ui_view "$(ui_playing_key)"
+}
+
+# The key of the line for what plays, in the tab shown.
+ui_playing_key() {
+  printf '%s\n' "$view" | n=$st_station k=$st_kind u=$st_url awk -F '\t' '
+    BEGIN { n = ENVIRON["n"]; k = ENVIRON["k"]; u = ENVIRON["u"] }
+    !hit && $2 == n && ($1 == "track" ? k == "playlists" && $3 == u : k == "" || $1 == k) { hit = $1 FS $2 FS $3 }
+    END { print hit }'
+}
+
+ui_move() {
+  sel=$((sel + $1))
+  [ "$sel" -gt "$ns" ] && sel=$ns
+  [ "$sel" -lt 1 ] && sel=1
+}
+
+# Another run of this script reads the songs in the playlists meanwhile, and
+# leaves how it went in $ui_log.
+ui_reading() {
+  [ -n "$reading" ] || return 0
+  how=
+  [ -r "$ui_log" ] && how=$(tail -n 1 "$ui_log" 2>/dev/null)
+  case $how in
+    rc=*)
+      reading=
+      ui_load
+      [ "$how" = rc=0 ] || [ -n "$msg" ] || msg=$(sed '/^rc=/d; s/^sd-radio: //' "$ui_log" | tail -n 1)
+      rm -f "$ui_log" ;;
+    *) ui_load ;;
+  esac
 }
 
 ui() {
@@ -757,17 +1289,20 @@ ui() {
   fi
   self=$0
   ensure_stations 2>/dev/null
-  ui_load_stations
+  ensure_dir
   ui_read_state
-  sel=1 i=1
-  while [ "$i" -le "$ns" ]; do
-    eval "name=\$s_name_$i"
-    [ "$name" = "$st_station" ] && sel=$i
-    i=$((i + 1))
-  done
-  msg=
+  tab=radio q='' finding='' sel=1 top=1 view='' all_items='' sel_key='' reading=''
+  case $st_kind in playlists | songs) tab=$st_kind ;; esac
+  ui_load
+  [ "$st_state" = stopped ] || ui_view "$(ui_playing_key)"
+  msg=$(heading_warnings | head -n 1)
+  ui_log=$dir/tracks.$$
+  if [ "$n_playlists" -gt 0 ]; then
+    reading=1
+    { "$self" tracks > "$ui_log" 2>&1 < /dev/null; printf 'rc=%s\n' "$?" >> "$ui_log"; } &
+  fi
   saved=$(stty -g)
-  trap 'stty "$saved"; printf "%s[?25h%s[?1049l" "$ESC" "$ESC"; exit 0' EXIT
+  trap 'stty "$saved"; rm -f "$ui_log"; printf "%s[?25h%s[?1049l" "$ESC" "$ESC"; exit 0' EXIT
   trap 'exit 0' INT TERM HUP
   printf '%s[?1049h%s[?25l' "$ESC" "$ESC"
   stty -echo -icanon min 0 time 10
@@ -778,33 +1313,72 @@ ui() {
     # shellcheck disable=SC2046 # od's numbers, split on purpose
     set -- $(dd bs=1 count=1 2>/dev/null | od -An -tu1)
     k=${1:-}
-    [ -n "$k" ] || continue
+    [ -n "$k" ] || { ui_reading; continue; }
     if [ "$k" = 27 ]; then
       # An arrow key's ESC [ A comes in one write; a lone Esc has nothing after.
       stty time 1
       # shellcheck disable=SC2046
       set -- $(dd bs=2 count=1 2>/dev/null | od -An -tu1)
-      stty time 10
       case "${1:-} ${2:-}" in
         '91 65' | '79 65') k=up ;;
         '91 66' | '79 66') k=down ;;
-        ' ') exit 0 ;;
-        *) continue ;;
+        '91 67' | '79 67') k=right ;;
+        '91 68' | '79 68') k=left ;;
+        '91 90') k=left ;;                                # Shift+Tab
+        '91 72' | '79 72') k=home ;;
+        '91 70' | '79 70') k=end ;;
+        '91 53') k=pageup; dd bs=1 count=1 >/dev/null 2>&1 ;;    # ESC [ 5 ~
+        '91 54') k=pagedown; dd bs=1 count=1 >/dev/null 2>&1 ;;  # ESC [ 6 ~
+        ' ') k=esc ;;
+        *) k= ;;
       esac
+      stty time 10
+      [ -n "$k" ] || continue
     fi
     msg=
     case $k in
-      113 | 81 | 3) exit 0 ;;                              # q Q Ctrl+C
+      down | 14) ui_move 1; continue ;;                   # ↓ Ctrl+N
+      up | 16) ui_move -1; continue ;;                    # ↑ Ctrl+P
+      pagedown) ui_move "$room"; continue ;;
+      pageup) ui_move "-$room"; continue ;;
+      10 | 13) ui_play_sel; continue ;;                   # Enter
+      3) exit 0 ;;
+    esac
+    if [ -n "$finding" ]; then
+      case $k in
+        esc) finding='' q=''; ui_view "$back" ;;
+        127 | 8)                                          # Backspace
+          if [ -z "$q" ]; then finding=''; ui_view "$back"
+          else q=${q%?} sel=1 top=1; ui_view; fi ;;
+        21) q='' sel=1 top=1; ui_view ;;                  # Ctrl+U
+        home | end | left | right | [0-9] | [12][0-9] | 30 | 31) ;;
+        *)
+          [ "$k" -lt 127 ] || continue                    # ASCII only
+          q=$q$(printf "\\$(printf '%03o' "$k")x")
+          q=${q%x} sel=1 top=1
+          ui_view ;;
+      esac
+      continue
+    fi
+    case $k in
+      113 | 81 | esc) exit 0 ;;                           # q Q
+      47) ui_key; back=$sel_key finding=1 ;;              # /
+      9 | 108 | right) ui_tab 1 ;;                        # Tab l
+      104 | left) ui_tab -1 ;;                            # h
       32)                                                 # Space
         if [ "$st_state" = stopped ]; then ui_play_sel; else ui_do toggle; fi ;;
       110 | 78) ui_do next ;;                             # n
       112 | 80 | 98) ui_do prev ;;                        # p (b)
       115 | 83) ui_do stop ;;                             # s
+      122 | 90) ui_do shuffle ;;                          # z
       43 | 61) ui_do volume +5 ;;                         # + =
       45 | 95) ui_do volume -5 ;;                         # - _
-      106 | 14 | down) [ "$sel" -lt "$ns" ] && sel=$((sel + 1)) ;;   # j Ctrl+N
-      107 | 16 | up) [ "$sel" -gt 1 ] && sel=$((sel - 1)) ;;          # k Ctrl+P
-      10 | 13) ui_play_sel ;;                             # Enter
+      106) ui_move 1 ;;                                   # j
+      107) ui_move -1 ;;                                  # k
+      4) ui_move $((room / 2)) ;;                         # Ctrl+D
+      21) ui_move "-$((room / 2))" ;;                     # Ctrl+U
+      103 | home) sel=1 ;;                                # g
+      71 | end) sel=$ns; [ "$sel" -gt 0 ] || sel=1 ;;     # G
       49 | 50 | 51 | 52 | 53 | 54 | 55 | 56 | 57)        # 1-9
         n=$((k - 48))
         [ "$n" -le "$ns" ] && { sel=$n; ui_play_sel; } ;;
@@ -813,7 +1387,7 @@ ui() {
 }
 
 case ${1:-} in
-  play) shift; play "${1:-}" ;;
+  play) shift; play "${1:-}" "${2:-}" ;;
   toggle)
     if alive; then
       send '{"command":["cycle","pause"]}' && exit 0
@@ -821,10 +1395,14 @@ case ${1:-} in
     cleanup
     play "" ;;
   next | prev) skip "$1" ;;
+  shuffle) shift; shuffle "${1:-}" ;;
   stop) stop_player ;;
   volume) shift; volume "${1:-}" ;;
   status) status ;;
   list) list ;;
+  search) shift; search "$@" ;;
+  tracks) shift; tracks "${1:-}"; exit $? ;;
+  items) ensure_stations; warn_headings; items ;;
   ui | player) ui ;;
   -h | --help | help) usage ;;
   '') usage >&2; exit 2 ;;

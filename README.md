@@ -392,10 +392,11 @@ The prompt keeps its own colours: pair a theme with its prompt scheme
 Music in the background while you work, from any terminal:
 
 ```bash
-sd-radio play            # the first station (or: play soma-groove, play <URL>)
+sd-radio play            # the first station (or: play giant-steps, play <URL>)
 sd-radio toggle          # pause / resume — also prefix + M-m in tmux,
                          # prefix+alt+m in herdr, the Herdr app and Rex
-sd-radio next | prev | stop | list | volume +5
+sd-radio next | prev | shuffle | stop | list | volume +5
+sd-radio search coltrane # stations, playlists and songs, also inside playlists
 sd-radio ui              # the player — also prefix + Alt+p in tmux, herdr,
                          # the Herdr app (with buttons) and Rex
 sd-radio now             # "Artist – Title", for the tmux status bar and herdr's tab bar
@@ -403,15 +404,32 @@ sd-radio now             # "Artist – Title", for the tmux status bar and herdr
 
 It runs [mpv](https://mpv.io) detached, so closing the terminal doesn't stop
 the music, and the sound comes out of the machine that runs it (over ssh,
-the remote one). Stations come from two files, `NAME URL` a line:
-`radio/stations` in this repo, the **public** list every machine gets (the
-repo is public, so nothing personal: radio streams, public playlists and
-songs), and `~/.config/sd-radio/stations`,
-each machine's **private** one, never in git, for your own playlists. The
-private ones come after the public ones; one with a public station's name
-replaces it, and a line `-NAME` hides it on that machine. YouTube and YouTube Music links play through
-yt-dlp; `SD_RADIO_COOKIES_BROWSER=chrome` lets it use that browser's YouTube
-login (for your own playlists). yt-dlp is a third-party YouTube client, so
+the remote one). The player has three tabs (**Radio**, **Playlists**,
+**Songs**), and `/` searches all of them. Songs has your own, then every song
+inside your playlists: `sd-radio` reads those with yt-dlp once a day, when the
+player opens. Your songs play as one list, round and round, from the one you
+pick; a song inside a playlist is followed by the rest of that playlist; `z`
+shuffles either.
+
+What there is to play is in two files, `NAME URL` a line under the heading
+that says what the link is:
+
+```ini
+[radio]
+swiss-jazz       https://stream.srg-ssr.ch/srgssr/rsj/mp3/128
+[playlists]
+clocked-by-jazz  https://www.youtube.com/playlist?list=...
+[songs]
+giant-steps      https://www.youtube.com/watch?v=...
+```
+
+`radio/stations` in this repo is the **public** list every machine gets (the
+repo is public, so nothing personal), and `~/.config/sd-radio/stations` each
+machine's **private** one, never in git, for your own playlists. The private
+ones come after the public ones; one with a public name replaces it, and a
+line `-NAME` hides it on that machine. YouTube and YouTube Music links play
+through yt-dlp; `SD_RADIO_COOKIES_BROWSER=chrome` lets it use that browser's
+YouTube login (for your own playlists). yt-dlp is a third-party YouTube client, so
 use a browser signed in **only** to the account you mean; no cookies are
 copied anywhere. Spotify and Apple Music are not supported (copy-protected).
 
