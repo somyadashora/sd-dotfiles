@@ -896,8 +896,8 @@ else
   fail "sd-radio:$rd_why"
 fi
 # The library: headings, songs as one queue, the songs inside the playlists
-# (a stand-in yt-dlp that logs each call), search, shuffle, and the tabs of
-# both players.
+# and the titles of your own (a stand-in yt-dlp that logs each call), search,
+# shuffle, and the tabs of both players.
 rd_ok=1 rd_why=
 cat > "$rd/bin/yt-dlp" <<'STUB'
 #!/bin/sh
@@ -906,6 +906,7 @@ echo "$u" >> "$RADIO_STATE/ytdlp"
 case $u in
   */jazz) printf '%s\t%s\n' 'Naima (Live)' https://example.org/v/1 '[Private video]' https://example.org/v/2 \
     'So What — Café' https://example.org/v/3 'Blue Train' https://example.org/one ;;
+  */mine) printf '%s\n' 'Mine \n "Live" 100%' ;;
   *) echo "WARNING: noise" >&2; echo "ERROR: the playlist does not exist" >&2; exit 1 ;;
 esac
 STUB
@@ -926,6 +927,11 @@ case $out in *"could not read gone-list: ERROR: the playlist does not exist"*) ;
 lib tracks >/dev/null 2>&1
 [ "$(grep -c /jazz "$rd/state/ytdlp") $(grep -c /gone "$rd/state/ytdlp")" = "1 2" ] || rd_bad "yt-dlp ran for: $(tr '\n' ' ' < "$rd/state/ytdlp")"
 [ ! -e "$rd/cache/sd-radio/lock" ] || rd_bad "tracks left its lock"
+# Your own songs: a title is read once, a playlist's own is taken as it is,
+# and one that cannot be read is named, and tried again.
+case $out in *"could not read two-song: ERROR: "*) ;; *) rd_bad "a song that is gone: $out" ;; esac
+[ "$(grep -c /mine "$rd/state/ytdlp") $(grep -c /two "$rd/state/ytdlp") $(grep -c /one "$rd/state/ytdlp")" = "1 2 0" ] \
+  || rd_bad "yt-dlp ran for the songs: $(tr '\n' ' ' < "$rd/state/ytdlp")"
 touch -t 202001010000 "$rd"/cache/sd-radio/*jazz.tracks; lib tracks >/dev/null 2>&1
 [ "$(grep -c /jazz "$rd/state/ytdlp")" = 2 ] || rd_bad "a playlist read long ago was not read again"
 # A lock left by a run that died does not stop the next.
@@ -933,8 +939,9 @@ sleep 0 & dead=$!; wait "$dead"
 mkdir "$rd/cache/sd-radio/lock"; echo "$dead" > "$rd/cache/sd-radio/lock/pid"
 lib tracks --all >/dev/null 2>&1
 [ "$(grep -c /jazz "$rd/state/ytdlp")" = 3 ] && [ ! -e "$rd/cache/sd-radio/lock" ] || rd_bad "a stale lock stopped the reading"
+[ "$(grep -c /mine "$rd/state/ytdlp") $(grep -c . "$rd/cache/sd-radio/songs.titles")" = "2 1" ] || rd_bad "tracks --all and the songs' titles"
 out=$(lib items 2>/dev/null | awk -F '\t' '$1 == "track" || $6 == 3 || $2 == "one-song" { printf "%s:%s:%s:%s ", $1, $2, $5, $6 }')
-[ "$out" = "playlists:jazz-list::3 songs:one-song:Blue Train:1 songs:my-song::3 track:jazz-list:Naima (Live):1 track:jazz-list:So What — Café:2 track:jazz-list:Blue Train:3 " ] \
+[ "$out" = "playlists:jazz-list::3 songs:one-song:Blue Train:1 songs:my-song:Mine \\n \"Live\" 100%:3 track:jazz-list:Naima (Live):1 track:jazz-list:So What — Café:2 track:jazz-list:Blue Train:3 " ] \
   || rd_bad "the songs in the playlist: $out"
 out=$(lib search 'TRAIN blue' | awk '{ $1 = $1; printf "%s|", $0 }')
 [ "$out" = "one-song Blue Train|jazz-list 3 Blue Train|" ] || rd_bad "search: $out"
@@ -1016,10 +1023,11 @@ if command -v mpv >/dev/null 2>&1; then
     echo "s$n $rd/real/$n.wav" >> "$rd/real/sd-radio/stations"
   done
   real() { RD_PUBLIC='' RD_CFG="$rd/real" RD_MPV=mpv rd_run "$@"; }
-  # The state once it says something else than $was (2s at most), as $was.
+  # The state once it says something else than $was (2s at most), as $was;
+  # the first thing mpv tells the script may lack the song's number.
   rl_at() {
     n=0
-    while now=$(real status | awk -F = '/^(station|track|shuffle)=/ { printf "%s ", $2 }'); [ "$now" = "$was" ] || [ -z "$now" ]; do
+    while now=$(real status | awk -F = '/^(station|track|shuffle)=/ { printf "%s ", $2 }'); case $now in '' | "$was" | *'  '*) ;; *) false ;; esac; do
       [ "$n" -lt 20 ] || break; n=$((n + 1)); sleep 0.1
     done
     was=$now
@@ -1038,7 +1046,7 @@ if command -v mpv >/dev/null 2>&1; then
 fi
 p=$(rd_pid); [ -n "$p" ] && kill "$p" 2>/dev/null
 if [ "$rd_ok" = 1 ]; then
-  pass "sd-radio's library: headings, songs as one queue, the songs inside playlists read once a day, search, shuffle, the tabs of both players"
+  pass "sd-radio's library: headings, songs as one queue, the songs inside playlists read once a day, a song's title once, search, shuffle, the tabs of both players"
 else
   fail "sd-radio's library:$rd_why"
 fi

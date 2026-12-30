@@ -331,7 +331,8 @@ tests/shell-smoke.sh            # install.sh into a temp HOME (twice), then inte
                                 # rewritten), cookies only when set, a YouTube link without
                                 # yt-dlp, a killed player cleaned up; its headings (and a
                                 # misspelled one), the songs as one queue, a playlist's songs
-                                # read once a day by a stand-in yt-dlp, search, shuffle (the
+                                # read once a day by a stand-in yt-dlp and a song's title
+                                # once, search, shuffle (the
                                 # order in a real mpv where there is one, silent); the
                                 # player (`ui`) in a tmux pane, the app's radio-data.js and
                                 # its player under node (tests/herdr-app/sd-side-radio.mjs);
@@ -2661,11 +2662,17 @@ each playlist's titles and URLs into `${XDG_CACHE_HOME:-~/.cache}/sd-radio/
 Only a player that opens runs it, for the playlists last read over a day ago
 (`--all`: every one), one run at a time (`lock/`, a folder with fixed file
 names, taken over when its pid is gone or after an hour), and a playlist that
-cannot be read keeps the songs it had. **`items`** is all there is to play for
+cannot be read keeps the songs it had. The same run then asks for the
+**titles of your own songs**, `songs.titles` beside them: only those that no
+playlist names and that have none yet, once and for good, a yt-dlp per song
+(a few seconds each on YouTube) so that each shows as it comes and a run cut
+short keeps them. A song that cannot be read is named (`could not read NAME: …`)
+and asked for again next time: what yt-dlp cannot read, mpv cannot play.
+**`items`** is all there is to play for
 the players, tab separated, `KIND NAME URL SOURCE TITLE N`: the stations (N
 the number in the list, for a playlist how many songs), then a `track` line
-per song of a playlist; an own song that is in a playlist too has its title
-from there. **`item_filter`** is the search over it: every word must match,
+per song of a playlist; an own song has its title from a playlist it is in
+too, else from `songs.titles`. **`item_filter`** is the search over it: every word must match,
 the ones in the name or title first, then the songs of a playlist whose name
 has them. radio-data.js's `filterItems` is the same rule for the app, and the
 smoke test compares the two; change both.
@@ -2714,7 +2721,7 @@ Ctrl+n / Ctrl+p), Ctrl+d / Ctrl+u, PgDn / PgUp and g / G move; Enter or 1-9
 (of the tab) play. Space play / pause (plays the selection when stopped), n /
 p next / previous, z shuffle, s stop, + / - volume by 5, q / Esc closes; the
 music goes on. The playlists are read in the background as it opens
-("reading the playlists…"), their songs appearing as they come. Plain sh:
+("reading the titles…"), their songs appearing as they come. Plain sh:
 `stty -icanon min 0 time 10` and one `dd` byte at a time, so it redraws every
 second with no key; an ESC reads two more bytes at `time 1` (arrows), and an
 EXIT trap gives the terminal back. The lists are `items` in a variable and

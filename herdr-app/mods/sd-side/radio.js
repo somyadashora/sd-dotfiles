@@ -214,9 +214,9 @@ export function initRadio(view, p, cx) {
     if (st && st.state !== "stopped" && TABS.some(([id]) => id === st.kind)) view.tab = st.kind;
     toPlaying(view);
     cx.notify();
-    if (!view.items.some((it) => it.kind === "playlists")) return;
-    // The songs in the playlists: sd-radio reads the ones it has not read
-    // for a day, each in the list as it comes.
+    if (view.items.every((it) => it.kind === "radio")) return;
+    // The songs in the playlists, those sd-radio has not read for a day, and
+    // the titles of your own songs, once: each in the list as it comes.
     view.reading = true;
     cx.notify();
     const reading = radio(["tracks"], 300000)
@@ -442,7 +442,7 @@ export function renderRadio(view, t, cx) {
     .child(h_flex().w_full().gap(8).items_center()
       .child(svg(OWN("music")).size(15).text_color(t.accent))
       .child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child("Radio"))
-      .when(Boolean(view.busy || view.reading), (el) => el.child(div().text_size(11).text_color(t.muted).child(view.busy || "reading the playlists…")))
+      .when(Boolean(view.busy || view.reading), (el) => el.child(div().text_size(11).text_color(t.muted).child(view.busy || "reading the titles…")))
       .child(div().id("sd-rd-esc").px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => close(view)).child("Esc")))
     .child(nowCard(view, t, st, cx))

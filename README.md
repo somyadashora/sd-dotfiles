@@ -407,7 +407,7 @@ the music, and the sound comes out of the machine that runs it (over ssh,
 the remote one). The player has three tabs (**Radio**, **Playlists**,
 **Songs**), and `/` searches all of them. Songs has your own, then every song
 inside your playlists: `sd-radio` reads those with yt-dlp once a day, when the
-player opens. Your songs play as one list, round and round, from the one you
+player opens, and the titles of your own songs once. Your songs play as one list, round and round, from the one you
 pick; a song inside a playlist is followed by the rest of that playlist; `z`
 shuffles either.
 

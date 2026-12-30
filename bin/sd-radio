@@ -31,7 +31,8 @@
 #   sd-radio search WORDS     what matches every word: stations, playlists,
 #                             songs, and the songs inside the playlists
 #   sd-radio tracks [--all]   read the songs in the playlists (yt-dlp), those
-#                             last read over a day ago (--all: every one).
+#                             last read over a day ago, and the titles of your
+#                             own songs, once each (--all: everything again).
 #                             The players run it when they open
 #   sd-radio items            everything there is to play, tab separated, for
 #                             the players: KIND NAME URL SOURCE TITLE N
@@ -65,8 +66,9 @@
 # that place, and a line "-NAME" alone hides that public one on this machine.
 #
 # The songs in the playlists are kept in ${XDG_CACHE_HOME:-~/.cache}/sd-radio,
-# a file per playlist, TITLE and URL a line. Nothing reads them again but a
-# player that opens (or `sd-radio tracks`).
+# a file per playlist, TITLE and URL a line, and the titles of your own songs
+# in songs.titles. Nothing reads them again but a player that opens (or
+# `sd-radio tracks`).
 #
 # Environment:
 #   SD_RADIO_COOKIES_BROWSER  e.g. chrome, safari, firefox: yt-dlp reads that
@@ -174,7 +176,7 @@ Usage: sd-radio COMMAND
   status           the player's state, KEY=VALUE lines
   list             what there is to play (a picker on a terminal with fzf)
   search WORDS     what matches, the songs inside the playlists too
-  tracks [--all]   read the songs in the playlists again (yt-dlp)
+  tracks [--all]   read the songs in the playlists, and your songs' titles
   ui               the player (Tab, /, Space, n/p, z, s, +/-, j/k Enter, q)
 
 Stations: public  $(tilde "${public:-(none)}") (every machine; the repo is public)
@@ -323,10 +325,14 @@ heading_warnings() {
 # SOURCE TITLE N. A station (radio, playlists, songs) has its number in its
 # list as N, except a playlist, whose N is how many songs it has (empty until
 # they were read). Then every song of every playlist: KIND is track, NAME the
-# playlist, N its number there. A song of [songs] that is in a playlist too
-# has its title from there.
+# playlist, N its number there. A song of [songs] has its title from a
+# playlist it is in too, else the one `tracks` read for it.
 items() {
   station_lines | awk -v cache="$cache" "$AWK_LIB"'
+    BEGIN {
+      f = cache "/songs.titles"
+      while ((getline l < f) > 0) { u = t = l; sub(/^.*\t/, "", u); sub(/\t[^\t]*$/, "", t); own[u] = t }
+    }
     {
       n++; name[n] = $1; url[n] = $2; src[n] = $3; kind[n] = $4; num[n] = ++at[$4]
       if ($4 != "playlists") next
@@ -342,7 +348,7 @@ items() {
     END {
       OFS = "\t"
       for (i = 1; i <= n; i++)
-        print kind[i], name[i], url[i], src[i], (kind[i] == "songs" && (url[i] in title) ? title[url[i]] : ""), num[i]
+        print kind[i], name[i], url[i], src[i], (kind[i] != "songs" ? "" : url[i] in title ? title[url[i]] : own[url[i]]), num[i]
       for (i = 1; i <= n; i++) for (j = 1; j <= songs[i]; j++)
         print "track", name[i], tu[i, j], src[i], tt[i, j], j
     }'
@@ -808,7 +814,7 @@ take_lock() {
       [ -n "$(find "$cache/lock" -prune -mmin +60 2>/dev/null)" ]; }; then
       drop_lock
     elif [ "$n" -ge 120 ]; then
-      err "the playlists are being read already"
+      err "the titles are being read already"
       return 1
     fi
     n=$((n + 1))
@@ -825,23 +831,30 @@ drop_lock() {
   trap - EXIT INT TERM HUP
 }
 
-# Read the songs of the playlist URL into FILE, TITLE and URL a line (the
-# lock held). What cannot be read keeps the file it had. Videos YouTube will
-# not play (private, deleted) are left out.
-read_tracks() { # FILE URL NAME
+# Ask yt-dlp for URL (NAME, in an error), what PRINT says of it a line, into
+# $cache/lock/out (the lock held). $ytdlp is empty when there is none.
+ask() { # URL NAME PRINT OPTION...
   if ! find_ytdlp; then
-    err "the songs in a playlist need yt-dlp, which is not installed"
+    err "the titles of songs need yt-dlp, which is not installed"
     return 1
   fi
-  to=$1 from=$2 of=$3
-  set -- "$ytdlp" --flat-playlist --yes-playlist --ignore-errors --no-warnings --socket-timeout 15
+  from=$1 of=$2 print=$3
+  shift 3
   [ -n "${SD_RADIO_COOKIES_BROWSER:-}" ] && set -- "$@" --cookies-from-browser "$SD_RADIO_COOKIES_BROWSER"
-  if ! "$@" --print "%(title)s$(printf '\t')%(webpage_url,url)s" -- "$from" \
+  if ! "$ytdlp" --flat-playlist --ignore-errors --no-warnings --socket-timeout 15 "$@" --print "$print" -- "$from" \
     > "$cache/lock/out" 2> "$cache/lock/err" < /dev/null && [ ! -s "$cache/lock/out" ]; then
     why=$(grep -v '^ *$' "$cache/lock/err" | tail -n 1)
     err "could not read $of${why:+: $why}"
     return 1
   fi
+}
+
+# Read the songs of the playlist URL into FILE, TITLE and URL a line (the
+# lock held). What cannot be read keeps the file it had. Videos YouTube will
+# not play (private, deleted) are left out.
+read_tracks() { # FILE URL NAME
+  to=$1
+  ask "$2" "$3" "%(title)s$(printf '\t')%(webpage_url,url)s" --yes-playlist || return 1
   awk -F '\t' '
     NF < 2 || $NF !~ /:\/\// { next }
     {
@@ -851,16 +864,37 @@ read_tracks() { # FILE URL NAME
     }' "$cache/lock/out" > "$cache/lock/new" && mv -f "$cache/lock/new" "$to"
 }
 
+# Read the title of the song URL into $cache/songs.titles, TITLE and URL a
+# line, in place of the one it had (the lock held).
+read_title() { # URL NAME
+  ask "$1" "$2" '%(title)s' --no-playlist --playlist-items 1 --ignore-no-formats-error || return 1
+  title=$(awk 'NR == 1 { gsub(/[\001-\037]/, " "); print }' "$cache/lock/out")
+  case $title in
+    '' | NA | '[Private video]' | '[Deleted video]') err "could not read $2: no title"; return 1 ;;
+  esac
+  {
+    [ -r "$cache/songs.titles" ] && u=$1 awk -F '\t' '$NF != ENVIRON["u"]' "$cache/songs.titles"
+    printf '%s\t%s\n' "$title" "$1"
+  } > "$cache/lock/new" && mv -f "$cache/lock/new" "$cache/songs.titles"
+}
+
+# "URL NAME" of your own songs that have no title yet (--all: every one).
+untitled() {
+  items | awk -F '\t' -v all="$all" '$1 == "songs" && $3 ~ /:\/\// && (all != "" || $5 == "") { print $3, $2 }'
+}
+
 is_fresh() { [ -f "$1" ] && [ -z "$(find "$1" -mmin +1440 2>/dev/null)" ]; }
 
-# Read every playlist's songs that were last read over a day ago, or never;
-# --all: all of them. A second player that opens meanwhile waits for the
-# first, then finds nothing left to do.
+# Read every playlist's songs that were last read over a day ago, or never,
+# then the titles of your own songs that have none: a title is read once, one
+# song at a time, so a run cut short keeps what it read. --all: all of them
+# again. A second player that opens meanwhile waits for the first, then finds
+# nothing left to do.
 tracks() {
   all=
   case ${1:-} in --all | -a) all=1 ;; '') ;; *) err "tracks takes --all"; exit 2 ;; esac
   ensure_stations
-  rc=0 locked=
+  rc=0 locked='' ytdlp=unasked
   while read -r f url name; do
     [ -n "$f" ] || continue
     f=$cache/$f
@@ -875,6 +909,19 @@ tracks() {
   done <<EOF
 $(station_lines | awk "$AWK_LIB"'$4 == "playlists" { print file($2), $2, $1 }')
 EOF
+  if [ -n "$ytdlp" ] && [ -n "$(untitled)" ]; then
+    if [ -z "$locked" ]; then
+      take_lock || return 1
+      locked=1
+    fi
+    while read -r url name; do
+      [ -n "$url" ] || continue
+      read_title "$url" "$name" || rc=1
+      [ -n "$ytdlp" ] || break
+    done <<EOF
+$(untitled)
+EOF
+  fi
   [ -n "$locked" ] && drop_lock
   return $rc
 }
@@ -1100,7 +1147,7 @@ ui_draw() {
   [ "$sel" -lt "$top" ] && top=$sel
   [ "$top" -lt 1 ] && top=1
   note=
-  [ -n "$reading" ] && note='reading the playlists…'
+  [ -n "$reading" ] && note='reading the titles…'
   printf '%s\n' "$view" | LC_ALL=C cols=$cols room=$room top=$top sel=$sel ns=$ns tab=$tab q=$q finding=$finding \
     note=$note msg=$msg st_state=$st_state st_now=$st_now st_station=$st_station st_kind=$st_kind st_url=$st_url \
     st_volume=$st_volume st_track=$st_track st_tracks=$st_tracks st_shuffle=$st_shuffle yours=$(tilde "$private") \
@@ -1266,8 +1313,8 @@ ui_move() {
   [ "$sel" -lt 1 ] && sel=1
 }
 
-# Another run of this script reads the songs in the playlists meanwhile, and
-# leaves how it went in $ui_log.
+# Another run of this script reads the songs in the playlists and the titles
+# meanwhile, and leaves how it went in $ui_log.
 ui_reading() {
   [ -n "$reading" ] || return 0
   how=
@@ -1297,7 +1344,7 @@ ui() {
   [ "$st_state" = stopped ] || ui_view "$(ui_playing_key)"
   msg=$(heading_warnings | head -n 1)
   ui_log=$dir/tracks.$$
-  if [ "$n_playlists" -gt 0 ]; then
+  if [ $((n_playlists + n_songs)) -gt 0 ]; then
     reading=1
     { "$self" tracks > "$ui_log" 2>&1 < /dev/null; printf 'rc=%s\n' "$?" >> "$ui_log"; } &
   fi
